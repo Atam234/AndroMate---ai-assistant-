@@ -43,6 +43,26 @@ class Settings(context: Context) {
         get() = p.getBoolean("speak", false)
         set(v) = p.edit().putBoolean("speak", v).apply()
 
+    /** Listen for the wake word ("Jarvis, ...") while the phone is in use. */
+    var wakeOn: Boolean
+        get() = p.getBoolean("wake.on", false)
+        set(v) = p.edit().putBoolean("wake.on", v).apply()
+
+    /** The name that wakes TUC. Porcupine has "Jarvis" built in; other names use the speech recognizer. */
+    var wakeName: String
+        get() = p.getString("wake.name", "Jarvis")!!.ifBlank { "Jarvis" }
+        set(v) = p.edit().putString("wake.name", v.trim()).apply()
+
+    /** Free Picovoice AccessKey for the on-device wake word (console.picovoice.ai); blank = speech recognizer. */
+    var picovoiceKey: String
+        get() = p.getString("wake.picovoice", "")!!
+        set(v) = p.edit().putString("wake.picovoice", v.trim()).apply()
+
+    /** Most actions the agent takes for one order before it checks back. */
+    var agentMaxSteps: Int
+        get() = p.getInt("agent.steps", 20)
+        set(v) = p.edit().putInt("agent.steps", v.coerceIn(3, 60)).apply()
+
     private fun read(prefix: String): ProviderConfig? {
         val kind = p.getString("$prefix.kind", null) ?: return null
         return ProviderConfig(

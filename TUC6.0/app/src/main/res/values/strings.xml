@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">TUC6.0</string>
     <string name="service_label">TUC6.0 pointer</string>
-    <string name="service_description">TUC6.0 reads what is on the screen and draws arrows, rings and boxes over it when you ask where something is. It never taps for you. Screenshots and screen text are sent only to the AI provider you set, only when you ask a question.</string>
+    <string name="service_description">TUC6.0 reads what is on the screen and draws arrows, rings and boxes over it when you ask where something is. When you give it an order (typed, or after its wake word), it taps, types and scrolls for you, shows a STOP button while it works, and asks before anything that sends, pays, deletes or calls. It never types passwords or one-time codes. Screenshots and screen text are sent only to the AI provider you set, only while answering you.</string>
 </resources>

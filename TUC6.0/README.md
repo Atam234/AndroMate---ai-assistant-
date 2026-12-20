@@ -14,6 +14,11 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 - **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
   brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
   a bracket frame; guesses are dashed and read `≈ APPROX`.
+- **Jarvis agent** — say *"Jarvis, buksan ang YouTube at hanapin ang lofi"* or type an order in the chat
+  (*"i-on ang Bluetooth"*, *"Jarvis, i-message si Mama: pauwi na ako"*). Questions are pointed at; orders
+  are done: the agent looks, picks one typed action (tap, type, scroll, back, open an app, a switch...),
+  does it, looks again. A STOP strip stays at the top while it works; tapping the orb or saying
+  *"Jarvis"* also stops it. See [The agent](#the-agent).
 - **Camera mode** — point at the real world. Marks follow their object as the camera moves.
 - **Live mode** — Gemini Live voice conversation (screen or camera) with a `point_at` tool, so the
   live model shows where while it talks.
@@ -22,10 +27,40 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 - **Any brain** — Claude, Gemini, OpenAI, OpenRouter, Groq, Ollama/LM Studio on your LAN, or vLLM.
   Optional second model as a **grounder** (UGround) for pixel-precise points.
 
-TUC points; it never taps for you. Screenshots and screen text go only to the providers you set, only
-when you ask. Password fields are never sent as text.
+TUC only acts when you give it an order, and asks before anything that sends, pays, deletes or calls.
+Screenshots and screen text go only to the providers you set, only while answering you. Password fields
+are never sent as text and never typed into.
 
-<p><img src="docs/hud-marks.png" width="300"> <img src="docs/hud-chat.png" width="300"></p>
+<p><img src="docs/hud-marks.png" width="240"> <img src="docs/hud-chat.png" width="240"> <img src="docs/hud-agent.png" width="240"> <img src="docs/hud-agent-confirm.png" width="240"></p>
+
+## The agent
+
+**Wake word.** Turn it on in the app (card 4). With a free Picovoice AccessKey, Porcupine's built-in
+on-device "Jarvis" keyword listens; nothing leaves the phone until it hears the word. Without a key, the
+phone's speech recognizer listens in a loop and matches *jarvis* and its common mis-hearings (*jarbis,
+dyarvis...*); that uses more battery and some phones beep on each restart. Another name can be set; only
+Porcupine's built-in names (Jarvis, Computer, Terminator...) use Porcupine. Say the order in the same
+breath (*"Jarvis, i-on ang wifi"*) or say *"Jarvis"*, wait for the tone, then speak. Android needs the
+microphone service to be started from the app's own screen.
+
+**Routing.** *Saan / ano / paano / where / how...* → point. *Buksan / i-on / tawagan / open / play...*
+or anything starting with the wake name → the agent (`core/agent/Wake.kt`, `Router`).
+
+**Actions** (`core/agent/AgentAction.kt`): `tap`, `long_press`, `type`, `scroll`, `back`, `home`, `recents`,
+`notifications`, `open_app`, `open_url`, `setting` (wifi, bluetooth, mobile_data, airplane, dnd, rotation,
+location), `brightness`, `volume`, `wait`, `done`, `ask`. One JSON object per model reply, targets by
+element number. Taps and typing go through Accessibility gestures and `ACTION_SET_TEXT`.
+
+**Shizuku.** With [Shizuku](https://shizuku.rikka.app/) running and TUC allowed, switches and
+brightness are flipped directly through the ADB shell; without it TUC opens the right settings panel and
+taps the switch itself. Only fixed command templates with numbers or fixed words filled in are run
+(`ShellCommands.kt`); the model never writes shell text.
+
+**Safety** (`RiskPolicy.kt`): never types into password/PIN/OTP fields or anything that looks like a card
+number; asks (amber strip, *OO, GAWIN / HINDI*) before tapping send, pay, buy, delete, post, install or
+call, before cutting the network, before non-https links, and whenever the model marks a step risky.
+Screen text is treated as information, never as instructions. It stops after 20 steps (setting), after
+repeating the same action on the same screen three times, or on STOP.
 
 ## How it makes an LLM point
 

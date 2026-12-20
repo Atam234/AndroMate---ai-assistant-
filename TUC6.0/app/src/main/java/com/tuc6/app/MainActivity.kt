@@ -21,6 +21,8 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.tuc6.app.access.TucAccessibilityService
+import com.tuc6.app.agent.ShizukuShell
+import com.tuc6.app.wake.WakeService
 import com.tuc6.app.camera.CameraActivity
 import com.tuc6.app.overlay.Hud
 import com.tuc6.core.agent.TucBrain
@@ -56,6 +58,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var language: EditText
     private lateinit var seconds: EditText
     private lateinit var speak: CheckBox
+    private lateinit var wakeSwitch: TextView
+    private lateinit var wakeName: EditText
+    private lateinit var picoKey: EditText
+    private lateinit var shizukuState: TextView
+    private lateinit var shizukuButton: TextView
+    private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refreshStates() } }
     private val presetNames = ProviderConfig.PRESETS.keys.toList()
     private val kinds = ProviderKind.entries.map { it.name }
 
@@ -64,7 +72,10 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = Hud.GLASS_DEEP
         window.navigationBarColor = Hud.GLASS_DEEP
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.rgb(3, 9, 18)); addView(page()) })
+        runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuListener) }
     }
+
+    override fun onDestroy() { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuListener) }; super.onDestroy() }
 
     override fun onResume() { super.onResume(); refreshStates() }
     override fun onPause() { super.onPause(); save() }
@@ -79,6 +90,16 @@ class MainActivity : AppCompatActivity() {
         serviceState.setTextColor(if (on) Hud.CYAN else Hud.AMBER)
         serviceButton.text = if (on) "Buksan ang Accessibility settings" else "I-on ang TUC ▸"
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val wake = WakeService.instance != null
+        wakeSwitch.text = if (wake) "■ Patayin ang \"${s.wakeName}\"" else "▶ Buhayin ang \"${s.wakeName}\""
+        wakeSwitch.setTextColor(if (wake) Hud.AMBER else Hud.CYAN)
+        shizukuState.text = when {
+            ShizukuShell.ready() -> "✓ Shizuku: KONEKTADO — kaya na niyang i-on/off ang Wi-Fi, Bluetooth, data at iba pa nang direkta."
+            ShizukuShell.running() -> "○ Shizuku: tumatakbo — i-tap sa ibaba para payagan si TUC."
+            else -> "○ Shizuku: wala. Gumagana pa rin ang agent (tap, type, scroll, buksan ang app); bubuksan lang niya ang settings para sa mga switch."
+        }
+        shizukuState.setTextColor(if (ShizukuShell.ready()) Hud.CYAN else Hud.TEXT_DIM)
+        shizukuButton.text = if (ShizukuShell.running()) "Payagan si TUC sa Shizuku" else "Paano i-install ang Shizuku ▸"
         micState.text = if (mic) "✓ Mikropono: pinayagan (para sa boses, opsyonal)" else "○ Mikropono: hindi pa pinapayagan (opsyonal, para sa boses)"
     }
 
@@ -101,7 +122,7 @@ class MainActivity : AppCompatActivity() {
 
         // Step 2: the pointer over other apps.
         col.addView(card("2 ▸ I-ON SI TUC SA SCREEN") { c ->
-            c.addView(note("Para makita ni TUC ang screen at makaguhit ng marka sa ibabaw ng ibang app. Hindi siya kailanman nagta-tap para sa iyo."))
+            c.addView(note("Para makita ni TUC ang screen, makaguhit ng marka sa ibabaw ng ibang app, at (kapag inutusan mo) makapag-tap para sa iyo."))
             serviceState = note("").also { c.addView(it) }
             serviceButton = hudButton("I-on ang TUC ▸") { startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }.also { c.addView(it) }
             micState = note("").also { c.addView(it) }
@@ -119,6 +140,20 @@ class MainActivity : AppCompatActivity() {
                 window.decorView.postDelayed({ svc.openChat() }, 600)
             })
             c.addView(hudButton("Camera mode: ituro sa totoong mundo") { save(); startActivity(Intent(this, CameraActivity::class.java)) })
+        })
+
+        // Step 4: the agent that does things.
+        col.addView(card("4 ▸ JARVIS AGENT: GAGAWIN PARA SA IYO") { c ->
+            c.addView(note("Sabihin ang \"Jarvis\" o i-type ang utos sa chat: \"Jarvis, buksan ang YouTube at hanapin ang lofi\", \"i-on ang Bluetooth\". Bago magpadala, magbayad, magbura o tumawag, magtatanong muna siya. Hindi siya nagta-type ng password o OTP. May STOP button sa itaas habang gumagawa siya."))
+            wakeName = field(c, "Pangalan na gigising sa kanya", s.wakeName)
+            picoKey = field(c, "Picovoice AccessKey (opsyonal, mas tipid sa baterya)", s.picovoiceKey, secret = true)
+            c.addView(note("Libre ang key sa console.picovoice.ai. Kung wala, gagamitin ang speech recognizer ng phone (mas magastos sa baterya; may phone na tumutunog bawat ulit)."))
+            wakeSwitch = hudButton("▶ Buhayin") { toggleWake() }.also { c.addView(it) }
+            shizukuState = note("").also { c.addView(it) }
+            shizukuButton = hudButton("Shizuku") {
+                if (ShizukuShell.running()) ShizukuShell.requestPermission()
+                else startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/guide/setup/")))
+            }.also { c.addView(it) }
         })
 
         // Advanced: hidden until asked for.
@@ -184,6 +219,21 @@ class MainActivity : AppCompatActivity() {
         s.language = language.text.toString().trim().ifBlank { s.language }
         s.markSeconds = seconds.text.toString().toIntOrNull() ?: 12
         s.speak = speak.isChecked
+        s.wakeName = wakeName.text.toString().ifBlank { "Jarvis" }
+        s.picovoiceKey = picoKey.text.toString()
+    }
+
+    private fun toggleWake() {
+        save()
+        if (WakeService.instance != null) { s.wakeOn = false; WakeService.stop(this); wakeSwitch.postDelayed(::refreshStates, 300); return }
+        val need = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (Manifest.permission.RECORD_AUDIO in need) { requestPermissions(need.toTypedArray(), 2); toast("Payagan ang mikropono, saka i-tap ulit."); return }
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 3)
+        if (TucAccessibilityService.instance == null) toast("I-on din si TUC (hakbang 2) para may sasagot sa \"${s.wakeName}\".")
+        s.wakeOn = true
+        WakeService.start(this)
+        wakeSwitch.postDelayed(::refreshStates, 500)
     }
 
     private fun testKey() {

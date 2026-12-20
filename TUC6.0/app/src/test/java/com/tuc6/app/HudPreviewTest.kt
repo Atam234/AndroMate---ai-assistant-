@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.view.View
 import android.view.WindowManager
 import androidx.test.core.app.ApplicationProvider
+import com.tuc6.app.overlay.AgentBar
 import com.tuc6.app.overlay.Bubble
 import com.tuc6.app.overlay.ChatPanel
 import com.tuc6.app.overlay.MarkView
@@ -71,6 +72,35 @@ class HudPreviewTest {
         val ph = (h * 0.52f).toInt()
         c.save(); c.translate(0f, (h - ph).toFloat()); render(chat.view, c, w, ph); c.restore()
         save(shot, "hud-chat.png")
+    }
+
+    @Test fun agentWorkingAndAsking() {
+        val wm = ctx.getSystemService(WindowManager::class.java)
+        val shot = screen()
+        val c = Canvas(shot)
+        val marks = MarkView(ctx).apply {
+            lifetimeMs = 60_000
+            show(listOf(PlacedMark(MarkShape.ARROW, Rect(920f, 2510f, 180f, 70f), "", Certainty.CONFIRMED)))
+        }
+        Thread.sleep(1600)
+        render(marks, c, w, h)
+        val bar = AgentBar(ctx, wm) {}.apply { step("JARVIS ▸ HAKBANG 3", "Ino-on ang Bluetooth") }
+        c.save(); c.translate(0f, 102f); renderWrap(bar.view, c); c.restore()
+        val bubble = Bubble(ctx, wm, {}, {}).apply { state = Bubble.State.ACTING }
+        c.save(); c.translate(w - 132f + 33f, h * 0.42f); render(bubble.preview, c, 132, 132); c.restore()
+        save(shot, "hud-agent.png")
+
+        val ask = screen()
+        val c2 = Canvas(ask)
+        val bar2 = AgentBar(ctx, wm) {}.apply { ask("⚠ KUMPIRMAHIN", "Gagawin ko: i-tap ang \"Send\"\nIpapadala ang \"Pauwi na ako\" kay Mama") {} }
+        c2.save(); c2.translate(0f, 102f); renderWrap(bar2.view, c2); c2.restore()
+        save(ask, "hud-agent-confirm.png")
+    }
+
+    private fun renderWrap(v: View, c: Canvas) {
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST))
+        v.layout(0, 0, w, v.measuredHeight)
+        v.draw(c)
     }
 
     private fun render(v: View, c: Canvas, vw: Int, vh: Int) {

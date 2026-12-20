@@ -129,8 +129,9 @@ class ChatPanel(private val ctx: Context, private val wm: WindowManager, private
         // Quick chips: one tap fills or does the common things.
         val chips = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         chips.addView(chip("Saan ang…") { setInput("Saan ang ") ; input.requestFocus(); showKeyboard() })
+        chips.addView(chip("Jarvis, …") { setInput("Jarvis, "); input.requestFocus(); showKeyboard() })
         chips.addView(chip("Ano ito?") { actions.onSend("Ano ang nasa screen ko at ano ang puwede kong gawin dito?", false) })
-        teachChip = chip("Turuan ako") { teach = !teach; chipStyle(teachChip, teach, Hud.CYAN); input.hint = if (teach) "Ano ang gusto mong matutunan?" else "Itanong o i-type: Saan ang…" }
+        teachChip = chip("Turuan ako") { teach = !teach; chipStyle(teachChip, teach, Hud.CYAN); input.hint = if (teach) "Ano ang gusto mong matutunan?" else "Itanong o iutos: Saan ang… / Buksan ang…" }
         chips.addView(teachChip)
         liveChip = chip("Live") { actions.onLive() }
         chips.addView(liveChip)
@@ -139,7 +140,7 @@ class ChatPanel(private val ctx: Context, private val wm: WindowManager, private
         // Input row.
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         Hud.label(input, sizeSp = 15f).apply {
-            hint = "Itanong o i-type: Saan ang…"; setHintTextColor(Hud.TEXT_DIM)
+            hint = "Itanong o iutos: Saan ang… / Buksan ang…"; setHintTextColor(Hud.TEXT_DIM)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_SEND
             background = GradientDrawable().apply { setColor(Color.argb(120, 0, 20, 32)); setStroke(dp(1), Hud.CYAN_SOFT); cornerRadius = 22 * d }
@@ -157,7 +158,7 @@ class ChatPanel(private val ctx: Context, private val wm: WindowManager, private
 
         root.addView(panel, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(8), 0, dp(8), dp(8)) })
         root.setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_OUTSIDE) { actions.onMinimize(); true } else false }
-        add(Who.TUC, "Kumusta! Ako si TUC. I-type kung ano ang hinahanap mo, hal. \"Saan ang Wi-Fi?\", at ituturo ko sa screen.")
+        add(Who.TUC, "Kumusta! Ako si TUC. Itanong ang hinahanap mo, hal. \"Saan ang Wi-Fi?\", at ituturo ko. O utusan mo ako, hal. \"Buksan ang YouTube at hanapin ang lofi\", at gagawin ko.")
     }
 
     private fun send() {

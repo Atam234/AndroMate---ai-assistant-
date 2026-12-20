@@ -12,8 +12,8 @@ android {
         // AccessibilityService.takeScreenshot (API 30) is how TUC sees the screen without MediaProjection prompts.
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "6.0.0"
+        versionCode = 2
+        versionName = "6.1.0"
     }
 
     buildTypes {
@@ -49,6 +49,11 @@ dependencies {
     // On-device eyes: OCR words (like Windows OCR in Nus / TutorialOverlay) and tracked objects (DeepCamera's local detection)
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:object-detection:17.0.2")
+
+    // Agent: Shizuku (ADB-level switches without root) and the on-device "Jarvis" wake word
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("ai.picovoice:porcupine-android:4.0.2")
 
     // Gemini Live over WebSocket
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

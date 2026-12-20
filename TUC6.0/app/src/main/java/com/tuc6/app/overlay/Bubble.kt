@@ -25,7 +25,7 @@ import kotlin.math.sin
  * shows a dot when an answer is waiting in the chat. Tap: open chat. Long-press: ask by voice.
  */
 class Bubble(private val context: Context, private val wm: WindowManager, private val onTap: () -> Unit, private val onLongPress: () -> Unit) {
-    enum class State { IDLE, THINKING, LISTENING, LIVE }
+    enum class State { IDLE, THINKING, LISTENING, LIVE, ACTING }
 
     private val size = Hud.dp(context, 44f).toInt()
     private val view = OrbView(context)
@@ -49,6 +49,8 @@ class Bubble(private val context: Context, private val wm: WindowManager, privat
 
     fun attach() { wm.addView(view, lp); view.contentDescription = "TUC: tap to chat, long-press to talk" }
     fun detach() { runCatching { wm.removeView(view) } }
+    /** Full brightness for a moment (the wake word was heard). */
+    fun awake() = view.awake()
     fun hide() { view.visibility = View.INVISIBLE }
     fun show() { view.visibility = View.VISIBLE }
 
@@ -84,7 +86,7 @@ class Bubble(private val context: Context, private val wm: WindowManager, privat
 
         override fun onDraw(canvas: Canvas) {
             val c = width / 2f; val r = c - 4f * d
-            val accent = if (state == State.LIVE) Hud.AMBER else Hud.CYAN
+            val accent = if (state == State.LIVE || state == State.ACTING) Hud.AMBER else Hud.CYAN
             fill.shader = RadialGradient(c, c, r, intArrayOf(Color.argb(240, 10, 40, 60), Hud.GLASS_DEEP), null, Shader.TileMode.CLAMP)
             canvas.drawCircle(c, c, r, fill)
             fill.shader = null
@@ -92,7 +94,7 @@ class Bubble(private val context: Context, private val wm: WindowManager, privat
             ring.strokeWidth = 1.2f * d; ring.alpha = 140
             canvas.drawCircle(c, c, r, ring)
             val box = RectF(c - r + 3f * d, c - r + 3f * d, c + r - 3f * d, c + r - 3f * d)
-            val speed = when (state) { State.THINKING -> 520f; State.LISTENING, State.LIVE -> 200f; State.IDLE -> 50f }
+            val speed = when (state) { State.THINKING -> 520f; State.ACTING -> 700f; State.LISTENING, State.LIVE -> 200f; State.IDLE -> 50f }
             ring.strokeWidth = 2.4f * d; ring.alpha = 255
             canvas.drawArc(box, t * speed, 80f, false, ring)
             canvas.drawArc(box, t * speed + 180f, 80f, false, ring)

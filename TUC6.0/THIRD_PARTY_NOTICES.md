@@ -27,4 +27,5 @@ text is reproduced, it is named here.
   project is included; do not copy any into TUC6.0 if it is ever sold or used commercially.
 
 Libraries: AndroidX, CameraX and ML Kit (Google, Apache 2.0 / ML Kit terms), OkHttp (Apache 2.0),
-kotlinx.serialization and kotlinx.coroutines (Apache 2.0).
+kotlinx.serialization and kotlinx.coroutines (Apache 2.0), Shizuku API and provider (RikkaApps, MIT),
+Porcupine for Android (Picovoice, Apache 2.0; using it needs a Picovoice AccessKey under Picovoice's terms).

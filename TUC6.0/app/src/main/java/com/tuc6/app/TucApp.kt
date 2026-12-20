@@ -14,6 +14,9 @@ class TucApp : Application() {
         settings = Settings(this)
     }
 
+    /** The brain alone, for the agent's one-JSON-action replies. */
+    fun client(): LlmClient = LlmClient(settings.brain, UrlConnectionTransport())
+
     /** A brain built from the current settings (cheap: no connection is held). */
     fun brain(): TucBrain {
         val http = UrlConnectionTransport()
