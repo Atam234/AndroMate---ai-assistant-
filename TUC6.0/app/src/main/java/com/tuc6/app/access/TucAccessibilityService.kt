@@ -112,7 +112,9 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     }
 
     override fun onDestroy() {
-        instance = null
+        // Turning the service off and on can destroy the old copy after the new one connected:
+        // only forget it if it is still this one, or the app and the wake word lose TUC.
+        if (instance === this) instance = null
         stopLive()
         agentCancel?.set(true)
         if (::agentBar.isInitialized) agentBar.dismiss()
@@ -220,11 +222,11 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     fun onWake(command: String) {
         bubble.awake()
         if (command.isNotBlank()) { WakeService.instance?.resume(); route(command, spoken = true); return }
-        val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60)
-        tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
-        scope.launch { delay(400); tone.release() }
-        if (agentCancel != null) { stopAgent(); WakeService.instance?.resume(); return } // "Jarvis" alone while working = stop
-        scope.launch { delay(250); askByVoice() }
+        if (agentCancel != null) { stopAgent(); voice.say("Itinigil ko na."); WakeService.instance?.resume(); return } // the name alone while working = stop
+        // Answer out loud like an assistant, then listen for the order once the reply has been said.
+        bubble.state = Bubble.State.LISTENING
+        status("${tuc.settings.wakeName.uppercase()} ▸ NAKIKINIG", "Ano po iyon?")
+        voice.say(REPLIES.random()) { scope.launch { delay(150); askByVoice() } }
     }
 
     // ---- the agent: does what you order --------------------------------------------------------------
@@ -550,6 +552,9 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     companion object {
         @Volatile var instance: TucAccessibilityService? = null
             private set
+
+        /** What TUC says when only its name is called. */
+        private val REPLIES = listOf("Ano po iyon?", "Opo?", "Nandito ako. Ano ang gagawin ko?", "Yes po?")
 
         private val SKIP = setOf("next", "susunod", "laktaw", "skip", "sunod")
         private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na")

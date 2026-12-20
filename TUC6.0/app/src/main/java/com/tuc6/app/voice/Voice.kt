@@ -57,8 +57,30 @@ class Voice(private val context: Context) {
         }
     }
 
-    fun say(s: String) {
-        if (ttsReady && s.isNotBlank()) tts?.speak(s, TextToSpeech.QUEUE_FLUSH, null, "tuc")
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val pending = mutableMapOf<String, () -> Unit>()
+    private var counter = 0
+
+    /** Speaks [s]; [onDone] runs on the main thread when it has been said (or at once if it cannot be). */
+    fun say(s: String, onDone: (() -> Unit)? = null) {
+        val t = tts
+        if (!ttsReady || t == null || s.isBlank()) { onDone?.let { main.post(it) }; return }
+        val id = "tuc${counter++}"
+        if (onDone != null) synchronized(pending) { pending[id] = onDone }
+        t.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) = finish(utteranceId)
+            @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) = finish(utteranceId)
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
+        })
+        if (t.speak(s, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
+        // A TTS engine that never reports back must not leave TUC deaf: give up waiting after a while.
+        main.postDelayed({ finish(id) }, 1500L + s.length * 90L)
+    }
+
+    private fun finish(id: String?) {
+        val cb = synchronized(pending) { pending.remove(id ?: return) } ?: return
+        main.post(cb)
     }
 
     fun stop() { tts?.stop(); recognizer?.cancel() }

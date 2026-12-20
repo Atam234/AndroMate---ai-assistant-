@@ -41,6 +41,7 @@ class WakeService : Service() {
     private var porcupine: PorcupineManager? = null
     private var recognizer: SpeechRecognizer? = null
     private var paused = false
+    private var errorsInARow = 0
     private var stopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -59,7 +60,7 @@ class WakeService : Service() {
 
     override fun onDestroy() {
         stopped = true
-        instance = null
+        if (instance === this) instance = null
         quiet()
         porcupine?.delete(); porcupine = null
         super.onDestroy()
@@ -100,10 +101,27 @@ class WakeService : Service() {
             setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle) {
                     val all = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    errorsInARow = 0
+                    all.firstOrNull()?.let { lastHeard = it }
                     val cmd = all.firstNotNullOfOrNull { Wake.command(it, tuc.settings.wakeName) }
                     if (cmd != null) heard(cmd) else again(150)
                 }
-                override fun onError(error: Int) = again(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 1500 else 250)
+                override fun onError(error: Int) {
+                    // 6/7 (silence, nothing matched) are normal between words; the rest are real problems.
+                    if (error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && error != SpeechRecognizer.ERROR_NO_MATCH) {
+                        errorsInARow++
+                        lastError = "speech recognizer error $error" + when (error) {
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> " (walang pahintulot sa mikropono)"
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> " (walang internet)"
+                            12, 13 -> " (hindi suportado ang wika; English na lang)"
+                            else -> ""
+                        }
+                        if (error == 12 || error == 13) englishOnly = true
+                    } else errorsInARow = 0
+                    // Back off when it keeps failing so the phone is not hammered (and does not beep nonstop).
+                    val wait = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 1500L else 250L
+                    again(wait + minOf(errorsInARow, 10) * 1000L)
+                }
                 override fun onPartialResults(partial: Bundle) {}
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
@@ -114,9 +132,9 @@ class WakeService : Service() {
             })
             startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fil-PH")
+                // Not "prefer offline": most phones have no offline Filipino model, and then nothing is heard.
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (englishOnly) "en-US" else "fil-PH")
                 putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-US", "en-PH"))
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             })
         }
@@ -127,7 +145,8 @@ class WakeService : Service() {
     /** The wake word was heard; [command] is what came after it ("" = only the name). */
     private fun heard(command: String) {
         val tucService = TucAccessibilityService.instance
-        if (tucService == null) { again(1000); return }
+        if (tucService == null) { lastError = "narinig ang \"${tuc.settings.wakeName}\" pero naka-off si TUC sa Accessibility"; again(1000); return }
+        lastError = ""
         pause()
         tucService.onWake(command) // calls resume() when it is done listening
     }
@@ -155,6 +174,14 @@ class WakeService : Service() {
 
         @Volatile var instance: WakeService? = null
             private set
+
+        /** What the ear last understood and its last problem, shown in the app to see why it does not answer. */
+        @Volatile var lastHeard = ""
+        @Volatile var lastError = ""
+        @Volatile private var englishOnly = false
+
+        /** Which ear is on. */
+        val engine: String get() = if (instance?.porcupine != null) "Porcupine (on-device)" else "speech recognizer ng phone"
 
         /** Porcupine's built-in keyword for this name, if it has one. */
         fun builtIn(name: String): Porcupine.BuiltInKeyword? =

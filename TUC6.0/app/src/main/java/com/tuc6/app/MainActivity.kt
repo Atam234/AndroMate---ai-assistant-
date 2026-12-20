@@ -62,6 +62,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var wakeName: EditText
     private lateinit var picoKey: EditText
     private lateinit var shizukuState: TextView
+    private lateinit var wakeState: TextView
+    private val ticker = object : Runnable { override fun run() { refreshStates(); window.decorView.postDelayed(this, 1500) } }
     private lateinit var shizukuButton: TextView
     private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refreshStates() } }
     private val presetNames = ProviderConfig.PRESETS.keys.toList()
@@ -77,22 +79,39 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuListener) }; super.onDestroy() }
 
-    override fun onResume() { super.onResume(); refreshStates() }
-    override fun onPause() { super.onPause(); save() }
+    override fun onResume() { super.onResume(); window.decorView.post(ticker) }
+    override fun onPause() { super.onPause(); window.decorView.removeCallbacks(ticker); save() }
+
+    /** On in Accessibility settings, even before (or between) its connections. */
+    private fun serviceEnabled(): Boolean {
+        val list = SystemSettings.Secure.getString(contentResolver, SystemSettings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        return list.split(':').any { it.startsWith("$packageName/") }
+    }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults); refreshStates()
     }
 
     private fun refreshStates() {
-        val on = TucAccessibilityService.instance != null
-        serviceState.text = if (on) "✓ NAKA-ON — makikita mo ang maliit na TUC sa gilid ng screen." else "✗ NAKA-OFF — buksan, piliin ang TUC6.0, at i-on."
+        val connected = TucAccessibilityService.instance != null
+        val on = connected || serviceEnabled()
+        serviceState.text = when {
+            connected -> "✓ NAKA-ON — makikita mo ang maliit na TUC sa gilid ng screen."
+            on -> "⟳ NAKA-ON sa settings, kumokonekta pa… Kung matagal, i-off at i-on ulit ang TUC6.0 sa Accessibility."
+            else -> "✗ NAKA-OFF — buksan, piliin ang TUC6.0, at i-on."
+        }
         serviceState.setTextColor(if (on) Hud.CYAN else Hud.AMBER)
         serviceButton.text = if (on) "Buksan ang Accessibility settings" else "I-on ang TUC ▸"
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val wake = WakeService.instance != null
         wakeSwitch.text = if (wake) "■ Patayin ang \"${s.wakeName}\"" else "▶ Buhayin ang \"${s.wakeName}\""
         wakeSwitch.setTextColor(if (wake) Hud.AMBER else Hud.CYAN)
+        wakeState.text = when {
+            !wake -> "○ Hindi nakikinig. I-tap ang Buhayin, saka sabihin: \"${s.wakeName}\"."
+            WakeService.lastError.isNotBlank() -> "⚠ ${WakeService.lastError}" + heardLine()
+            else -> "✓ Nakikinig gamit ang ${WakeService.engine}. Sabihin: \"${s.wakeName}\"" + heardLine()
+        }
+        wakeState.setTextColor(if (wake && WakeService.lastError.isBlank()) Hud.CYAN else if (wake) Hud.AMBER else Hud.TEXT_DIM)
         shizukuState.text = when {
             ShizukuShell.ready() -> "✓ Shizuku: KONEKTADO — kaya na niyang i-on/off ang Wi-Fi, Bluetooth, data at iba pa nang direkta."
             ShizukuShell.running() -> "○ Shizuku: tumatakbo — i-tap sa ibaba para payagan si TUC."
@@ -149,6 +168,7 @@ class MainActivity : AppCompatActivity() {
             picoKey = field(c, "Picovoice AccessKey (opsyonal, mas tipid sa baterya)", s.picovoiceKey, secret = true)
             c.addView(note("Libre ang key sa console.picovoice.ai. Kung wala, gagamitin ang speech recognizer ng phone (mas magastos sa baterya; may phone na tumutunog bawat ulit)."))
             wakeSwitch = hudButton("▶ Buhayin") { toggleWake() }.also { c.addView(it) }
+            wakeState = note("").also { c.addView(it) }
             shizukuState = note("").also { c.addView(it) }
             shizukuButton = hudButton("Shizuku") {
                 if (ShizukuShell.running()) ShizukuShell.requestPermission()
@@ -222,6 +242,8 @@ class MainActivity : AppCompatActivity() {
         s.wakeName = wakeName.text.toString().ifBlank { "Jarvis" }
         s.picovoiceKey = picoKey.text.toString()
     }
+
+    private fun heardLine() = if (WakeService.lastHeard.isBlank()) "" else "\nHuling narinig: \"${WakeService.lastHeard.take(80)}\""
 
     private fun toggleWake() {
         save()
