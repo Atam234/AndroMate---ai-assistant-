@@ -40,8 +40,10 @@ on-device "Jarvis" keyword listens; nothing leaves the phone until it hears the 
 phone's speech recognizer listens in a loop and matches *jarvis* and its common mis-hearings (*jarbis,
 dyarvis...*); that uses more battery and some phones beep on each restart. Another name can be set; only
 Porcupine's built-in names (Jarvis, Computer, Terminator...) use Porcupine. Say the order in the same
-breath (*"Jarvis, i-on ang wifi"*) or say *"Jarvis"*, wait for the tone, then speak. Android needs the
-microphone service to be started from the app's own screen.
+breath (*"Jarvis, ituro ang Play Store"*) or say *"Jarvis"* alone: TUC answers *"Opo?"* and listens. The
+listener (`wake/WakeEar.kt`) runs inside the accessibility service, so it starts with TUC and needs no
+background service of its own; the notification service is optional and never restarted in the
+background. If TUC ever crashes, the app shows the last error under the wake switch.
 
 **Routing.** The wake name is dropped, then the first telling word decides: *ituro / ipakita / saan /
 ano / paano / where / show...* → point (nothing is tapped); *buksan / i-on / tawagan / open / play...* →

@@ -24,7 +24,7 @@ import com.tuc6.app.tuc
 import com.tuc6.app.util.Images
 import com.tuc6.app.vision.OnDeviceEyes
 import com.tuc6.app.voice.Voice
-import com.tuc6.app.wake.WakeService
+import com.tuc6.app.wake.WakeEar
 import com.tuc6.core.agent.AgentAction
 import com.tuc6.core.agent.AgentEvent
 import com.tuc6.core.agent.AgentLoop
@@ -44,6 +44,7 @@ import com.tuc6.core.model.PlacedMark
 import com.tuc6.core.model.Rect
 import com.tuc6.core.vision.FramePacer
 import com.tuc6.core.vision.ImageBudget
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,7 +70,19 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     /** A screen look: the frame the model sees, its scale from screen pixels, and the bitmap for hashing. */
     class Captured(val frame: Frame, val k: Float, val bitmap: Bitmap)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    /** An error in one answer is reported in the chat; it must never crash the app and turn TUC off. */
+    private val oops = CoroutineExceptionHandler { _, t ->
+        android.util.Log.e("TUC", "uncaught", t)
+        tuc.recordError(t)
+        runCatching { bubble.state = Bubble.State.IDLE; agentBar.dismiss(); chat.add(ChatPanel.Who.SYSTEM, "⚠ May error: ${t.message?.take(140)}") }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + oops)
+    /** Listens for the wake name while TUC is on (Settings ▸ wake). */
+    lateinit var ear: WakeEar
+        private set
+    private val prefWatcher = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != null && key.startsWith("wake.")) applyWakeSettings()
+    }
     private lateinit var wm: WindowManager
     private lateinit var root: FrameLayout
     private lateinit var marks: MarkView
@@ -106,9 +119,13 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         bubble = Bubble(this, wm, onTap = { if (agentCancel != null) stopAgent() else toggleChat() }, onLongPress = ::askByVoice).also { it.attach() }
         agentBar = AgentBar(this, wm, ::stopAgent)
         status("TUC ▸ ONLINE", "Pindutin ang maliit na TUC para mag-chat. I-hold para magsalita.")
-        // Android may refuse a microphone service started from here; the app's own switch always works.
-        if (tuc.settings.wakeOn && WakeService.instance == null) runCatching { WakeService.start(this) }
-            .onFailure { chat.add(ChatPanel.Who.SYSTEM, "Buksan ang TUC6.0 app para buhayin ang \"${tuc.settings.wakeName}\".") }
+        ear = WakeEar(this, object : WakeEar.Callbacks {
+            override fun onSpotted() = onWakeHeard()
+            override fun onLost() = onWakeLost()
+            override fun onHeard(command: String) = onWake(command)
+        })
+        tuc.settings.watch(prefWatcher)
+        applyWakeSettings()
     }
 
     override fun onDestroy() {
@@ -116,6 +133,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         // only forget it if it is still this one, or the app and the wake word lose TUC.
         if (instance === this) instance = null
         stopLive()
+        if (::ear.isInitialized) ear.stop()
+        tuc.settings.unwatch(prefWatcher)
         agentCancel?.set(true)
         if (::agentBar.isInitialized) agentBar.dismiss()
         scope.cancel()
@@ -245,13 +264,26 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     }
 
     fun askByVoice() {
-        WakeService.instance?.pause()
+        ear.pause()
         bubble.state = Bubble.State.LISTENING
         status("TUC ▸ NAKIKINIG", "Magsalita na…")
         voice.listen(
             onPartial = { status("TUC ▸ NAKIKINIG", "… $it") },
-            onError = { bubble.state = Bubble.State.IDLE; status("TUC ▸ ERROR", it); WakeService.instance?.resume() },
-        ) { bubble.state = Bubble.State.IDLE; WakeService.instance?.resume(); route(it, spoken = true) }
+            onError = { bubble.state = Bubble.State.IDLE; status("TUC ▸ ERROR", it); ear.resume() },
+        ) { bubble.state = Bubble.State.IDLE; ear.resume(); route(it, spoken = true) }
+    }
+
+    /** Starts, stops or restarts the ear to match the settings (also called when they change). */
+    fun applyWakeSettings() {
+        if (!::ear.isInitialized) return
+        val s = tuc.settings
+        val changed = ear.name != s.wakeName || ear.accessKey != s.picovoiceKey
+        ear.name = s.wakeName; ear.accessKey = s.picovoiceKey
+        when {
+            !s.wakeOn -> ear.stop()
+            changed -> { ear.stop(); ear.start() }
+            else -> ear.start()
+        }
     }
 
     /** The name was caught mid-sentence: light up at once, while the rest of the sentence is heard. */
@@ -267,8 +299,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     /** The wake word was heard. [command] is what followed it; blank means "listen for it now". */
     fun onWake(command: String) {
         bubble.awake()
-        if (command.isNotBlank()) { WakeService.instance?.resume(); route(command, spoken = true); return }
-        if (agentCancel != null) { stopAgent(); voice.say("Itinigil ko na."); WakeService.instance?.resume(); return } // the name alone while working = stop
+        if (command.isNotBlank()) { ear.resume(); route(command, spoken = true); return }
+        if (agentCancel != null) { stopAgent(); voice.say("Itinigil ko na."); ear.resume(); return } // the name alone while working = stop
         // Answer out loud like an assistant, then listen for the order once the reply has been said.
         bubble.state = Bubble.State.LISTENING
         status("${tuc.settings.wakeName.uppercase()} ▸ NAKIKINIG", "Ano po iyon?")
@@ -483,7 +515,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         if (live != null) { stopLive(); chat.add(ChatPanel.Who.SYSTEM, "LIVE ▸ OFF"); return }
         val key = tuc.settings.geminiLiveKey
         if (key.isBlank()) { chat.add(ChatPanel.Who.SYSTEM, "Ilagay muna ang Gemini API key (Live) sa TUC6.0 app ▸ Advanced."); return }
-        WakeService.instance?.pause() // Live needs the microphone
+        ear.pause() // Live needs the microphone
         chat.close()
         val io = AudioIO().also { audio = it }
         val session = GeminiLive(key, tuc.settings.geminiLiveModel, LIVE_SYSTEM, object : GeminiLive.Listener {
@@ -532,7 +564,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         live?.close(); live = null
         audio?.stop(); audio = null
         liveMsg = null
-        WakeService.instance?.resume()
+        ear.resume()
         if (::bubble.isInitialized) bubble.state = Bubble.State.IDLE
         if (::chat.isInitialized) chat.setLive(false)
     }

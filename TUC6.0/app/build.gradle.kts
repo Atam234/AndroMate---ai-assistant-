@@ -16,6 +16,18 @@ android {
         versionName = "6.1.0"
     }
 
+    // One fixed debug key for every build machine, so a new APK always installs over the old one.
+    // (A different key forces an uninstall, which also turns TUC off in Accessibility.)
+    // Debug-only key with Android's standard public password; not used for release builds.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

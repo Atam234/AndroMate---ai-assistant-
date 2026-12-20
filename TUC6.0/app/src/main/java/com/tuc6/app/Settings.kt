@@ -63,6 +63,15 @@ class Settings(context: Context) {
         get() = p.getInt("agent.steps", 20)
         set(v) = p.edit().putInt("agent.steps", v.coerceIn(3, 60)).apply()
 
+    /** Hold [l] strongly: SharedPreferences keeps only a weak reference. */
+    fun watch(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) = p.registerOnSharedPreferenceChangeListener(l)
+    fun unwatch(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) = p.unregisterOnSharedPreferenceChangeListener(l)
+
+    /** The last error that crashed or nearly crashed TUC, shown in the app (helps find what turns it off). */
+    var lastCrash: String
+        get() = p.getString("last.crash", "")!!
+        set(v) = p.edit().putString("last.crash", v).commit().let { }
+
     private fun read(prefix: String): ProviderConfig? {
         val kind = p.getString("$prefix.kind", null) ?: return null
         return ProviderConfig(

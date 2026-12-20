@@ -63,6 +63,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var picoKey: EditText
     private lateinit var shizukuState: TextView
     private lateinit var wakeState: TextView
+    private lateinit var crashState: TextView
+    private lateinit var batteryButton: TextView
     private val ticker = object : Runnable { override fun run() { refreshStates(); window.decorView.postDelayed(this, 1500) } }
     private lateinit var shizukuButton: TextView
     private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refreshStates() } }
@@ -102,16 +104,24 @@ class MainActivity : AppCompatActivity() {
         }
         serviceState.setTextColor(if (on) Hud.CYAN else Hud.AMBER)
         serviceButton.text = if (on) "Buksan ang Accessibility settings" else "I-on ang TUC ▸"
+        val free = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        batteryButton.text = if (free) "✓ Hindi papatayin ng battery saver" else "Huwag patayin ng battery saver ▸"
+        batteryButton.setTextColor(if (free) Hud.TEXT_DIM else Hud.AMBER)
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val wake = WakeService.instance != null
+        val ear = TucAccessibilityService.instance?.ear
+        val wake = s.wakeOn
         wakeSwitch.text = if (wake) "■ Patayin ang \"${s.wakeName}\"" else "▶ Buhayin ang \"${s.wakeName}\""
         wakeSwitch.setTextColor(if (wake) Hud.AMBER else Hud.CYAN)
+        val err = ear?.lastError.orEmpty()
         wakeState.text = when {
             !wake -> "○ Hindi nakikinig. I-tap ang Buhayin, saka sabihin: \"${s.wakeName}\"."
-            WakeService.lastError.isNotBlank() -> "⚠ ${WakeService.lastError}" + heardLine()
-            else -> "✓ Nakikinig gamit ang ${WakeService.engine}. Sabihin: \"${s.wakeName}\"" + heardLine()
+            ear == null -> "⚠ Naka-off si TUC sa Accessibility (hakbang 2), kaya walang nakikinig."
+            err.isNotBlank() -> "⚠ $err" + heardLine(ear.lastHeard)
+            else -> "✓ Nakikinig gamit ang ${ear.engine}. Sabihin: \"${s.wakeName}\"" + heardLine(ear.lastHeard)
         }
-        wakeState.setTextColor(if (wake && WakeService.lastError.isBlank()) Hud.CYAN else if (wake) Hud.AMBER else Hud.TEXT_DIM)
+        wakeState.setTextColor(if (wake && ear != null && err.isBlank()) Hud.CYAN else if (wake) Hud.AMBER else Hud.TEXT_DIM)
+        crashState.text = if (s.lastCrash.isBlank()) "" else "Huling error ni TUC: ${s.lastCrash}"
+        crashState.visibility = if (s.lastCrash.isBlank()) View.GONE else View.VISIBLE
         shizukuState.text = when {
             ShizukuShell.ready() -> "✓ Shizuku: KONEKTADO — kaya na niyang i-on/off ang Wi-Fi, Bluetooth, data at iba pa nang direkta."
             ShizukuShell.running() -> "○ Shizuku: tumatakbo — i-tap sa ibaba para payagan si TUC."
@@ -144,6 +154,10 @@ class MainActivity : AppCompatActivity() {
             c.addView(note("Para makita ni TUC ang screen, makaguhit ng marka sa ibabaw ng ibang app, at (kapag inutusan mo) makapag-tap para sa iyo."))
             serviceState = note("").also { c.addView(it) }
             serviceButton = hudButton("I-on ang TUC ▸") { startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }.also { c.addView(it) }
+            batteryButton = hudButton("Huwag patayin ng battery saver ▸") {
+                runCatching { startActivity(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
+                    .onFailure { startActivity(Intent(SystemSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            }.also { c.addView(it) }
             micState = note("").also { c.addView(it) }
             c.addView(hudButton("Payagan ang mikropono at camera", accent = Hud.TEXT_DIM) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA), 1)
@@ -165,10 +179,14 @@ class MainActivity : AppCompatActivity() {
         col.addView(card("4 ▸ JARVIS AGENT: GAGAWIN PARA SA IYO") { c ->
             c.addView(note("Sabihin ang \"Jarvis\" o i-type ang utos sa chat: \"Jarvis, buksan ang YouTube at hanapin ang lofi\", \"i-on ang Bluetooth\". Bago magpadala, magbayad, magbura o tumawag, magtatanong muna siya. Hindi siya nagta-type ng password o OTP. May STOP button sa itaas habang gumagawa siya."))
             wakeName = field(c, "Pangalan na gigising sa kanya", s.wakeName)
-            picoKey = field(c, "Picovoice AccessKey (opsyonal, mas tipid sa baterya)", s.picovoiceKey, secret = true)
-            c.addView(note("Libre ang key sa console.picovoice.ai. Kung wala, gagamitin ang speech recognizer ng phone (mas magastos sa baterya; may phone na tumutunog bawat ulit)."))
+            picoKey = field(c, "Picovoice AccessKey (para sumagot agad)", s.picovoiceKey, secret = true)
+            c.addView(note("Para sumagot agad si Jarvis sa unang tawag: kumuha ng LIBRENG AccessKey (mag-sign up, kopyahin ang key, i-paste sa itaas). Sa phone mismo nakikinig, walang pagitan, tipid sa baterya. Kung wala, ang speech recognizer ng phone ang gagamitin: gumagana, pero may maikling antala at puwedeng hindi marinig ang tawag habang nagre-restart ito."))
+            c.addView(hudButton("Kumuha ng libreng key ▸", accent = Hud.TEXT_DIM) {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://console.picovoice.ai/")))
+            })
             wakeSwitch = hudButton("▶ Buhayin") { toggleWake() }.also { c.addView(it) }
             wakeState = note("").also { c.addView(it) }
+            crashState = note("").also { it.setTextColor(Hud.AMBER); c.addView(it) }
             shizukuState = note("").also { c.addView(it) }
             shizukuButton = hudButton("Shizuku") {
                 if (ShizukuShell.running()) ShizukuShell.requestPermission()
@@ -243,18 +261,18 @@ class MainActivity : AppCompatActivity() {
         s.picovoiceKey = picoKey.text.toString()
     }
 
-    private fun heardLine() = if (WakeService.lastHeard.isBlank()) "" else "\nHuling narinig: \"${WakeService.lastHeard.take(80)}\""
+    private fun heardLine(h: String) = if (h.isBlank()) "" else "\nHuling narinig: \"${h.take(80)}\""
 
     private fun toggleWake() {
         save()
-        if (WakeService.instance != null) { s.wakeOn = false; WakeService.stop(this); wakeSwitch.postDelayed(::refreshStates, 300); return }
+        if (s.wakeOn) { s.wakeOn = false; WakeService.stop(this); refreshStates(); return }
         val need = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (Manifest.permission.RECORD_AUDIO in need) { requestPermissions(need.toTypedArray(), 2); toast("Payagan ang mikropono, saka i-tap ulit."); return }
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 3)
         if (TucAccessibilityService.instance == null) toast("I-on din si TUC (hakbang 2) para may sasagot sa \"${s.wakeName}\".")
-        s.wakeOn = true
-        WakeService.start(this)
+        s.wakeOn = true // the accessibility service sees this and starts listening
+        WakeService.start(this) // the notification; it also helps some phones allow the microphone
         wakeSwitch.postDelayed(::refreshStates, 500)
     }
 
