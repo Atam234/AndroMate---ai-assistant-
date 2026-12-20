@@ -4,6 +4,7 @@ import com.tuc6.core.model.Frame
 import com.tuc6.core.model.FrameSource
 import com.tuc6.core.model.UiElement
 import com.tuc6.core.safety.Guard
+import com.tuc6.core.snap.Mentions
 
 /**
  * What the brain is told. Short and flat, with every tag shown as a real example (Nus: small
@@ -18,7 +19,8 @@ object Prompts {
     /** Control kinds whose names are UI labels; other text stays on the phone (Nus fastpoint). */
     private val SENT_ROLES = setOf("Button", "ImageButton", "TextView", "CheckBox", "Switch", "RadioButton", "EditText", "Tab", "MenuItem", "Spinner", "ImageView", "ToggleButton", "View")
 
-    fun system(source: FrameSource, coords: CoordSpace, language: String): String {
+    /** [many]: the question asks about several things ("ituro mo lahat ng app"): every one gets its own tag. */
+    fun system(source: FrameSource, coords: CoordSpace, language: String, many: Boolean = false): String {
         val where = if (source == FrameSource.SCREEN) "their phone screen" else "what their phone camera sees right now"
         val place = when (coords) {
             is CoordSpace.Pixels -> "in pixels of this ${coords.width}x${coords.height} image: left,top,right,bottom"
@@ -35,7 +37,8 @@ object Prompts {
             "[ARROW:\"Total\" -> \"Tax\"]  a line from one thing to another, when one explains the other.",
             "Name a thing by its number from the list, or by the words written on it. Only for a thing with neither (an icon with no label, a photo, an object in the camera view), give its place $place, then what it is: [ARROW:$example:the gear icon]",
             "[FIND:the small blue gear icon at the top]  when you are unsure where it is: describe it and a grounding model will find it.",
-            "If what they need is not on this screen, say where to go first and point at the first step. Mark one to three things, only things really here. Never say a tag, number or coordinate out loud.",
+            if (many) "They asked about several things: mark every one of them that is here, one tag each, up to ${Mentions.MAX_MANY}, in the order you name them. Never name a thing without its tag. Prefer the number from the list: [ARROW:12] [ARROW:15]. Never say a tag, number or coordinate out loud."
+            else "If what they need is not on this screen, say where to go first and point at the first step. Mark one to three things, only things really here. Never say a tag, number or coordinate out loud.",
             "Never tell them to tap something that pays, sends, deletes or confirms without saying so plainly first.",
             "Reply in $language.",
         ).joinToString("\n")

@@ -130,6 +130,45 @@ class HudPreviewTest {
         save(shot, "hud-tour.png")
     }
 
+    /** "Ituro mo lahat ng AI app": five icons side by side, each numbered and named, nothing piled up. */
+    @Test fun manyMarksOnHome() {
+        val shot = home()
+        val c = Canvas(shot)
+        val names = listOf("Claude", "ChatGPT", "Gemini", "Wikipedia", "ElevenReader")
+        val marks = MarkView(ctx).apply {
+            lifetimeMs = 60_000
+            show(names.mapIndexed { i, n -> PlacedMark(MarkShape.ARROW, Rect(18f + i * 243f, 640f, 225f, 260f), n, Certainty.CONFIRMED) })
+        }
+        Thread.sleep(1600)
+        render(marks, c, w, h)
+        val d = ctx.resources.displayMetrics.density
+        val caption = com.tuc6.app.overlay.Hud.label(android.widget.TextView(ctx), sizeSp = 15f).apply {
+            setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
+            background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
+            text = "TUC ▸ 5 TARGET\nNarito silang lahat: si Claude, si ChatGPT, at si Gemini. Kasama rin ang Wikipedia at ang ElevenReader.\n1 Claude · 2 ChatGPT · 3 Gemini · 4 Wikipedia · 5 ElevenReader"
+        }
+        c.save(); c.translate(36f, h - 620f); render(caption, c, w - 72, (150 * d).toInt()); c.restore()
+        save(shot, "hud-many.png")
+    }
+
+    /** A dark home screen: a search bar and a row of five round app icons with their names. */
+    private fun home(): Bitmap {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawColor(Color.rgb(8, 8, 10))
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = Color.rgb(40, 42, 46); c.drawRoundRect(60f, 230f, w - 60f, 400f, 85f, 85f, p)
+        val colors = listOf(Color.rgb(217, 119, 87), Color.WHITE, Color.rgb(120, 140, 250), Color.rgb(40, 40, 40), Color.rgb(20, 20, 20))
+        val names = listOf("Claude", "ChatGPT", "Gemini", "Wikipedia", "ElevenRea…")
+        p.textSize = 40f; p.textAlign = Paint.Align.CENTER
+        for (i in 0 until 5) {
+            val cx = 18f + i * 243f + 112f
+            p.color = colors[i]; c.drawCircle(cx, 730f, 88f, p)
+            p.color = Color.WHITE; c.drawText(names[i], cx, 880f, p)
+        }
+        return b
+    }
+
     /** A dim desk seen through the camera: a clock, a mug, a laptop, a notebook and a plant. */
     private fun desk(): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

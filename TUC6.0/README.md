@@ -22,6 +22,10 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 - **Camera mode** — point at the real world. The phone itself names 80 kinds of things (cup, bottle,
   phone, laptop, chair, book, clock, person, car, dog...), so *"nasaan ang tasa?"* gets its arrow before
   the AI answers, and marks follow their things as the camera moves.
+- **Many at once** — *"ituro mo lahat ng AI app"* marks every one (up to 12), numbered, with a legend
+  in the chat (*1 Claude · 2 ChatGPT · 3 Gemini…*). Anything the answer names that is written on a control
+  on the screen gets its mark even when the AI forgot to tag it. Marks side by side are drawn compactly
+  (brackets, number, small name tag) and name panels never cover each other or another target.
 - **Isa-isahin** — the **ISA-ISA** button (or *"isa-isahin mo"*, *"ano-ano ang nakikita mo?"*) goes through
   everything in view one by one: a number on each thing, then a lock-on, its name and a line about it,
   said aloud, and on to the next. *Susunod*, *balik*, *ulitin*, *tigil* steer it. Works on the screen too

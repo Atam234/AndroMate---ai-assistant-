@@ -49,6 +49,7 @@ class MarkView(context: Context) : View(context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Hud.MONO; textSize = 10f * d; letterSpacing = 0.12f }
     private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Hud.SANS; textSize = 15f * d; color = Hud.TEXT }
+    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Hud.SANS; textSize = 12f * d; color = Hud.TEXT }
     private val sweep = Paint()
 
     private val ticker = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -106,23 +107,84 @@ class MarkView(context: Context) : View(context) {
         val screen = Rect(0f, 0f, width.toFloat(), height.toFloat())
         if (tourFocus >= 0) { drawTour(canvas, screen); return }
         drawSweep(canvas)
-        val placed = mutableListOf<Rect>()
+        val targets = marks.map { mapping.rect(it.rect) }
+        // Many things, or two side by side: rings and name panels would pile up, so each gets
+        // corner brackets, its number and a small name tag instead.
+        if (crowded(targets)) { drawMany(canvas, targets, screen); return }
+        // Every target is kept clear of every name panel, and each panel of the ones placed before it.
+        val signs = mutableListOf<Rect>()
         marks.forEachIndexed { i, m ->
-            val r = mapping.rect(m.rect)
+            val r = targets[i]
+            val avoid = targets.filterIndexed { j, _ -> j != i } + signs
             val approx = m.certainty == Certainty.APPROXIMATE
             val color = when (m.shape) { MarkShape.WRONG -> Hud.AMBER; else -> Hud.CYAN }
             val tag = "TGT·%02d ▸ %s".format(i + 1, if (approx) "≈ APPROX" else "LOCKED")
-            when (m.shape) {
-                MarkShape.ARROW -> { reticle(canvas, r, color, approx); callout(canvas, r, tag, m.label, color, screen, placed) }
-                MarkShape.CIRCLE -> { reticle(canvas, r, color, approx); if (m.label.isNotBlank()) callout(canvas, r, tag, m.label, color, screen, placed) }
-                MarkShape.BOX -> { brackets(canvas, r, color, approx, frame = true); if (m.label.isNotBlank()) callout(canvas, r, tag, m.label, color, screen, placed) }
-                MarkShape.UNDERLINE -> underline(canvas, r, color)
-                MarkShape.LINK -> m.to?.let { link(canvas, r, mapping.rect(it)) }
-                MarkShape.WRONG -> { reticle(canvas, r, Hud.AMBER, approx); callout(canvas, r, "TGT·%02d ▸ CHECK".format(i + 1), m.note.ifBlank { m.label }.let { "✕ $it" }, Hud.AMBER, screen, placed) }
-                MarkShape.RIGHT -> tick(canvas, r)
+            val sign: Rect? = when (m.shape) {
+                MarkShape.ARROW -> { reticle(canvas, r, color, approx); callout(canvas, r, tag, m.label, color, screen, avoid) }
+                MarkShape.CIRCLE -> { reticle(canvas, r, color, approx); if (m.label.isNotBlank()) callout(canvas, r, tag, m.label, color, screen, avoid) else null }
+                MarkShape.BOX -> { brackets(canvas, r, color, approx, frame = true); if (m.label.isNotBlank()) callout(canvas, r, tag, m.label, color, screen, avoid) else null }
+                MarkShape.UNDERLINE -> { underline(canvas, r, color); null }
+                MarkShape.LINK -> { m.to?.let { link(canvas, r, mapping.rect(it)) }; null }
+                MarkShape.WRONG -> { reticle(canvas, r, Hud.AMBER, approx); callout(canvas, r, "TGT·%02d ▸ CHECK".format(i + 1), m.note.ifBlank { m.label }.let { "✕ $it" }, Hud.AMBER, screen, avoid) }
+                MarkShape.RIGHT -> { tick(canvas, r); null }
             }
-            placed += r
+            sign?.let { signs += it }
         }
+    }
+
+    /** Five or more marks, or any two so close that their rings and panels would overlap. */
+    private fun crowded(targets: List<Rect>): Boolean {
+        val pointy = marks.count { it.shape == MarkShape.ARROW || it.shape == MarkShape.CIRCLE || it.shape == MarkShape.BOX }
+        if (pointy >= 5) return true
+        // What each mark covers on the screen: its ring, or for a big target its bracket frame.
+        val feet = targets.map { r ->
+            if (isLarge(r)) r.inset(-12f * d)
+            else Rect.around(r.center, radiusOf(r) + 12f * d)
+        }
+        for (i in feet.indices) for (j in i + 1 until feet.size) if (feet[i].intersect(feet[j]) != null) return true
+        return false
+    }
+
+    /** Every target with brackets, a numbered disc and, where it fits, a small name tag under (or over) it. */
+    private fun drawMany(canvas: Canvas, targets: List<Rect>, screen: Rect) {
+        val tags = mutableListOf<Rect>()
+        marks.forEachIndexed { i, m ->
+            val r = targets[i]
+            val approx = m.certainty == Certainty.APPROXIMATE
+            when (m.shape) {
+                MarkShape.UNDERLINE -> underline(canvas, r, Hud.CYAN)
+                MarkShape.LINK -> m.to?.let { link(canvas, r, mapping.rect(it)) }
+                MarkShape.RIGHT -> tick(canvas, r)
+                else -> brackets(canvas, r, if (m.shape == MarkShape.WRONG) Hud.AMBER else Hud.CYAN, approx, frame = false)
+            }
+        }
+        marks.forEachIndexed { i, m ->
+            val r = targets[i]
+            chip(canvas, r, i + 1, m.certainty == Certainty.APPROXIMATE, current = true, corners = false)
+            if (m.label.isNotBlank()) nameTag(canvas, r, m.label, targets.filterIndexed { j, _ -> j != i } + tags, screen)?.let { tags += it }
+        }
+    }
+
+    /** A small glass tag with the name, below the target or above it; left out when it fits nowhere. */
+    private fun nameTag(canvas: Canvas, r: Rect, label: String, avoid: List<Rect>, screen: Rect): Rect? {
+        val text = if (label.length > 22) label.take(21) + "…" else label
+        small.textSize = 12f * d
+        val tw = small.measureText(text) + 14f * d
+        val th = 20f * d
+        val x = (r.center.x - tw / 2f).coerceIn(4f * d, screen.right - tw - 4f * d)
+        val gap = 6f * d + 4f * d * (1f - lock)
+        val spots = listOf(Rect(x, r.bottom + gap, tw, th), Rect(x, r.y - gap - th, tw, th))
+        val spot = spots.firstOrNull { s -> screen.contains(s) && avoid.none { o -> o.intersect(s) != null } } ?: return null
+        val box = RectF(spot.x, spot.y, spot.right, spot.bottom)
+        val reveal = ease(((t - 0.3f) / 0.3f).coerceIn(0f, 1f))
+        if (reveal <= 0f) return spot
+        fill.shader = null; fill.color = Hud.GLASS_DEEP; fill.alpha = (225 * fade * reveal).toInt()
+        canvas.drawRoundRect(box, 6f * d, 6f * d, fill)
+        glow.pathEffect = null; glow.strokeWidth = 1.2f * d; setGlow(Hud.CYAN, (220 * reveal).toInt(), 4f)
+        canvas.drawRoundRect(box, 6f * d, 6f * d, glow)
+        small.color = Hud.TEXT; small.alpha = (255 * fade * reveal).toInt()
+        canvas.drawText(text, spot.x + 7f * d, spot.y + th / 2f + small.textSize * 0.35f, small)
+        return spot
     }
 
     /** The others as numbered tags first, then the current one on top with its reticle and name. */
@@ -141,8 +203,8 @@ class MarkView(context: Context) : View(context) {
     }
 
     /** A thing waiting its turn: faint corners round it and its number in a small glass disc. */
-    private fun chip(canvas: Canvas, r: Rect, n: Int, approx: Boolean, current: Boolean = false) {
-        if (!current) {
+    private fun chip(canvas: Canvas, r: Rect, n: Int, approx: Boolean, current: Boolean = false, corners: Boolean = !current) {
+        if (corners) {
             val len = (min(r.w, r.h) * 0.25f).coerceIn(6f * d, 16f * d)
             glow.pathEffect = if (approx) DashPathEffect(floatArrayOf(4f * d, 4f * d), 0f) else null
             glow.strokeWidth = 1.4f * d; setGlow(Hud.CYAN, 120, 3f)
@@ -250,7 +312,8 @@ class MarkView(context: Context) : View(context) {
     }
 
     /** Glass panel placed by bigarrow's layout, joined to the reticle by an elbowed leader with flowing light. */
-    private fun callout(canvas: Canvas, r: Rect, tag: String, label: String, color: Int, screen: Rect, others: List<Rect>) {
+    /** Draws the name panel and its leader; returns where the panel sits, so the next one keeps clear of it. */
+    private fun callout(canvas: Canvas, r: Rect, tag: String, label: String, color: Int, screen: Rect, others: List<Rect>): Rect {
         val lines = wrap(label.ifBlank { "TARGET" }, min(width * 0.62f, 290f * d))
         val panelW = max(lines.maxOf { body.measureText(it) }, head.measureText(tag)) + 26f * d
         val panelH = 12f * d + head.textSize + 6f * d + lines.size * body.textSize * 1.3f + 8f * d
@@ -274,6 +337,7 @@ class MarkView(context: Context) : View(context) {
             fill.color = color; fill.alpha = (255 * fade).toInt(); canvas.drawCircle(tail.x, tail.y, 3f * d, fill)
         }
         panel(canvas, a.sign, tag, lines, color, ease(((t - 0.4f) / 0.35f).coerceIn(0f, 1f)))
+        return a.sign
     }
 
     private fun chevron(canvas: Canvas, from: Pt, tip: Pt, color: Int) {

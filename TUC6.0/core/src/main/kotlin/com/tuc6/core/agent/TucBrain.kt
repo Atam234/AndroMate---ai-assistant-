@@ -14,6 +14,7 @@ import com.tuc6.core.model.RawMark
 import com.tuc6.core.model.UiElement
 import com.tuc6.core.snap.FastPointer
 import com.tuc6.core.snap.Lexicon
+import com.tuc6.core.snap.Mentions
 import com.tuc6.core.snap.PhraseFinder
 import com.tuc6.core.snap.Snapper
 import com.tuc6.core.tour.Inventory
@@ -71,11 +72,22 @@ class TucBrain(
     /** [history]: earlier (question, answer) turns of the same chat, so follow-ups like "and then?" work. */
     fun ask(question: String, frame: Frame, history: List<Pair<String, String>> = emptyList()): Answer {
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
+        val many = Mentions.wantsMany(question)
         val reply = brain.ask(
-            VisionRequest(Prompts.system(frame.source, space, language), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height),
+            VisionRequest(Prompts.system(frame.source, space, language, many), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height),
         )
-        val marks = GroundingParser.parse(reply, space).take(maxMarks).mapNotNull { place(it, frame) }
-        return Answer(GroundingParser.speakable(reply), dedupe(marks), reply)
+        val limit = if (many) Mentions.MAX_MANY else maxMarks
+        val marks = dedupe(GroundingParser.parse(reply, space).take(limit).mapNotNull { place(it, frame) })
+        val speech = GroundingParser.speakable(reply)
+        // The answer names things it did not mark (small models list five and tag two): mark them too.
+        val named = if (many || Mentions.wantsMany(speech) || marks.isNotEmpty()) Mentions.mentioned(speech, frame, marks, limit - marks.size) else emptyList()
+        if (named.isEmpty()) return Answer(speech, marks, reply)
+        // Numbered in the order the answer names them, so "1, 2, 3" on the screen follows the sentence.
+        val said = " ${com.tuc6.core.snap.TextMatch.normalize(speech)} "
+        val ordered = (marks + named).withIndex()
+            .sortedWith(compareBy({ said.indexOf(" ${com.tuc6.core.snap.TextMatch.normalize(it.value.label)} ").let { at -> if (at < 0) Int.MAX_VALUE else at } }, { it.index }))
+            .map { it.value }
+        return Answer(speech, ordered, reply)
     }
 
     /**

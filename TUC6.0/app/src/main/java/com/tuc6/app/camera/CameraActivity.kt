@@ -239,7 +239,9 @@ class CameraActivity : AppCompatActivity() {
                 if (a.marks.isNotEmpty()) showMarks(a.marks, k)
                 val text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Ito po." else "Hindi ko ito makita sa kuha. Itutok ang camera nang mas malapit, o sabihin kung ano ang itsura nito." }
                 val approx = a.marks.any { it.certainty == Certainty.APPROXIMATE }
-                caption.text = "TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}${if (approx) " ≈" else ""}\n$text"
+                val legend = com.tuc6.core.snap.Mentions.legend(a.marks)
+                caption.text = "TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}${if (approx) " ≈" else ""}\n$text" +
+                    if (legend.isNotEmpty()) "\n$legend" else ""
                 if (spoken || tuc.settings.speak) voice.say(text)
             }.onFailure { e ->
                 val why = LlmErrors.friendly(e, tuc.settings.brain.model)

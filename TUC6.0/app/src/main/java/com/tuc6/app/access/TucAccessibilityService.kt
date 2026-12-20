@@ -232,9 +232,12 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                     if (a.marks.isEmpty()) appNotOnScreen(question)?.let { text = "$text\n\nWala sa screen na ito ang $it. Sabihin ang \"buksan ang $it\" kung gusto mong buksan ko." }
                     if (a.marks.isNotEmpty()) show(a.marks, cap)
                     history += question to text
-                    reply.text = if (a.marks.isNotEmpty()) "$text\n\n↗ i-tap para ituro ulit" else text
+                    // Several marks are numbered on the screen: the chat says which number is which.
+                    val legend = com.tuc6.core.snap.Mentions.legend(a.marks)
+                    val more = if (a.marks.size >= 3) "\n(Sabihin ang \"isa-isahin\" para ituro ko sila nang sunod-sunod.)" else ""
+                    reply.text = if (a.marks.isNotEmpty()) "$text${if (legend.isNotEmpty()) "\n\n$legend$more" else ""}\n\n↗ i-tap para ituro ulit" else text
                     if (a.marks.isNotEmpty()) { answers += a.marks to cap; chat.setReplay(reply, answers.lastIndex) }
-                    status("TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}", text)
+                    status("TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}", if (legend.isNotEmpty()) "$text\n$legend" else text)
                     bubble.unread = true
                     if (spoken || tuc.settings.speak) voice.say(text.substringBefore("\n\n"))
                 }.onFailure { e ->

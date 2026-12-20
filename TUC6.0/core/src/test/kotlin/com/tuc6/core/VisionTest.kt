@@ -206,4 +206,29 @@ class VisionTest {
         assertEquals(5000, m.elementId)
         assertEquals(Certainty.CONFIRMED, m.certainty)
     }
+
+    /** The home screen from the user's report: five app icons, the AI names five and tags two. */
+    @Test fun everyNamedThingGetsItsMark() {
+        val home = Frame(
+            FrameSource.SCREEN, 1080, 2400, null,
+            listOf("Claude", "ChatGPT", "Gemini", "Wikipedia", "ElevenReader").mapIndexed { i, name ->
+                UiElement(i + 1, name, "TextView", Rect(20f + i * 210f, 400f, 190f, 220f), clickable = true)
+            } + UiElement(9, "Search", "ImageView", Rect(60f, 170f, 960f, 130f), clickable = true),
+        )
+        assertTrue(com.tuc6.core.snap.Mentions.wantsMany("ituro mo lahat ng AI app"))
+        assertTrue(com.tuc6.core.snap.Mentions.wantsMany("show me all of them"))
+        assertFalse(com.tuc6.core.snap.Mentions.wantsMany("nasaan ang Settings"))
+        val reply = "Narito silang lahat: si Claude, si ChatGPT, at si Gemini. [ARROW:1] Kasama rin ang Wikipedia at ang ElevenReader sa dulo. [ARROW:4]"
+        var prompt = ""
+        val http = HttpTransport { _, _, body -> prompt = body; """{"candidates":[{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(reply)}}]},"finishReason":"STOP"}]}""" }
+        val a = TucBrain(LlmClient(gemini, http)).ask("ituro mo lahat ng AI app", home)
+        assertTrue("mark every one of them" in prompt)
+        assertEquals(listOf("Claude", "ChatGPT", "Gemini", "Wikipedia", "ElevenReader"), a.marks.map { it.label })
+        assertEquals(listOf(1, 2, 3, 4, 5), a.marks.map { it.elementId })
+        assertEquals("1 Claude · 2 ChatGPT · 3 Gemini · 4 Wikipedia · 5 ElevenReader", com.tuc6.core.snap.Mentions.legend(a.marks))
+        // A plain answer about one thing does not pick up the generic "Search".
+        val one = TucBrain(LlmClient(gemini, HttpTransport { _, _, _ -> """{"candidates":[{"content":{"parts":[{"text":"Ito ang Claude. [ARROW:1] Search is above."}]},"finishReason":"STOP"}]}""" }))
+            .ask("nasaan ang Claude", home)
+        assertEquals(listOf(1), one.marks.map { it.elementId })
+    }
 }
