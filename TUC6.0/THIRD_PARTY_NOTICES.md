@@ -1,0 +1,30 @@
+# Third-party notices
+
+TUC6.0 ports ideas, algorithms and constants from the projects below into new Kotlin code. Where
+text is reproduced, it is named here.
+
+- **big-arrow-on-the-screen** — MIT, Copyright (c) 2026 Franz Enzenhofer. Arrow placement and shaft
+  geometry ported from `Placement.swift` and `ArrowGeometry.swift` (`core/overlay/ArrowLayout.kt`).
+- **Nūs Companion** — Apache License 2.0. Mark tag format and placement rules, quick-point thresholds,
+  irreversible/sensitive word lists and the change-hash threshold, adapted in `core/grounding`,
+  `core/snap`, `core/safety` and `core/vision/FrameHash.kt`. Changes: rewritten in Kotlin for Android
+  accessibility nodes, Tagalog words added.
+- **TutorialOverlay** — MIT, Copyright (c) 2026 Nick. Lesson format (steps, why, until), `core/lesson`.
+- **UGround** — MIT, Copyright (c) 2025 OSU Natural Language Processing. The grounding prompt is
+  reproduced verbatim in `core/grounding/Prompts.kt` (`Prompts.uground`).
+- **Xiaomi-Lens-0** — Apache License 2.0. Output format `<bbox>[x1, y1, x2, y2]</bbox>` (0–1000) parsed in
+  `GroundingParser.kt`; no code copied.
+- **Talkthrough** — MIT, Copyright (c) 2026 Talkthrough contributors. Concept of drawing over the page
+  while the answer is spoken; no code copied.
+- **LiveKit Vision Demo** — Apache License 2.0. Frame-rate and size values (1 fps speaking, 0.3 fps idle,
+  1024 px) in `FramePacer.kt`; no code copied.
+- **DeepCamera** — MIT, Copyright (c) 2019 SharpAI Dev Team. Local detection as anchors; no code copied.
+- **AndroMate** — MIT, Copyright (c) 2026 Alienkrishn. Provider presets idea; no code copied.
+- **Gemini Live Cam** — no license file. Only facts of Google's public Live API (sample rates, voice
+  name, one frame per second) are used; no code copied.
+- **LiveLens (live-multimodal-voice-agent)** — PolyForm Noncommercial 1.0.0, Copyright Puneet Bajaj.
+  Only three numbers are used (768 px, JPEG quality 0.6, 1 fps), which are not code. No code from this
+  project is included; do not copy any into TUC6.0 if it is ever sold or used commercially.
+
+Libraries: AndroidX, CameraX and ML Kit (Google, Apache 2.0 / ML Kit terms), OkHttp (Apache 2.0),
+kotlinx.serialization and kotlinx.coroutines (Apache 2.0).

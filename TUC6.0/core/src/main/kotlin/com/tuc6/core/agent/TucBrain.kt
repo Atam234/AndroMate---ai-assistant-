@@ -1,0 +1,89 @@
+package com.tuc6.core.agent
+
+import com.tuc6.core.grounding.CoordSpace
+import com.tuc6.core.grounding.GroundingParser
+import com.tuc6.core.grounding.Prompts
+import com.tuc6.core.llm.LlmClient
+import com.tuc6.core.llm.VisionRequest
+import com.tuc6.core.llm.Wire
+import com.tuc6.core.model.Certainty
+import com.tuc6.core.model.Frame
+import com.tuc6.core.model.MarkShape
+import com.tuc6.core.model.MarkTarget
+import com.tuc6.core.model.PlacedMark
+import com.tuc6.core.model.RawMark
+import com.tuc6.core.snap.FastPointer
+import com.tuc6.core.snap.Snapper
+
+/** What TUC says and where it points. */
+data class Answer(val speech: String, val marks: List<PlacedMark>, val raw: String = "", val quick: Boolean = false)
+
+/**
+ * The pipeline that makes an LLM point:
+ *
+ * 1. Quick point (Nus System One): a plain "where is X" that names an accessibility node gets an
+ *    arrow at once, before any network call ([quickPoint]).
+ * 2. Brain (any LLM): sees the picture plus the numbered element list and answers with mark tags.
+ * 3. Parser: reads tags, UGround points, Lens/Qwen boxes or Gemini JSON into raw marks.
+ * 4. Grounder (optional, UGround-style, SeeAct-V's planner + grounder split): every mark the
+ *    snapper cannot place, and every [FIND:...], goes to a grounding model as one description.
+ * 5. Snapper: each mark lands on a real node/word/object, or is drawn as "about here", or dropped.
+ */
+class TucBrain(
+    private val brain: LlmClient,
+    private val grounder: LlmClient? = null,
+    private val snapper: Snapper = Snapper(),
+    private val language: String = "the language of the question",
+) {
+    private val maxMarks = 4
+
+    fun quickPoint(question: String, frame: Frame): Answer? {
+        val e = FastPointer.pick(question, frame) ?: return null
+        return Answer("", listOf(PlacedMark(MarkShape.ARROW, e.bounds, e.text, Certainty.CONFIRMED, elementId = e.id)), quick = true)
+    }
+
+    fun ask(question: String, frame: Frame): Answer {
+        val space = Wire.coordSpace(brain.config, frame.width, frame.height)
+        val reply = brain.ask(
+            VisionRequest(Prompts.system(frame.source, space, language), Prompts.user(question, frame, space), frame.jpeg, frame.width, frame.height),
+        )
+        val marks = GroundingParser.parse(reply, space).take(maxMarks).mapNotNull { place(it, frame) }
+        return Answer(GroundingParser.speakable(reply), dedupe(marks), reply)
+    }
+
+    /** A free-form question about the frame (lesson writing); the reply text as is. */
+    fun raw(prompt: String, frame: Frame): String {
+        val space = Wire.coordSpace(brain.config, frame.width, frame.height)
+        return brain.ask(VisionRequest("", Prompts.user(prompt, frame, space), frame.jpeg, frame.width, frame.height))
+    }
+
+    /** One description to a point, straight from the grounder (or the brain when no grounder is set). */
+    fun ground(description: String, frame: Frame, shape: MarkShape = MarkShape.ARROW): PlacedMark? {
+        val client = grounder ?: brain
+        val space = Wire.coordSpace(client.config, frame.width, frame.height)
+        val prompt = if (space is CoordSpace.Pixels) {
+            "Give the pixel coordinates (x, y) in this ${frame.width}x${frame.height} image of: $description\nAnswer with only (x, y)."
+        } else Prompts.uground(description)
+        val reply = runCatching { client.ask(VisionRequest("", prompt, frame.jpeg, frame.width, frame.height)) }.getOrNull() ?: return null
+        val rect = GroundingParser.parsePoint(reply, space) ?: return null
+        return snapper.place(RawMark(shape, MarkTarget.Place(rect, description), description), frame)
+    }
+
+    private fun place(m: RawMark, frame: Frame): PlacedMark? {
+        snapper.place(m, frame)?.let { return it }
+        val description = when (val t = m.target) {
+            is MarkTarget.Describe -> t.description
+            is MarkTarget.Words -> t.text
+            else -> return null
+        }
+        if (m.shape == MarkShape.UNDERLINE || m.shape == MarkShape.LINK) return null
+        return ground(description, frame, m.shape)?.copy(label = m.label.ifBlank { description })
+    }
+
+    /** Two marks on the same thing are one mark. */
+    private fun dedupe(marks: List<PlacedMark>): List<PlacedMark> {
+        val out = mutableListOf<PlacedMark>()
+        for (m in marks) if (out.none { it.rect.iou(m.rect) > 0.7f }) out += m
+        return out
+    }
+}

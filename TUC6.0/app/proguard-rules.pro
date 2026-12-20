@@ -1,0 +1,3 @@
+-keepclassmembers class com.tuc6.core.lesson.** { *; }
+-keep,includedescriptorclasses class com.tuc6.core.**$$serializer { *; }
+-dontwarn org.slf4j.**
