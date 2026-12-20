@@ -1,12 +1,12 @@
 package com.tuc6.core.llm
 
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 
 /** Plain HttpURLConnection: present on Android and on the JVM, no extra library. */
 class UrlConnectionTransport(private val connectTimeoutMs: Int = 15_000, private val readTimeoutMs: Int = 90_000) : HttpTransport {
     override fun post(url: String, headers: Map<String, String>, body: String): String {
-        val c = URL(url).openConnection() as HttpURLConnection
+        val c = URI.create(url).toURL().openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
             c.doOutput = true
