@@ -57,6 +57,12 @@ class AgentTest {
         assertEquals(Router.Mode.DO, Router.route("buksan ang YouTube at i-play ang lofi"))
         assertEquals(Router.Mode.DO, Router.route("i-on ang wifi"))
         assertEquals(Router.Mode.DO, Router.route("Pakibuksan ang Messenger"))
+        assertEquals(Router.Mode.POINT, Router.route("ituro ang play store"))
+        assertEquals(Router.Mode.POINT, Router.route("Pakituro mo nga ang Play Store"))
+        assertEquals(Router.Mode.POINT, Router.route("jarvis ipakita mo kung nasaan ang camera"))
+        assertEquals(Router.Mode.POINT, Router.route("pwede mo bang ituro ang settings"))
+        assertEquals(Router.Mode.DO, Router.route("buksan ang Settings at ituro ang Wi-Fi"))
+        assertEquals(Router.Mode.DO, Router.route("hanapin sa YouTube ang lofi"))
     }
 
     @Test fun parsesActionsInFencesAndScalesPoints() {
@@ -123,6 +129,23 @@ class AgentTest {
         val shy = ScriptPhone(screen, yes = false)
         val r2 = AgentLoop(client("""{"action":"tap","id":2,"say":"Ipapadala"}"""), shy).run("send it")
         assertFalse(r2.ok); assertEquals(1, shy.asked); assertTrue(shy.done.isEmpty())
+    }
+
+    @Test fun pointEndsTheOrderWithoutTouching() {
+        val phone = ScriptPhone(screen, yes = true)
+        val r = AgentLoop(client("""{"action":"home"}""", """{"action":"point","id":4,"say":"Ito ang Bluetooth"}"""), phone).run("buksan ang home at ituro ang bluetooth")
+        assertTrue(r.ok); assertEquals("Ito ang Bluetooth", r.message)
+        assertEquals(screen.elements[3].bounds, r.pointAt)
+        assertEquals(listOf<AgentAction>(AgentAction.Home), phone.done)
+    }
+
+    @Test fun quickPointerReadsTagalogPointingOrders() {
+        val home = Frame(FrameSource.SCREEN, 1000, 2000, null, listOf(
+            UiElement(1, "Play Store", "TextView", Rect(100f, 1500f, 180f, 200f), clickable = true),
+            UiElement(2, "Gmail", "TextView", Rect(400f, 1500f, 180f, 200f), clickable = true),
+        ))
+        for (q in listOf("ituro ang play store", "Pakituro ang Play Store", "ituro mo sa akin ang play store", "asan ang play store?"))
+            assertEquals(1, com.tuc6.core.snap.FastPointer.pick(q, home)?.id, q)
     }
 
     @Test fun loopGivesUpOnRepeatsAndRefusals() {

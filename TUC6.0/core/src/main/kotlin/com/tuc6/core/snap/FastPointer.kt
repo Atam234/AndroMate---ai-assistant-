@@ -20,6 +20,9 @@ object FastPointer {
         "nasaan ang", "nasaan ang mga", "nasaan", "saan ang", "saan ko makikita ang", "saan makikita ang", "saan",
         "hanapin ang", "hanapin", "ituro ang", "ituro mo ang", "ituro", "ipakita ang", "ipakita", "pindutin ang", "pindutin",
         "buksan ang", "buksan",
+        "pakituro ang", "pakituro", "ituro mo sa akin ang", "ituro mo sa akin kung nasaan ang", "ituro mo nga ang", "ituro mo kung nasaan ang",
+        "ipakita mo ang", "ipakita mo sa akin ang", "pakipakita ang", "pakita ang", "asan ang", "asan", "nasan ang", "nasan", "san ang",
+        "where can i find the", "where can i find", "locate the", "locate",
     ).sortedByDescending { it.length }
     private val TRAILS = listOf("button", "icon", "menu", "option", "setting", "please", "po", "dito", "sa screen", "on the screen", "on screen")
 

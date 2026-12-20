@@ -46,6 +46,8 @@ sealed class AgentAction {
     data class Brightness(val percent: Int) : AgentAction()
     data class Volume(val percent: Int) : AgentAction()
     data class Wait(val seconds: Int) : AgentAction()
+    /** Show the user where something is, without touching it. Ends the order like [Done]. */
+    data class Point(val target: Target) : AgentAction()
     /** The goal is reached (or cannot be): [AgentStep.say] is the final message. */
     data object Done : AgentAction()
     /** The agent needs the user to choose or do something (log in, pick one): [AgentStep.say] is the question. */
@@ -56,7 +58,7 @@ sealed class AgentAction {
         is Tap -> "tap"; is LongPress -> "long_press"; is Type -> "type"; is Scroll -> "scroll"
         Back -> "back"; Home -> "home"; Recents -> "recents"; Notifications -> "notifications"
         is OpenApp -> "open_app"; is OpenUrl -> "open_url"; is Setting -> "setting"
-        is Brightness -> "brightness"; is Volume -> "volume"; is Wait -> "wait"; Done -> "done"; Ask -> "ask"
+        is Brightness -> "brightness"; is Volume -> "volume"; is Wait -> "wait"; is Point -> "point"; Done -> "done"; Ask -> "ask"
     }
 }
 
@@ -85,6 +87,7 @@ object AgentParser {
             "brightness" -> AgentAction.Brightness(int(obj, "level").coerceIn(0, 100))
             "volume" -> AgentAction.Volume(int(obj, "level").coerceIn(0, 100))
             "wait" -> AgentAction.Wait(int(obj, "seconds").coerceIn(1, 10))
+            "point", "show", "point_at", "highlight" -> AgentAction.Point(target(obj, space, frame) ?: missing(verb))
             "done", "finish", "answer" -> AgentAction.Done
             "ask", "ask_user" -> AgentAction.Ask
             else -> throw IllegalArgumentException("unknown action \"$verb\"")

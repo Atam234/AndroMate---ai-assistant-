@@ -148,13 +148,13 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private fun route(text: String, spoken: Boolean) {
         val word = text.lowercase().trim().trimEnd('.', '!')
         if (word in STOP && agentCancel != null) { stopAgent(); return }
-        val order = Wake.command(text, tuc.settings.wakeName)
+        val said = Wake.command(text, tuc.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
+        val mode = Router.route(said)
         val pending = pendingGoal
         when {
-            order != null && order.isNotBlank() -> runAgent(order, spoken)
-            pending != null && Router.route(text) == Router.Mode.DO -> runAgent(pending, spoken, answer = text)
-            Router.route(text) == Router.Mode.DO -> runAgent(text, spoken)
-            else -> ask(text, spoken)
+            pending != null && mode == Router.Mode.DO -> runAgent(pending, spoken, answer = said)
+            mode == Router.Mode.DO -> runAgent(said, spoken)
+            else -> ask(said, spoken)
         }
     }
 
@@ -181,25 +181,61 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         job = scope.launch {
             bubble.state = Bubble.State.THINKING
             try {
+                val brain = tuc.brain()
+                val quick = quickFromTree(question, brain)
                 val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
                 last = cap
-                val brain = tuc.brain()
-                brain.quickPoint(question, cap.frame)?.let { show(it.marks, cap) }
-                val result = withContext(Dispatchers.IO) { runCatching { brain.ask(question, cap.frame, history.toList()) } }
-                result.onSuccess { a ->
-                    val text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Ito po." else "Wala akong nakitang sagot dito." }
+                if (quick == null) brain.quickPoint(question, cap.frame)?.let { show(it.marks, cap) }
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val ans = brain.ask(question, cap.frame, history.toList())
+                        // Some models answer in words only. When the question names a thing, find it anyway,
+                        // but only keep an arrow that landed on a real button or word (no guessing).
+                        val subject = com.tuc6.core.snap.FastPointer.subject(question)
+                        if (ans.marks.isNotEmpty() || quick != null || subject == null) ans
+                        else brain.ground(subject, cap.frame)?.takeIf { it.certainty == Certainty.CONFIRMED }
+                            ?.let { ans.copy(marks = listOf(it.copy(label = subject.take(40)))) } ?: ans
+                    }
+                }
+                result.onSuccess { a0 ->
+                    // The AI found nothing to mark but the quick pointer did: keep that arrow and say so.
+                    val a = if (a0.marks.isEmpty() && quick != null) a0.copy(marks = quick.marks.map { it.copy(rect = it.rect.scaledBy(cap.k)) }, speech = a0.speech.ifBlank { "Ito po ang ${quick.marks.first().label}." }) else a0
+                    var text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Ito po." else "Wala akong nakitang sagot dito." }
+                    if (a.marks.isEmpty()) appNotOnScreen(question)?.let { text = "$text\n\nWala sa screen na ito ang $it. Sabihin ang \"buksan ang $it\" kung gusto mong buksan ko." }
                     if (a.marks.isNotEmpty()) show(a.marks, cap)
                     history += question to text
                     reply.text = if (a.marks.isNotEmpty()) "$text\n\n↗ i-tap para ituro ulit" else text
                     if (a.marks.isNotEmpty()) { answers += a.marks to cap; chat.setReplay(reply, answers.lastIndex) }
                     status("TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}", text)
                     bubble.unread = true
-                    if (spoken || tuc.settings.speak) voice.say(a.speech)
+                    if (spoken || tuc.settings.speak) voice.say(text.substringBefore("\n\n"))
                 }.onFailure { fail(reply, "May problema sa AI: ${it.message}") }
             } finally {
                 bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
             }
         }
+    }
+
+    /**
+     * "Ituro ang Play Store" with the Play Store icon on screen: the arrow appears in milliseconds,
+     * straight from the accessibility tree, before any screenshot or AI call. Marks are in screen pixels.
+     */
+    private fun quickFromTree(question: String, brain: com.tuc6.core.agent.TucBrain): com.tuc6.core.agent.Answer? {
+        val (nodes, pkg) = runCatching { ScreenEyes.elements(this) }.getOrNull() ?: return null
+        val m = resources.displayMetrics
+        val frame = Frame(FrameSource.SCREEN, m.widthPixels, m.heightPixels, null, nodes, pkg)
+        val a = brain.quickPoint(question, frame) ?: return null
+        showScreen(a.marks)
+        return a
+    }
+
+    /** The installed app the question names, when it is not on this screen. */
+    private fun appNotOnScreen(question: String): String? {
+        val want = com.tuc6.core.snap.FastPointer.subject(question) ?: return null
+        val pm = packageManager
+        return pm.queryIntentActivities(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.loadLabel(pm).toString() }
+            .firstOrNull { com.tuc6.core.snap.TextMatch.score(want, it) >= 0.85f }
     }
 
     private fun fail(reply: TextView, msg: String) {
@@ -218,6 +254,16 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         ) { bubble.state = Bubble.State.IDLE; WakeService.instance?.resume(); route(it, spoken = true) }
     }
 
+    /** The name was caught mid-sentence: light up at once, while the rest of the sentence is heard. */
+    fun onWakeHeard() {
+        bubble.awake()
+        if (agentCancel == null) bubble.state = Bubble.State.LISTENING
+        status("${tuc.settings.wakeName.uppercase()} ▸ NAKIKINIG", "…")
+    }
+
+    /** It was not the name after all. */
+    fun onWakeLost() { if (bubble.state == Bubble.State.LISTENING && agentCancel == null) bubble.state = Bubble.State.IDLE }
+
     /** The wake word was heard. [command] is what followed it; blank means "listen for it now". */
     fun onWake(command: String) {
         bubble.awake()
@@ -226,7 +272,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         // Answer out loud like an assistant, then listen for the order once the reply has been said.
         bubble.state = Bubble.State.LISTENING
         status("${tuc.settings.wakeName.uppercase()} ▸ NAKIKINIG", "Ano po iyon?")
-        voice.say(REPLIES.random()) { scope.launch { delay(150); askByVoice() } }
+        voice.say(REPLIES.random()) { askByVoice() }
     }
 
     // ---- the agent: does what you order --------------------------------------------------------------
@@ -246,14 +292,18 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         agentBar.step("$name ▸ AGENT ▸ SIMULA", goal)
         if (spoken) voice.say("Sige.")
         val fullGoal = if (answer == null) goal else "$goal\n(The user answered your question: $answer)"
+        val hands = AgentHands(cancel, spoken)
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { AgentLoop(tuc.client(), AgentHands(cancel, spoken), tuc.settings.language, tuc.settings.agentMaxSteps).run(fullGoal) { cancel.get() } }
+                runCatching { AgentLoop(tuc.client(), hands, tuc.settings.language, tuc.settings.agentMaxSteps).run(fullGoal) { cancel.get() } }
                     .getOrElse { AgentResult(false, "May problema sa AI: ${it.message}", 0) }
             }
             if (cancel.get() && agentCancel !== cancel) return@launch // stopped or replaced: already reported
             agentCancel = null
             finishAgent(goal, result, reply, spoken)
+            val at = result.pointAt
+            val cap = hands.lastLook
+            if (at != null && cap != null) show(listOf(PlacedMark(MarkShape.ARROW, at, result.message.take(40), Certainty.CONFIRMED)), cap)
         }
     }
 
@@ -285,6 +335,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     /** The agent's eyes and hands on this phone. Called from the agent's background thread. */
     private inner class AgentHands(private val cancel: AtomicBoolean, private val spoken: Boolean) : AgentPhone {
         private var cap: Captured? = null
+        val lastLook: Captured? get() = cap
         /** The line of the step being done, shown on its mark. */
         @Volatile private var doing = ""
 
@@ -504,10 +555,15 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         }
     }
 
-    private fun show(list: List<PlacedMark>, cap: Captured, forever: Boolean = false) {
+    private fun show(list: List<PlacedMark>, cap: Captured, forever: Boolean = false) = show(list, cap.k, forever)
+
+    /** Marks already in screen pixels. */
+    private fun showScreen(list: List<PlacedMark>) = show(list, 1f)
+
+    private fun show(list: List<PlacedMark>, k: Float, forever: Boolean = false) {
         val loc = IntArray(2).also { root.getLocationOnScreen(it) }
         marks.lifetimeMs = if (forever) 10 * 60_000L else tuc.settings.markSeconds * 1000L
-        marks.show(list, MarkView.Mapping(1f / cap.k, -loc[0].toFloat(), -loc[1].toFloat()))
+        marks.show(list, MarkView.Mapping(1f / k, -loc[0].toFloat(), -loc[1].toFloat()))
     }
 
     /** The HUD caption at the bottom of the screen: a readout line and the message. */
@@ -548,13 +604,14 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun Rect.scale(k: Float) = Rect(x * k, y * k, w * k, h * k)
+    private fun Rect.scaledBy(k: Float) = scale(k)
 
     companion object {
         @Volatile var instance: TucAccessibilityService? = null
             private set
 
         /** What TUC says when only its name is called. */
-        private val REPLIES = listOf("Ano po iyon?", "Opo?", "Nandito ako. Ano ang gagawin ko?", "Yes po?")
+        private val REPLIES = listOf("Opo?", "Po?", "Yes po?")
 
         private val SKIP = setOf("next", "susunod", "laktaw", "skip", "sunod")
         private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na")

@@ -43,8 +43,12 @@ Porcupine's built-in names (Jarvis, Computer, Terminator...) use Porcupine. Say 
 breath (*"Jarvis, i-on ang wifi"*) or say *"Jarvis"*, wait for the tone, then speak. Android needs the
 microphone service to be started from the app's own screen.
 
-**Routing.** *Saan / ano / paano / where / how...* → point. *Buksan / i-on / tawagan / open / play...*
-or anything starting with the wake name → the agent (`core/agent/Wake.kt`, `Router`).
+**Routing.** The wake name is dropped, then the first telling word decides: *ituro / ipakita / saan /
+ano / paano / where / show...* → point (nothing is tapped); *buksan / i-on / tawagan / open / play...* →
+the agent. An order that ends in "show me" (*"buksan ang Settings at ituro ang Wi-Fi"*) ends with the
+agent's `point` action, which draws the arrow instead of tapping (`core/agent/Wake.kt`, `Router`).
+When the thing is on screen with a label, the arrow comes straight from the accessibility tree before
+any screenshot or AI call.
 
 **Actions** (`core/agent/AgentAction.kt`): `tap`, `long_press`, `type`, `scroll`, `back`, `home`, `recents`,
 `notifications`, `open_app`, `open_url`, `setting` (wifi, bluetooth, mobile_data, airplane, dnd, rotation,

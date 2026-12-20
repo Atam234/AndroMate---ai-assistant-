@@ -30,23 +30,48 @@ object Wake {
     }
 }
 
-/** Should TUC point (show where) or act (do it for the user)? */
+/**
+ * Should TUC point (show where) or act (do it for the user)? Pointing never touches anything, so
+ * whenever the user asks to be shown ("ituro", "ipakita", "saan", "where"), it is pointing, even
+ * with "paki-" or the wake name in front. An order verb before it ("buksan ang Settings at ituro
+ * ang Wi-Fi") makes it an order; the agent then ends by pointing instead of tapping.
+ */
 object Router {
     enum class Mode { POINT, DO }
 
-    private val POINT_START = Regex(
-        "^(saan|nasaan|asan|nasan|where|what|ano|anong|alin|which|paano|pano|how|bakit|why|meron ba|may .* ba|ituro|turo|show me|explain|ipaliwanag|is|are|can|does|do you)\\b",
-        RegexOption.IGNORE_CASE,
+    /** Words that ask to be shown. Matched as whole words in the first few words. */
+    private val SHOW = setOf(
+        "ituro", "turo", "ituturo", "pakituro", "turuan", "ipakita", "pakita", "ipapakita", "pakipakita",
+        "saan", "nasaan", "asan", "nasan", "san", "where", "wheres", "show", "point", "locate", "nakikita",
+        "ano", "anong", "what", "which", "alin", "paano", "pano", "how", "bakit", "why", "explain", "ipaliwanag",
     )
-    private val DO_START = Regex(
-        "^(paki|pa-?|gawin|do|open|buksan|bukas|i-?on|i-?off|patayin|isara|close|turn|tawagan|call|i-?call|text|i-?text|message|i-?message|send|i-?send|ipadala|padalhan|play|i-?play|patugtugin|tugtugin|i-?search|mag-?search|search|hanapin mo|i-?type|type|isulat|i-?set|set|lakasan|hinaan|taasan|ibaba|i-?lock|lock|i-?mute|mute|i-?unmute|pumunta|go to|punta|i-?tap|tap|pindutin|pindot|i-?scroll|scroll|mag-?scroll|i-?enable|enable|i-?disable|disable|kunan|take|mag-?picture|i-?share|share|i-?download|download|i-?install|bumalik|go back|back|home|i-?like|like|sagutin|reply|i-?reply|i-?save|save|i-?delete|delete|burahin|i-?remind|remind|gisingin|wake me|alarm)\\b",
-        RegexOption.IGNORE_CASE,
+
+    /** Order verbs (with the Tagalog i-/mag-/paki- forms folded away). */
+    private val DO = setOf(
+        "gawin", "do", "open", "buksan", "bukas", "on", "off", "patayin", "isara", "close", "turn", "tawagan", "call", "text",
+        "message", "send", "ipadala", "padalhan", "play", "patugtugin", "tugtugin", "search", "type", "isulat", "set",
+        "lakasan", "hinaan", "taasan", "ibaba", "lock", "mute", "unmute", "pumunta", "go", "punta", "tap", "pindutin",
+        "pindot", "scroll", "enable", "disable", "kunan", "take", "picture", "share", "download", "install", "bumalik",
+        "back", "home", "like", "sagutin", "reply", "save", "delete", "burahin", "remind", "alarm", "gisingin", "launch",
     )
+
+    private val QUESTION_START = Regex("^(meron ba|may .* ba|is|are|can|does|do you)\\b", RegexOption.IGNORE_CASE)
+
+    /** The word without paki-/i-/mag- in front ("pakibuksan" → "buksan", "i-on" → "on"). */
+    private fun stem(w: String): String {
+        var s = w.lowercase().trim('-', '\'', ',', '.', '?', '!')
+        for (p in listOf("paki-", "paki", "mag-", "i-")) if (s.startsWith(p) && s.length > p.length + 1) { s = s.removePrefix(p); break }
+        return s
+    }
 
     fun route(text: String): Mode {
         val t = text.trim().lowercase()
-        if (DO_START.containsMatchIn(t)) return Mode.DO
-        if (POINT_START.containsMatchIn(t) || t.endsWith("?")) return Mode.POINT
+        val words = t.split(Regex("[\\s,]+")).filter { it.isNotBlank() }.take(6)
+        for (w in words) {
+            if (w in SHOW || stem(w) in SHOW) return Mode.POINT
+            if (stem(w) in DO || w in DO) return Mode.DO
+        }
+        if (QUESTION_START.containsMatchIn(t) || t.endsWith("?")) return Mode.POINT
         return Mode.DO
     }
 }

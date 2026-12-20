@@ -48,7 +48,7 @@ class PhoneHands(private val service: AccessibilityService) {
         is AgentAction.Brightness -> brightness(a.percent)
         is AgentAction.Volume -> volume(a.percent)
         is AgentAction.Wait -> { Thread.sleep(a.seconds * 1000L); "waited" }
-        AgentAction.Done, AgentAction.Ask -> "ok"
+        AgentAction.Done, AgentAction.Ask, is AgentAction.Point -> "ok"
     }
 
     // ---- touch --------------------------------------------------------------------------------

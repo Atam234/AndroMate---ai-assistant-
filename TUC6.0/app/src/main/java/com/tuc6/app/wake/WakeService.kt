@@ -92,55 +92,81 @@ class WakeService : Service() {
         recognizeLoop()
     }
 
-    /** The recognizer way: listen, look for the name, listen again. */
+    /** Partial text of the current listen, in case the final result drops the name. */
+    private var partialText = ""
+    private var flagged = false
+
+    /**
+     * The recognizer way: one recognizer, kept and restarted after every result (making a new one
+     * each time is slow and makes some phones fail with "client" errors). The name is spotted in
+     * the partial results already, so the orb reacts while you are still talking.
+     */
     private fun recognizeLoop() {
         if (stopped || paused) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) { Log.w(TAG, "no speech recognizer"); return }
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onResults(results: Bundle) {
-                    val all = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                    errorsInARow = 0
-                    all.firstOrNull()?.let { lastHeard = it }
-                    val cmd = all.firstNotNullOfOrNull { Wake.command(it, tuc.settings.wakeName) }
-                    if (cmd != null) heard(cmd) else again(150)
-                }
-                override fun onError(error: Int) {
-                    // 6/7 (silence, nothing matched) are normal between words; the rest are real problems.
-                    if (error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && error != SpeechRecognizer.ERROR_NO_MATCH) {
-                        errorsInARow++
-                        lastError = "speech recognizer error $error" + when (error) {
-                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> " (walang pahintulot sa mikropono)"
-                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> " (walang internet)"
-                            12, 13 -> " (hindi suportado ang wika; English na lang)"
-                            else -> ""
-                        }
-                        if (error == 12 || error == 13) englishOnly = true
-                    } else errorsInARow = 0
-                    // Back off when it keeps failing so the phone is not hammered (and does not beep nonstop).
-                    val wait = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 1500L else 250L
-                    again(wait + minOf(errorsInARow, 10) * 1000L)
-                }
-                override fun onPartialResults(partial: Bundle) {}
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                // Not "prefer offline": most phones have no offline Filipino model, and then nothing is heard.
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (englishOnly) "en-US" else "fil-PH")
-                putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-US", "en-PH"))
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            })
-        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { lastError = "walang speech recognizer sa phone na ito"; return }
+        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also { recognizer = it; it.setRecognitionListener(ear) }
+        partialText = ""; flagged = false
+        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            // Not "prefer offline": most phones have no offline Filipino model, and then nothing is heard.
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (englishOnly) "en-US" else "fil-PH")
+            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-US", "en-PH"))
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // End the utterance soon after you stop talking (engines that honour these answer faster).
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+        })
     }
 
-    private fun again(ms: Long) { recognizer?.destroy(); recognizer = null; if (!paused && !stopped) main.postDelayed(::recognizeLoop, ms) }
+    private val ear = object : RecognitionListener {
+        override fun onResults(results: Bundle) {
+            val all = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            errorsInARow = 0
+            all.firstOrNull()?.let { lastHeard = it }
+            val name = tuc.settings.wakeName
+            val cmd = all.firstNotNullOfOrNull { Wake.command(it, name) } ?: Wake.command(partialText, name)
+            if (cmd != null) heard(cmd) else { if (flagged) TucAccessibilityService.instance?.onWakeLost(); again(60) }
+        }
+        override fun onPartialResults(partial: Bundle) {
+            val text = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            if (text.isBlank()) return
+            partialText = text
+            if (!flagged && Wake.command(text, tuc.settings.wakeName) != null) {
+                flagged = true
+                TucAccessibilityService.instance?.onWakeHeard()
+            }
+        }
+        override fun onError(error: Int) {
+            if (flagged) TucAccessibilityService.instance?.onWakeLost()
+            // Silence and "nothing matched" are normal between words: listen again at once.
+            val normal = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH ||
+                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT
+            if (normal) { errorsInARow = 0; again(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 400 else 60); return }
+            errorsInARow++
+            lastError = "speech recognizer error $error" + when (error) {
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> " (walang pahintulot sa mikropono)"
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> " (walang internet)"
+                12, 13 -> " (hindi suportado ang wika; English na lang)"
+                else -> ""
+            }
+            if (error == 12 || error == 13) englishOnly = true
+            // Real problems back off a little, never more than 3 s, so the name is not missed for long.
+            again(minOf(errorsInARow * 500L, 3000L))
+        }
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun again(ms: Long) {
+        recognizer?.cancel()
+        main.removeCallbacksAndMessages(null)
+        if (!paused && !stopped) main.postDelayed(::recognizeLoop, ms)
+    }
 
     /** The wake word was heard; [command] is what came after it ("" = only the name). */
     private fun heard(command: String) {
