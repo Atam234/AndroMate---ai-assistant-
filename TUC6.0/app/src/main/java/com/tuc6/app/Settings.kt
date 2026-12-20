@@ -38,8 +38,9 @@ class Settings(context: Context) {
         get() = p.getInt("mark.seconds", 12)
         set(v) = p.edit().putInt("mark.seconds", v.coerceIn(3, 120)).apply()
 
+    /** Read typed answers aloud too (voice questions are always answered aloud). */
     var speak: Boolean
-        get() = p.getBoolean("speak", true)
+        get() = p.getBoolean("speak", false)
         set(v) = p.edit().putBoolean("speak", v).apply()
 
     private fun read(prefix: String): ProviderConfig? {

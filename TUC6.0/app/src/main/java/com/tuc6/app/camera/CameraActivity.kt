@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.tuc6.app.live.AudioIO
 import com.tuc6.app.live.GeminiLive
+import com.tuc6.app.overlay.Hud
 import com.tuc6.app.overlay.MarkView
 import com.tuc6.app.tuc
 import com.tuc6.app.util.Images
@@ -143,13 +144,13 @@ class CameraActivity : AppCompatActivity() {
         Frame(FrameSource.CAMERA, fw, fh, Images.jpeg(small, if (forLive) 60 else 82), anchors) to k
     }
 
-    private fun ask(question: String) {
+    private fun ask(question: String, spoken: Boolean = false) {
         if (question.isBlank()) return
         lifecycleScope.launch {
             caption.text = "Tinitingnan ko… \"$question\""
             val (f, k) = frame(forLive = false) ?: run { caption.text = "Wala pang larawan mula sa camera."; return@launch }
             withContext(Dispatchers.IO) { runCatching { tuc.brain().ask(question, f) } }
-                .onSuccess { a -> showMarks(a.marks, k); caption.text = a.speech; if (tuc.settings.speak) voice.say(a.speech) }
+                .onSuccess { a -> showMarks(a.marks, k); caption.text = "TUC ▸ ${a.marks.size} TARGET\n${a.speech}"; if (spoken || tuc.settings.speak) voice.say(a.speech) }
                 .onFailure { caption.text = "May problema sa AI: ${it.message}" }
         }
     }
@@ -186,7 +187,7 @@ class CameraActivity : AppCompatActivity() {
             override fun onClosed(reason: String) { runOnUiThread { stopLive(); caption.text = "Live ended: $reason" } }
         })
         live = session
-        liveButton.text = "Stop"
+        liveButton.text = "STOP"
         session.connect()
         io.start { session.sendAudio(it) }
         val pacer = FramePacer()
@@ -208,7 +209,7 @@ class CameraActivity : AppCompatActivity() {
         liveLoop?.cancel(); liveLoop = null
         live?.close(); live = null
         audio?.stop(); audio = null
-        if (::liveButton.isInitialized) liveButton.text = "Live"
+        if (::liveButton.isInitialized) liveButton.text = "LIVE"
     }
 
     private fun buildUi(): FrameLayout {
@@ -218,27 +219,37 @@ class CameraActivity : AppCompatActivity() {
         marks = MarkView(this)
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         root.addView(marks, FrameLayout.LayoutParams(-1, -1))
-        caption = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 16f; setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
-            background = GradientDrawable().apply { setColor(Color.argb(200, 27, 29, 42)); cornerRadius = 16 * d }
-            text = "Itanong: \"Nasaan ang…?\""; maxLines = 5
+        caption = Hud.label(TextView(this), sizeSp = 15f).apply {
+            setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
+            background = Hud.PanelDrawable(this@CameraActivity)
+            text = "TUC ▸ CAMERA\nItanong: \"Nasaan ang…?\""; maxLines = 5
         }
         root.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins((12 * d).toInt(), (36 * d).toInt(), (12 * d).toInt(), 0) })
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setPadding((8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
-            setBackgroundColor(Color.argb(200, 27, 29, 42))
+            background = Hud.PanelDrawable(this@CameraActivity, deep = true)
+            gravity = Gravity.CENTER_VERTICAL
         }
         val input = EditText(this).apply {
-            hint = "Saan ang…? / Where is…?"; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true
+            Hud.label(this, sizeSp = 15f)
+            hint = "Saan ang…? / Where is…?"; setHintTextColor(Hud.TEXT_DIM); imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true
+            background = GradientDrawable().apply { setColor(Color.argb(120, 0, 20, 32)); setStroke((1 * d).toInt(), Hud.CYAN_SOFT); cornerRadius = 22 * d }
+            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
             setOnEditorActionListener { v, _, _ -> ask(v.text.toString()); true }
         }
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(Button(this).apply { text = "Mic"; setOnClickListener { voice.listen(onError = { caption.text = it }) { input.setText(it); ask(it) } } })
-        bar.addView(Button(this).apply { text = "Ask"; setOnClickListener { ask(input.text.toString()) } })
-        liveButton = Button(this).apply { text = "Live"; setOnClickListener { toggleLive() } }
+        bar.addView(hudButton("MIC") { voice.listen(onError = { caption.text = it }) { input.setText(it); ask(it, spoken = true) } })
+        bar.addView(hudButton("➤") { ask(input.text.toString()) })
+        liveButton = hudButton("LIVE") { toggleLive() }
         bar.addView(liveButton)
         root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         return root
+    }
+
+    private fun hudButton(t: String, onClick: () -> Unit) = Button(this).apply {
+        text = t; isAllCaps = false; typeface = Hud.MONO; setTextColor(Hud.CYAN); textSize = 15f
+        background = null; minWidth = 0; setPadding(28, 0, 28, 0)
+        setOnClickListener { onClick() }
     }
 
     private fun Rect.scale(k: Float) = Rect(x * k, y * k, w * k, h * k)

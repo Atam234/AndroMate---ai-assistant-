@@ -5,24 +5,31 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.RectF
+import android.graphics.Shader
 import android.view.View
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import com.tuc6.core.model.Certainty
 import com.tuc6.core.model.MarkShape
 import com.tuc6.core.model.PlacedMark
+import com.tuc6.core.model.Pt
 import com.tuc6.core.model.Rect
 import com.tuc6.core.overlay.ArrowLayout
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Draws TUC's marks: bigarrow's big arrow with a sign, Nus' ring / frame / underline / red pen.
- * Click-through by construction (the window it lives in is not touchable). Marks fade in, the
- * target pulses, and everything removes itself after [lifetimeMs]: no mark outlives its answer.
+ * TUC's marks as a holographic HUD: a scan sweeps the screen, a reticle locks onto each target
+ * (shrinking rings, rotating arcs, corner brackets), and a glowing leader line with flowing light
+ * runs to a glass panel that names it. Placement still comes from bigarrow's layout, so panels sit
+ * where they fit. Click-through (its window is not touchable) and every mark removes itself after
+ * [lifetimeMs].
  */
 class MarkView(context: Context) : View(context) {
     /** Maps frame pixels (what the model saw) to this view's pixels. */
@@ -34,25 +41,19 @@ class MarkView(context: Context) : View(context) {
     var lifetimeMs = 12_000L
     private var marks: List<PlacedMark> = emptyList()
     private var mapping = Mapping.IDENTITY
-    private var progress = 1f
-    private var pulse = 0f
+    private var shownAt = 0L
+    private var now = 0L
     private val d = resources.displayMetrics.density
-    private val unit = 3f * d
 
-    private val orange = Color.rgb(255, 106, 0)
-    private val pen = Color.rgb(224, 30, 40)
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.MITER }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 17f * d; isFakeBoldText = true }
-    private val dash = DashPathEffect(floatArrayOf(10f * d, 7f * d), 0f)
+    private val head = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Hud.MONO; textSize = 10f * d; letterSpacing = 0.12f }
+    private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Hud.SANS; textSize = 15f * d; color = Hud.TEXT }
+    private val sweep = Paint()
 
-    private val drawIn = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 520; interpolator = DecelerateInterpolator()
-        addUpdateListener { progress = it.animatedValue as Float; invalidate() }
-    }
-    private val pulser = ValueAnimator.ofFloat(0f, (2 * Math.PI).toFloat()).apply {
-        duration = 1400; repeatCount = ValueAnimator.INFINITE
-        addUpdateListener { pulse = it.animatedValue as Float; invalidate() }
+    private val ticker = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1000; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+        addUpdateListener { now = System.currentTimeMillis(); invalidate() }
     }
     private val clearer = Runnable { clear() }
 
@@ -61,126 +62,218 @@ class MarkView(context: Context) : View(context) {
         mapping = map
         removeCallbacks(clearer)
         if (marks.isEmpty()) { clear(); return }
-        drawIn.start()
-        if (!pulser.isStarted) pulser.start()
+        shownAt = System.currentTimeMillis(); now = shownAt
+        if (!ticker.isStarted) ticker.start()
         postDelayed(clearer, lifetimeMs)
     }
 
-    /** Move existing marks (camera tracking) without replaying the draw-in. */
+    /** Move existing marks (camera tracking) without replaying the lock-on. */
     fun update(newMarks: List<PlacedMark>, map: Mapping) { marks = newMarks; mapping = map; invalidate() }
 
-    fun clear() {
-        marks = emptyList(); pulser.cancel(); removeCallbacks(clearer); invalidate()
-    }
+    fun clear() { marks = emptyList(); ticker.cancel(); removeCallbacks(clearer); invalidate() }
 
-    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); drawIn.cancel(); pulser.cancel() }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); ticker.cancel() }
+
+    /** Seconds since the marks appeared. */
+    private val t: Float get() = (now - shownAt) / 1000f
+    /** 0..1 over the first 0.65 s, eased: the lock-on. */
+    private val lock: Float get() = ease((t / 0.65f).coerceIn(0f, 1f))
+    /** The last half second fades everything out. */
+    private val fade: Float get() = ((lifetimeMs / 1000f - t) / 0.5f).coerceIn(0f, 1f)
 
     override fun onDraw(canvas: Canvas) {
         if (marks.isEmpty()) return
+        now = System.currentTimeMillis()
+        drawSweep(canvas)
         val screen = Rect(0f, 0f, width.toFloat(), height.toFloat())
         val placed = mutableListOf<Rect>()
-        for (m in marks) {
+        marks.forEachIndexed { i, m ->
             val r = mapping.rect(m.rect)
             val approx = m.certainty == Certainty.APPROXIMATE
+            val color = when (m.shape) { MarkShape.WRONG -> Hud.AMBER; else -> Hud.CYAN }
+            val tag = "TGT·%02d ▸ %s".format(i + 1, if (approx) "≈ APPROX" else "LOCKED")
             when (m.shape) {
-                MarkShape.ARROW -> arrow(canvas, r, m.label, screen, placed, approx)
-                MarkShape.CIRCLE -> ring(canvas, r, orange, approx)
-                MarkShape.BOX -> frame(canvas, r, approx)
-                MarkShape.UNDERLINE -> underline(canvas, r)
-                MarkShape.LINK -> m.to?.let { link(canvas, r, mapping.rect(it), screen) }
-                MarkShape.WRONG -> { ring(canvas, r, pen, approx); if (m.note.isNotBlank()) note(canvas, r, m.note) }
+                MarkShape.ARROW -> { reticle(canvas, r, color, approx); callout(canvas, r, tag, m.label, color, screen, placed) }
+                MarkShape.CIRCLE -> { reticle(canvas, r, color, approx); if (m.label.isNotBlank()) callout(canvas, r, tag, m.label, color, screen, placed) }
+                MarkShape.BOX -> { brackets(canvas, r, color, approx, frame = true); if (m.label.isNotBlank()) callout(canvas, r, tag, m.label, color, screen, placed) }
+                MarkShape.UNDERLINE -> underline(canvas, r, color)
+                MarkShape.LINK -> m.to?.let { link(canvas, r, mapping.rect(it)) }
+                MarkShape.WRONG -> { reticle(canvas, r, Hud.AMBER, approx); callout(canvas, r, "TGT·%02d ▸ CHECK".format(i + 1), m.note.ifBlank { m.label }.let { "✕ $it" }, Hud.AMBER, screen, placed) }
                 MarkShape.RIGHT -> tick(canvas, r)
             }
             placed += r
         }
     }
 
-    private fun outlined(canvas: Canvas, path: Path, color: Int, width: Float, approx: Boolean) {
-        val a = (255 * progress * if (approx) 0.75f else 1f).toInt()
-        stroke.pathEffect = if (approx) dash else null
-        stroke.color = Color.WHITE; stroke.alpha = a; stroke.strokeWidth = width + 3f * d
-        canvas.drawPath(path, stroke)
-        stroke.color = color; stroke.alpha = a; stroke.strokeWidth = width
-        canvas.drawPath(path, stroke)
-        stroke.pathEffect = null
+    // ---- pieces -------------------------------------------------------------------------------------
+
+    /** One cyan band sweeping down the screen as the HUD comes up. */
+    private fun drawSweep(canvas: Canvas) {
+        val p = t / 0.7f
+        if (p >= 1f) return
+        val y = height * p
+        val band = 90f * d
+        sweep.shader = LinearGradient(0f, y - band, 0f, y, Color.TRANSPARENT, Color.argb((70 * (1 - p)).toInt(), 0, 229, 255), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, y - band, width.toFloat(), y, sweep)
+        glow.pathEffect = null; glow.strokeWidth = 1.5f * d; setGlow(Hud.CYAN, (200 * (1 - p)).toInt())
+        canvas.drawLine(0f, y, width.toFloat(), y, glow)
     }
 
-    private fun ring(canvas: Canvas, r: Rect, color: Int, approx: Boolean) {
-        val grow = (if (approx) 10f else 6f) * d + 2f * d * sin(pulse)
-        val oval = RectF(r.x - grow, r.y - grow, r.right + grow, r.bottom + grow)
-        val path = Path().apply { addArc(oval, -100f, 380f * progress) }
-        outlined(canvas, path, color, 4f * d, approx)
+    private fun setGlow(color: Int, alpha: Int, blur: Float = 7f) {
+        val a = (alpha * fade).toInt().coerceIn(0, 255)
+        glow.color = color; glow.alpha = a
+        glow.setShadowLayer(blur * d, 0f, 0f, Color.argb(a, Color.red(color), Color.green(color), Color.blue(color)))
     }
 
-    private fun frame(canvas: Canvas, r: Rect, approx: Boolean) {
-        val g = 5f * d
-        val path = Path().apply { addRoundRect(RectF(r.x - g, r.y - g, r.right + g, r.bottom + g), 10f * d, 10f * d, Path.Direction.CW) }
-        outlined(canvas, path, orange, 4f * d, approx)
+    private fun radiusOf(r: Rect) = max(22f * d, max(r.w, r.h) / 2f + 10f * d)
+
+    /** Rows, cards and panels are too big for a ring: they get a bracket frame instead. */
+    private fun isLarge(r: Rect) = max(r.w, r.h) > 150f * d
+
+    /** Where the leader ends: just outside the ring, or on the frame of a large target. */
+    private fun tipFor(r: Rect, from: Pt): Pt =
+        if (isLarge(r)) ArrowLayout.edgePoint(r.inset(-8f * d), from)
+        else r.center - (r.center - from).normalized * (radiusOf(r) + 6f * d)
+
+    /** Rings shrink onto the target, then keep turning: outer pair one way, inner trio the other. */
+    private fun reticle(canvas: Canvas, r: Rect, color: Int, approx: Boolean) {
+        if (isLarge(r)) { brackets(canvas, r, color, approx, frame = true); return }
+        val c = r.center
+        val big = radiusOf(r) * (1f + 1.6f * (1f - lock)) * if (approx) 1.15f else 1f
+        val a = (255 * lock).toInt()
+        glow.pathEffect = if (approx) DashPathEffect(floatArrayOf(6f * d, 5f * d), 0f) else null
+        glow.strokeWidth = 2.2f * d; setGlow(color, a)
+        val outer = RectF(c.x - big, c.y - big, c.x + big, c.y + big)
+        val spin = t * 60f
+        canvas.drawArc(outer, spin, 70f, false, glow)
+        canvas.drawArc(outer, spin + 180f, 70f, false, glow)
+        val small = big - 7f * d
+        glow.strokeWidth = 1.2f * d; setGlow(color, (a * 0.8f).toInt(), 4f)
+        val inner = RectF(c.x - small, c.y - small, c.x + small, c.y + small)
+        for (k in 0 until 3) canvas.drawArc(inner, -t * 90f + k * 120f, 40f, false, glow)
+        glow.pathEffect = null
+        // Compass ticks just outside the ring.
+        glow.strokeWidth = 1.6f * d; setGlow(color, a, 3f)
+        for (k in 0 until 4) {
+            val ang = Math.toRadians(k * 90.0)
+            val ox = kotlin.math.cos(ang).toFloat(); val oy = kotlin.math.sin(ang).toFloat()
+            canvas.drawLine(c.x + ox * (big + 4f * d), c.y + oy * (big + 4f * d), c.x + ox * (big + 11f * d), c.y + oy * (big + 11f * d), glow)
+        }
+        // A pulsing core for small targets; brackets for anything with room.
+        if (r.w < 60f * d && r.h < 60f * d) {
+            fill.color = color; fill.alpha = (a * (0.55f + 0.45f * sin(t * 6f))).toInt().coerceIn(0, 255)
+            canvas.drawCircle(c.x, c.y, 3.2f * d, fill)
+        } else brackets(canvas, r, color, approx, frame = false)
     }
 
-    private fun underline(canvas: Canvas, r: Rect) {
+    /** Corner brackets that fly in from wide and settle on the rectangle. */
+    private fun brackets(canvas: Canvas, r: Rect, color: Int, approx: Boolean, frame: Boolean) {
+        val spread = 24f * d * (1f - lock) + 4f * d
+        val b = RectF(r.x - spread, r.y - spread, r.right + spread, r.bottom + spread)
+        val len = (min(r.w, r.h) * 0.3f).coerceIn(9f * d, 24f * d)
+        if (frame) {
+            fill.color = Hud.CYAN_FAINT; fill.alpha = (45 * lock * fade).toInt()
+            canvas.drawRect(b, fill)
+            glow.strokeWidth = 1f * d; glow.pathEffect = DashPathEffect(floatArrayOf(4f * d, 6f * d), -t * 30f * d); setGlow(color, (140 * lock).toInt(), 3f)
+            canvas.drawRect(b, glow)
+        }
+        glow.pathEffect = if (approx) DashPathEffect(floatArrayOf(5f * d, 4f * d), 0f) else null
+        glow.strokeWidth = 2.6f * d; setGlow(color, (255 * lock).toInt())
+        val p = Path().apply {
+            moveTo(b.left, b.top + len); lineTo(b.left, b.top); lineTo(b.left + len, b.top)
+            moveTo(b.right - len, b.top); lineTo(b.right, b.top); lineTo(b.right, b.top + len)
+            moveTo(b.right, b.bottom - len); lineTo(b.right, b.bottom); lineTo(b.right - len, b.bottom)
+            moveTo(b.left + len, b.bottom); lineTo(b.left, b.bottom); lineTo(b.left, b.bottom - len)
+        }
+        canvas.drawPath(p, glow)
+        glow.pathEffect = null
+    }
+
+    /** Glass panel placed by bigarrow's layout, joined to the reticle by an elbowed leader with flowing light. */
+    private fun callout(canvas: Canvas, r: Rect, tag: String, label: String, color: Int, screen: Rect, others: List<Rect>) {
+        val lines = wrap(label.ifBlank { "TARGET" }, min(width * 0.62f, 290f * d))
+        val panelW = max(lines.maxOf { body.measureText(it) }, head.measureText(tag)) + 26f * d
+        val panelH = 12f * d + head.textSize + 6f * d + lines.size * body.textSize * 1.3f + 8f * d
+        val a = ArrowLayout.layout(r, panelW, panelH, screen, others, 3f * d)
+        val c = r.center
+        val tail = a.tail
+        val elbow = if (abs(c.x - tail.x) > abs(c.y - tail.y)) Pt(tail.x + (c.x - tail.x) * 0.35f, tail.y) else Pt(tail.x, tail.y + (c.y - tail.y) * 0.35f)
+        val tip = tipFor(r, elbow)
+        val leader = Path().apply { moveTo(tail.x, tail.y); lineTo(elbow.x, elbow.y); lineTo(tip.x, tip.y) }
+        val draw = ease(((t - 0.25f) / 0.45f).coerceIn(0f, 1f))
+        if (draw > 0f) {
+            val pm = PathMeasure(leader, false)
+            val part = Path().also { pm.getSegment(0f, pm.length * draw, it, true) }
+            glow.strokeWidth = 1.8f * d; setGlow(color, 230)
+            canvas.drawPath(part, glow)
+            if (draw >= 1f) {
+                glow.strokeWidth = 3f * d; glow.pathEffect = DashPathEffect(floatArrayOf(2f * d, 16f * d), -t * 60f * d); setGlow(Color.WHITE, 220, 5f)
+                canvas.drawPath(leader, glow); glow.pathEffect = null
+                chevron(canvas, elbow, tip, color)
+            }
+            fill.color = color; fill.alpha = (255 * fade).toInt(); canvas.drawCircle(tail.x, tail.y, 3f * d, fill)
+        }
+        panel(canvas, a.sign, tag, lines, color, ease(((t - 0.4f) / 0.35f).coerceIn(0f, 1f)))
+    }
+
+    private fun chevron(canvas: Canvas, from: Pt, tip: Pt, color: Int) {
+        val dir = (tip - from).normalized
+        val back = tip - dir * (9f * d)
+        val side = dir.perpendicular * (6f * d)
+        val p = Path().apply { moveTo(back.x + side.x, back.y + side.y); lineTo(tip.x, tip.y); lineTo(back.x - side.x, back.y - side.y) }
+        glow.strokeWidth = 2.2f * d; setGlow(color, 255)
+        canvas.drawPath(p, glow)
+    }
+
+    private fun panel(canvas: Canvas, s: Rect, tag: String, lines: List<String>, color: Int, reveal: Float) {
+        if (reveal <= 0f) return
+        val box = RectF(s.x, s.y, s.x + s.w * reveal, s.bottom)
+        val path = Hud.chamfer(box, 10f * d)
+        fill.shader = LinearGradient(0f, box.top, 0f, box.bottom, Hud.GLASS, Hud.GLASS_DEEP, Shader.TileMode.CLAMP)
+        fill.alpha = (255 * fade).toInt()
+        canvas.drawPath(path, fill)
+        fill.shader = null
+        glow.strokeWidth = 1.4f * d; setGlow(color, 255, 6f)
+        canvas.drawPath(path, glow)
+        if (reveal < 1f) return
+        canvas.save(); canvas.clipPath(path)
+        head.color = color; head.alpha = (255 * fade).toInt()
+        var y = s.y + 10f * d + head.textSize
+        canvas.drawText(tag, s.x + 13f * d, y, head)
+        y += 6f * d
+        fill.color = color; fill.alpha = (110 * fade).toInt()
+        canvas.drawRect(s.x + 13f * d, y - 2f * d, s.right - 13f * d, y - 1f * d, fill)
+        body.alpha = (255 * fade).toInt()
+        body.setShadowLayer(4f * d, 0f, 0f, Hud.CYAN_SOFT)
+        for (l in lines) { y += body.textSize * 1.3f; canvas.drawText(l, s.x + 13f * d, y - 3f * d, body) }
+        canvas.restore()
+    }
+
+    private fun underline(canvas: Canvas, r: Rect, color: Int) {
         val y = r.bottom + 4f * d
-        val path = Path().apply { moveTo(r.x, y); lineTo(r.x + r.w * progress, y - 1.5f * d) }
-        outlined(canvas, path, orange, 4f * d, false)
+        val end = r.x + r.w * lock
+        glow.strokeWidth = 2.4f * d; setGlow(color, 255)
+        canvas.drawLine(r.x, y, end, y, glow)
+        glow.strokeWidth = 1.6f * d
+        canvas.drawLine(r.x, y - 5f * d, r.x, y + 5f * d, glow)
+        if (lock >= 1f) canvas.drawLine(end, y - 5f * d, end, y + 5f * d, glow)
+    }
+
+    private fun link(canvas: Canvas, from: Rect, to: Rect) {
+        val a = ArrowLayout.edgePoint(from.inset(-6f * d), to.center)
+        val b = ArrowLayout.edgePoint(to.inset(-6f * d), from.center)
+        glow.strokeWidth = 2f * d; glow.pathEffect = DashPathEffect(floatArrayOf(8f * d, 6f * d), -t * 40f * d); setGlow(Hud.CYAN, (255 * lock).toInt())
+        canvas.drawLine(a.x, a.y, b.x, b.y, glow); glow.pathEffect = null
+        chevron(canvas, a, b, Hud.CYAN)
+        brackets(canvas, from, Hud.CYAN, approx = false, frame = false)
+        brackets(canvas, to, Hud.CYAN, approx = false, frame = false)
     }
 
     private fun tick(canvas: Canvas, r: Rect) {
         val x = r.right + 8f * d; val y = r.center.y
-        val path = Path().apply { moveTo(x, y); lineTo(x + 8f * d, y + 9f * d); lineTo(x + 24f * d, y - 14f * d) }
-        outlined(canvas, path, pen, 4f * d, false)
-    }
-
-    private fun note(canvas: Canvas, r: Rect, s: String) {
-        text.color = pen
-        val x = min(r.right + 10f * d, width - text.measureText(s) - 8f * d)
-        canvas.drawText(s, max(4f * d, x), r.y - 8f * d, text)
-        text.color = Color.WHITE
-    }
-
-    /** bigarrow's arrow: sign placed where it fits, shaft bowed away from the edges, head at the target. */
-    private fun arrow(canvas: Canvas, r: Rect, label: String, screen: Rect, others: List<Rect>, approx: Boolean) {
-        ring(canvas, r, orange, approx)
-        val lines = wrap(label.ifBlank { "Here" }.let { if (approx) "$it (about here)" else it }, min(width * 0.6f, 300f * d))
-        val signW = lines.maxOf { text.measureText(it) } + 28f * d
-        val signH = lines.size * (text.textSize * 1.25f) + 20f * d
-        val a = ArrowLayout.layout(r, signW, signH, screen, others, unit)
-        val shaft = Path()
-        val steps = 24
-        val end = (steps * progress).toInt().coerceAtLeast(1)
-        for (i in 0..end) {
-            val p = ArrowLayout.quad(a.tail, a.control, a.shaftEnd, i / steps.toFloat())
-            if (i == 0) shaft.moveTo(p.x, p.y) else shaft.lineTo(p.x, p.y)
-        }
-        outlined(canvas, shaft, orange, 7f * d, approx)
-        if (progress > 0.85f) {
-            val head = Path().apply { moveTo(a.tip.x, a.tip.y); lineTo(a.headLeft.x, a.headLeft.y); lineTo(a.headRight.x, a.headRight.y); close() }
-            stroke.color = Color.WHITE; stroke.strokeWidth = 3f * d; canvas.drawPath(head, stroke)
-            fill.color = orange; fill.alpha = 255; canvas.drawPath(head, fill)
-        }
-        sign(canvas, a.sign, lines)
-    }
-
-    private fun link(canvas: Canvas, from: Rect, to: Rect, screen: Rect) {
-        val tail = ArrowLayout.edgePoint(from.inset(-6f * d), to.center)
-        val tip = ArrowLayout.edgePoint(to.inset(-6f * d), from.center)
-        val c = ArrowLayout.controlPoint(tail, tip, (tip - tail).normalized.perpendicular, screen)
-        val path = Path().apply { moveTo(tail.x, tail.y); quadTo(c.x, c.y, tip.x, tip.y) }
-        outlined(canvas, path, orange, 4f * d, false)
-        val dir = (tip - c).normalized
-        val base = tip - dir * (14f * d); val side = dir.perpendicular * (7f * d)
-        val head = Path().apply { moveTo(tip.x, tip.y); lineTo(base.x + side.x, base.y + side.y); lineTo(base.x - side.x, base.y - side.y); close() }
-        fill.color = orange; canvas.drawPath(head, fill)
-    }
-
-    private fun sign(canvas: Canvas, s: Rect, lines: List<String>) {
-        val box = RectF(s.x, s.y, s.right, s.bottom)
-        fill.color = Color.argb((235 * progress).toInt(), 27, 29, 42)
-        canvas.drawRoundRect(box, 14f * d, 14f * d, fill)
-        stroke.color = orange; stroke.alpha = (255 * progress).toInt(); stroke.strokeWidth = 3f * d
-        canvas.drawRoundRect(box, 14f * d, 14f * d, stroke)
-        text.alpha = (255 * progress).toInt()
-        var y = s.y + 10f * d + text.textSize
-        for (l in lines) { canvas.drawText(l, s.x + 14f * d, y, text); y += text.textSize * 1.25f }
+        val p = Path().apply { moveTo(x, y); lineTo(x + 7f * d, y + 8f * d); lineTo(x + 22f * d, y - 12f * d) }
+        glow.strokeWidth = 3f * d; setGlow(Hud.CYAN, (255 * lock).toInt())
+        canvas.drawPath(p, glow)
     }
 
     /** At most three lines that fit [maxW]. */
@@ -188,13 +281,14 @@ class MarkView(context: Context) : View(context) {
         val out = mutableListOf<String>()
         var rest = s.trim()
         while (rest.isNotEmpty() && out.size < 3) {
-            var n = text.breakText(rest, true, maxW, null)
+            var n = body.breakText(rest, true, maxW, null)
             if (n < rest.length) rest.lastIndexOf(' ', n).takeIf { it > 0 }?.let { n = it }
             out += rest.substring(0, n).trim()
             rest = rest.substring(n).trim()
         }
         if (rest.isNotEmpty()) out[out.lastIndex] = out.last().dropLast(1) + "…"
-        return out
+        return out.ifEmpty { listOf("TARGET") }
     }
 
+    private fun ease(x: Float) = 1f - (1f - x) * (1f - x) * (1f - x)
 }

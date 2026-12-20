@@ -3,10 +3,17 @@
 Karamihan sa mga LLM ay magaling sumagot pero hindi kayang **ituro** kung nasaan ang bagay sa screen mo.
 TUC6.0 is an Android app that uses any LLM API as its brain and adds the eyes and the finger: ask
 *"Saan ang Wi-Fi?"*, *"Nasaan ang susi ko?"* or *"How do I turn on dark mode?"* and it draws a big
-arrow, ring or box over the app you are in or over the live camera picture, and says the answer.
+arrow, ring or box over the app you are in or over the live camera picture, and answers in chat.
 
-- **Screen mode** — a floating orange **TUC** bubble over every app. Tap: ask by voice. Long-press: live
-  spoken conversation about the screen. Answers are drawn over the app and spoken.
+- **Screen mode** — a small (44 dp) holographic **TUC** orb over every app. Drag it; it snaps to the edge
+  and half-hides. **Tap: chat** (type, no voice needed). **Long-press: ask by voice.**
+- **Chat** — a floating HUD panel: type *"Saan ang Bluetooth?"*, the panel steps aside and TUC points.
+  Tap any answer to point again. Quick chips: *Saan ang…*, *Ano ito?*, *Turuan ako* (step-by-step),
+  *Live*. In a lesson type `next`/`susunod` to skip a step and `stop`/`tama na` to end it. The last four
+  turns go to the brain, so follow-ups like *"at yung isa pa?"* work.
+- **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
+  brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
+  a bracket frame; guesses are dashed and read `≈ APPROX`.
 - **Camera mode** — point at the real world. Marks follow their object as the camera moves.
 - **Live mode** — Gemini Live voice conversation (screen or camera) with a `point_at` tool, so the
   live model shows where while it talks.
@@ -17,6 +24,8 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 
 TUC points; it never taps for you. Screenshots and screen text go only to the providers you set, only
 when you ask. Password fields are never sent as text.
+
+<p><img src="docs/hud-marks.png" width="300"> <img src="docs/hud-chat.png" width="300"></p>
 
 ## How it makes an LLM point
 
@@ -70,10 +79,12 @@ Requirements: Android Studio (Ladybug or newer) or the Android SDK with platform
 ```bash
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew -p core test              # the brain alone, no Android SDK needed
+HUD_PREVIEW_DIR=/tmp/hud ./gradlew :app:testDebugUnitTest --tests '*HudPreview*'
+                                    # renders the HUD marks and chat panel to PNG (Robolectric)
 ```
 
-Install, open **TUC6.0**, pick a brain and paste its API key, tap **Save**, then **Turn on TUC pointer**
-and enable TUC6.0 in Accessibility. Android 11 (API 30) or newer.
+Install, open **TUC6.0**, follow the three cards: pick a brain, paste its API key and tap
+**Subukan ang key**; turn TUC on in Accessibility; tap **Buksan ang chat**. Android 11 (API 30) or newer.
 
 ## Layout
 

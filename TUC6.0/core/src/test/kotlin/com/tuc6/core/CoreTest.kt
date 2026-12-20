@@ -134,6 +134,13 @@ class CoreTest {
         assertTrue("(password field)" in list)
     }
 
+    @Test fun chatHistoryGoesIntoThePromptLastTurnsOnly() {
+        val turns = (1..6).map { "q$it" to "a$it" }
+        val p = com.tuc6.core.grounding.Prompts.user("and then?", settingsScreen, CoordSpace.Thousand, turns)
+        assertTrue("User: q6" in p && "TUC: a6" in p && "q2" !in p)
+        assertTrue(p.trimEnd().endsWith("Question: and then?"))
+    }
+
     @Test fun frameHashNoticesChange() {
         val a = FrameHash.hash(IntArray(FrameHash.GRID_W * FrameHash.GRID_H) { it % 7 * 30 })
         val b = FrameHash.hash(IntArray(FrameHash.GRID_W * FrameHash.GRID_H) { (it * 13) % 255 })

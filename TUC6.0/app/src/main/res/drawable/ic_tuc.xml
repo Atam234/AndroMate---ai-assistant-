@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A fat orange arrow on a dark disc: the app's whole idea. -->
+<!-- HUD orb: dark glass, cyan rings, a pointing chevron. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#1B1D2A" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
-    <path android:fillColor="#FF6A00" android:strokeColor="#FFFFFF" android:strokeWidth="3"
-        android:pathData="M30,30 L72,48 L58,54 L76,72 L70,78 L52,60 L46,74 Z" />
+    <path android:fillColor="#030912" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <path android:strokeColor="#00E5FF" android:strokeWidth="2" android:fillColor="#00000000"
+        android:pathData="M54,12a42,42 0,1 1,0 84a42,42 0,1 1,0 -84z" />
+    <path android:strokeColor="#00E5FF" android:strokeWidth="5" android:fillColor="#00000000" android:strokeLineCap="round"
+        android:pathData="M24,40 A33,33 0 0,1 50,21 M84,68 A33,33 0 0,1 58,87" />
+    <path android:fillColor="#00E5FF" android:pathData="M38,36 L76,52 L60,56 L56,72 Z" />
 </vector>

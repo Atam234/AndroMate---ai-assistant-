@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TUC" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="colorPrimary">#FF6A00</item>
-        <item name="colorAccent">#FF6A00</item>
+    <style name="Theme.TUC" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#00E5FF</item>
+        <item name="colorAccent">#00E5FF</item>
+        <item name="android:windowBackground">#030912</item>
+        <item name="colorControlNormal">#7FAAB9</item>
     </style>
     <style name="Theme.TUC.Fullscreen">
         <item name="android:windowFullscreen">true</item>

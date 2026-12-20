@@ -42,14 +42,18 @@ class TucBrain(
         return Answer("", listOf(PlacedMark(MarkShape.ARROW, e.bounds, e.text, Certainty.CONFIRMED, elementId = e.id)), quick = true)
     }
 
-    fun ask(question: String, frame: Frame): Answer {
+    /** [history]: earlier (question, answer) turns of the same chat, so follow-ups like "and then?" work. */
+    fun ask(question: String, frame: Frame, history: List<Pair<String, String>> = emptyList()): Answer {
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
         val reply = brain.ask(
-            VisionRequest(Prompts.system(frame.source, space, language), Prompts.user(question, frame, space), frame.jpeg, frame.width, frame.height),
+            VisionRequest(Prompts.system(frame.source, space, language), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height),
         )
         val marks = GroundingParser.parse(reply, space).take(maxMarks).mapNotNull { place(it, frame) }
         return Answer(GroundingParser.speakable(reply), dedupe(marks), reply)
     }
+
+    /** Checks the key and model with a text-only call; returns the model's short reply. */
+    fun ping(): String = brain.ask(VisionRequest("", "Reply with exactly: OK", null, 0, 0)).trim()
 
     /** A free-form question about the frame (lesson writing); the reply text as is. */
     fun raw(prompt: String, frame: Frame): String {

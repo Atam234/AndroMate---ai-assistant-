@@ -3,12 +3,9 @@ package com.tuc6.app.access
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect as ARect
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -16,6 +13,9 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import com.tuc6.app.live.AudioIO
 import com.tuc6.app.live.GeminiLive
+import com.tuc6.app.overlay.Bubble
+import com.tuc6.app.overlay.ChatPanel
+import com.tuc6.app.overlay.Hud
 import com.tuc6.app.overlay.MarkView
 import com.tuc6.app.tuc
 import com.tuc6.app.util.Images
@@ -39,14 +39,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 /**
- * TUC on top of every app. A floating "TUC" bubble: tap it and ask by voice ("Saan ang Wi-Fi?"),
- * long-press it for a live spoken conversation about the screen. Answers are spoken and drawn as
- * arrows over the app you are in. TUC points; it never taps for you.
+ * TUC on top of every app: a small orb at the screen edge. Tap it to chat by typing, long-press it
+ * to ask by voice. Answers appear in the chat and as HUD marks over the app you are in.
+ * TUC points; it never taps for you.
  */
-class TucAccessibilityService : AccessibilityService() {
+class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
     /** A screen look: the frame the model sees, its scale from screen pixels, and the bitmap for hashing. */
     class Captured(val frame: Frame, val k: Float, val bitmap: Bitmap)
@@ -56,15 +55,21 @@ class TucAccessibilityService : AccessibilityService() {
     private lateinit var root: FrameLayout
     private lateinit var marks: MarkView
     private lateinit var caption: TextView
-    private lateinit var bubble: TextView
+    private lateinit var bubble: Bubble
+    private lateinit var chat: ChatPanel
     private lateinit var voice: Voice
     private val eyes by lazy { OnDeviceEyes(streamMode = false) }
     private var job: Job? = null
     private var last: Captured? = null
+    /** The chat so far, for follow-up questions. */
+    private val history = mutableListOf<Pair<String, String>>()
+    /** Every answer's marks, so tapping it in the chat points again. */
+    private val answers = mutableListOf<Pair<List<PlacedMark>, Captured>>()
     private var lesson: LessonRunner? = null
     private var refreshJob: Job? = null
     private var lastRefresh = 0L
     private var live: GeminiLive? = null
+    private var liveMsg: TextView? = null
     private var audio: AudioIO? = null
     private var liveLoop: Job? = null
 
@@ -73,8 +78,9 @@ class TucAccessibilityService : AccessibilityService() {
         wm = getSystemService(WindowManager::class.java)
         voice = Voice(this)
         addOverlay()
-        addBubble()
-        status("TUC6.0 handa na. Pindutin ang TUC at magtanong.")
+        chat = ChatPanel(this, wm, this)
+        bubble = Bubble(this, wm, onTap = ::toggleChat, onLongPress = ::askByVoice).also { it.attach() }
+        status("TUC ▸ ONLINE", "Pindutin ang maliit na TUC para mag-chat. I-hold para magsalita.")
     }
 
     override fun onDestroy() {
@@ -82,50 +88,109 @@ class TucAccessibilityService : AccessibilityService() {
         stopLive()
         scope.cancel()
         voice.release()
-        runCatching { wm.removeView(root); wm.removeView(bubble) }
+        chat.close(); bubble.detach()
+        runCatching { wm.removeView(root) }
         super.onDestroy()
     }
 
     override fun onInterrupt() { voice.stop() }
 
-    // ---- asking -------------------------------------------------------------------------
+    // ---- chat --------------------------------------------------------------------------------------
 
-    fun ask(question: String) {
+    private fun toggleChat() {
+        if (chat.isOpen) { chat.close(); return }
+        bubble.unread = false
+        caption.visibility = View.GONE
+        chat.open()
+    }
+
+    override fun onSend(text: String, teach: Boolean) {
+        val word = text.lowercase().trim().trimEnd('.', '!')
+        if (lesson != null && word in SKIP) { chat.add(ChatPanel.Who.USER, text); chat.close(); nextStep(); return }
+        if (lesson != null && word in STOP) { lesson = null; marks.clear(); chat.add(ChatPanel.Who.USER, text); chat.add(ChatPanel.Who.SYSTEM, "ARALIN ▸ TINIGIL"); return }
+        if (teach) teach(text) else ask(text)
+    }
+
+    /** Opens the chat from the app's own screen. */
+    fun openChat() { if (!chat.isOpen) toggleChat() }
+    override fun onMic() { chat.close(); askByVoice() }
+    override fun onLive() = toggleLive()
+    override fun onMinimize() = chat.close()
+
+    override fun onReplay(index: Int) {
+        val (list, cap) = answers.getOrNull(index) ?: return
+        chat.close()
+        show(list, cap)
+    }
+
+    // ---- asking --------------------------------------------------------------------------------------
+
+    /** [spoken]: the question came by voice, so the answer is read aloud too. */
+    fun ask(question: String, spoken: Boolean = false) {
         job?.cancel()
+        chat.add(ChatPanel.Who.USER, question)
+        val reply = chat.add(ChatPanel.Who.TUC, "⟳ Sinusuri ang screen…")
+        chat.close()
         job = scope.launch {
-            status("Tinitingnan ko… \"$question\"")
-            val cap = runCatching { capture(hide = true, live = false) }.getOrElse { status("Hindi ko makita ang screen: ${it.message}"); return@launch }
-            last = cap
-            val brain = tuc.brain()
-            brain.quickPoint(question, cap.frame)?.let { show(it.marks, cap) }
-            withContext(Dispatchers.IO) { runCatching { brain.ask(question, cap.frame) } }
-                .onSuccess { a ->
+            bubble.state = Bubble.State.THINKING
+            try {
+                val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
+                last = cap
+                val brain = tuc.brain()
+                brain.quickPoint(question, cap.frame)?.let { show(it.marks, cap) }
+                val result = withContext(Dispatchers.IO) { runCatching { brain.ask(question, cap.frame, history.toList()) } }
+                result.onSuccess { a ->
+                    val text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Ito po." else "Wala akong nakitang sagot dito." }
                     if (a.marks.isNotEmpty()) show(a.marks, cap)
-                    status(a.speech.ifBlank { "Ito po." })
-                    if (tuc.settings.speak) voice.say(a.speech)
-                }
-                .onFailure { status("May problema sa AI: ${it.message}") }
+                    history += question to text
+                    reply.text = if (a.marks.isNotEmpty()) "$text\n\n↗ i-tap para ituro ulit" else text
+                    if (a.marks.isNotEmpty()) { answers += a.marks to cap; chat.setReplay(reply, answers.lastIndex) }
+                    status("TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}", text)
+                    bubble.unread = true
+                    if (spoken || tuc.settings.speak) voice.say(a.speech)
+                }.onFailure { fail(reply, "May problema sa AI: ${it.message}") }
+            } finally {
+                bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
+            }
         }
     }
 
+    private fun fail(reply: TextView, msg: String) {
+        reply.text = "⚠ $msg"
+        status("TUC ▸ ERROR", msg)
+        bubble.unread = true
+    }
+
     fun askByVoice() {
-        status("Nakikinig… (magsalita na)")
-        voice.listen(onPartial = { status("… $it") }, onError = ::status) { ask(it) }
+        bubble.state = Bubble.State.LISTENING
+        status("TUC ▸ NAKIKINIG", "Magsalita na…")
+        voice.listen(
+            onPartial = { status("TUC ▸ NAKIKINIG", "… $it") },
+            onError = { bubble.state = Bubble.State.IDLE; status("TUC ▸ ERROR", it) },
+        ) { bubble.state = Bubble.State.IDLE; ask(it, spoken = true) }
     }
 
     // ---- lessons (TutorialOverlay): steps that complete themselves --------------------------
 
     fun teach(goal: String) {
         job?.cancel()
+        chat.add(ChatPanel.Who.USER, "Turuan mo ako: $goal")
+        val reply = chat.add(ChatPanel.Who.TUC, "⟳ Gumagawa ng aralin…")
+        chat.close()
         job = scope.launch {
-            status("Gumagawa ako ng aralin: $goal")
-            val cap = runCatching { capture(hide = true, live = false) }.getOrElse { status("Hindi ko makita ang screen: ${it.message}"); return@launch }
-            last = cap
-            val reply = withContext(Dispatchers.IO) { runCatching { tuc.brain().raw(LessonRunner.prompt(goal), cap.frame) } }
-            val runner = reply.mapCatching { LessonRunner(LessonRunner.parse(it)) }.getOrElse { status("Hindi ko nagawa ang aralin: ${it.message}"); return@launch }
-            lesson = runner
-            runner.begin(Images.hash(cap.bitmap))
-            showStep(cap)
+            bubble.state = Bubble.State.THINKING
+            try {
+                val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
+                last = cap
+                val raw = withContext(Dispatchers.IO) { runCatching { tuc.brain().raw(LessonRunner.prompt(goal), cap.frame) } }
+                val runner = raw.mapCatching { LessonRunner(LessonRunner.parse(it)) }.getOrElse { fail(reply, "Hindi ko nagawa ang aralin: ${it.message}"); return@launch }
+                lesson = runner
+                reply.text = "📘 ${runner.lesson.title}: ${runner.lesson.steps.size} hakbang. Sundan ang mga marka; kusang lilipat sa susunod. I-type ang \"next\" para lumaktaw o \"stop\" para tumigil."
+                runner.begin(Images.hash(cap.bitmap))
+                showStep(cap)
+            } finally {
+                bubble.state = Bubble.State.IDLE
+            }
         }
     }
 
@@ -135,15 +200,21 @@ class TucAccessibilityService : AccessibilityService() {
         val r = lesson ?: return
         val step = r.step
         if (step == null) {
-            lesson = null; marks.clear(); status("Tapos na ang aralin! Kaya mo na ito sa susunod."); voice.say("Tapos na. Kaya mo na ito sa susunod.")
+            lesson = null; marks.clear()
+            chat.add(ChatPanel.Who.TUC, "✓ Tapos na ang aralin! Kaya mo na ito sa susunod.")
+            status("TUC ▸ TAPOS", "Tapos na ang aralin! Kaya mo na ito sa susunod.")
+            if (tuc.settings.speak) voice.say("Tapos na. Kaya mo na ito sa susunod.")
             return
         }
-        val text = "${r.index + 1}/${r.lesson.steps.size}: ${step.title}" + if (step.why.isNotBlank()) "\nBakit: ${step.why}" else ""
+        val head = "HAKBANG ${r.index + 1}/${r.lesson.steps.size}"
         val target = r.target(cap.frame)
         if (target != null) show(listOf(PlacedMark(MarkShape.parse(step.shape) ?: MarkShape.ARROW, target, step.title, Certainty.CONFIRMED)), cap, forever = true)
         else marks.clear()
-        status(if (target == null) "$text\n(Hindi ko pa makita ang \"${step.target}\" dito. Mag-scroll o bumalik.)" else text)
-        voice.say("${step.title}. ${step.why}")
+        val why = if (step.why.isNotBlank()) "\nBakit: ${step.why}" else ""
+        val missing = if (target == null) "\n(Hindi ko pa makita ang \"${step.target}\". Mag-scroll o bumalik.)" else ""
+        status("TUC ▸ $head", "${step.title}$why$missing")
+        chat.add(ChatPanel.Who.SYSTEM, "$head ▸ ${step.title}")
+        if (tuc.settings.speak) voice.say("${step.title}. ${step.why}")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -176,19 +247,28 @@ class TucAccessibilityService : AccessibilityService() {
 
     @SuppressLint("MissingPermission")
     fun toggleLive() {
-        if (live != null) { stopLive(); status("Tapos ang live."); return }
+        if (live != null) { stopLive(); chat.add(ChatPanel.Who.SYSTEM, "LIVE ▸ OFF"); return }
         val key = tuc.settings.geminiLiveKey
-        if (key.isBlank()) { status("Ilagay muna ang Gemini API key para sa Live sa TUC6.0 app."); return }
+        if (key.isBlank()) { chat.add(ChatPanel.Who.SYSTEM, "Ilagay muna ang Gemini API key (Live) sa TUC6.0 app ▸ Advanced."); return }
+        chat.close()
         val io = AudioIO().also { audio = it }
         val session = GeminiLive(key, tuc.settings.geminiLiveModel, LIVE_SYSTEM, object : GeminiLive.Listener {
-            override fun onReady() { scope.launch { status("Live na. Magsalita ka lang; ituturo ko sa screen.") } }
+            override fun onReady() { scope.launch { status("TUC ▸ LIVE", "Live na. Magsalita ka lang; ituturo ko sa screen."); chat.add(ChatPanel.Who.SYSTEM, "LIVE ▸ ON") } }
             override fun onAudio(pcm: ByteArray) = io.play(pcm)
-            override fun onInterrupted() = io.flushPlayback()
-            override fun onTranscript(text: String) { scope.launch { caption.append(text) } }
-            override fun onPointAt(description: String, shape: String): String = pointLive(description, shape)
-            override fun onClosed(reason: String) { scope.launch { stopLive(); status("Live ended: $reason") } }
+            override fun onInterrupted() { io.flushPlayback(); scope.launch { liveMsg = null } }
+            override fun onTranscript(text: String) {
+                scope.launch {
+                    val tv = liveMsg ?: chat.add(ChatPanel.Who.TUC, "").also { liveMsg = it }
+                    tv.append(text)
+                    status("TUC ▸ LIVE", tv.text.toString().takeLast(160))
+                }
+            }
+            override fun onPointAt(description: String, shape: String): String { scope.launch { liveMsg = null }; return pointLive(description, shape) }
+            override fun onClosed(reason: String) { scope.launch { stopLive(); chat.add(ChatPanel.Who.SYSTEM, "LIVE ▸ ENDED: $reason") } }
         })
         live = session
+        bubble.state = Bubble.State.LIVE
+        chat.setLive(true)
         session.connect()
         io.start { session.sendAudio(it) }
         val pacer = FramePacer()
@@ -217,13 +297,16 @@ class TucAccessibilityService : AccessibilityService() {
         liveLoop?.cancel(); liveLoop = null
         live?.close(); live = null
         audio?.stop(); audio = null
+        liveMsg = null
+        if (::bubble.isInitialized) bubble.state = Bubble.State.IDLE
+        if (::chat.isInitialized) chat.setLive(false)
     }
 
     // ---- seeing ------------------------------------------------------------------------------
 
     private suspend fun capture(hide: Boolean, live: Boolean): Captured {
-        if (hide) { root.visibility = View.INVISIBLE; bubble.visibility = View.INVISIBLE; delay(90) }
-        val shot = try { ScreenEyes.screenshot(this) } finally { root.visibility = View.VISIBLE; bubble.visibility = View.VISIBLE }
+        if (hide) { chat.close(); root.visibility = View.INVISIBLE; bubble.hide(); delay(120) }
+        val shot = try { ScreenEyes.screenshot(this) } finally { root.visibility = View.VISIBLE; bubble.show() }
         val (nodes, pkg) = ScreenEyes.elements(this)
         return withContext(Dispatchers.Default) {
             val (fw, fh) = ImageBudget.sizeFor(tuc.settings.brain.kind, shot.width, shot.height, live)
@@ -243,8 +326,10 @@ class TucAccessibilityService : AccessibilityService() {
         marks.show(list, MarkView.Mapping(1f / cap.k, -loc[0].toFloat(), -loc[1].toFloat()))
     }
 
-    private fun status(s: String) {
-        caption.text = s
+    /** The HUD caption at the bottom of the screen: a readout line and the message. */
+    private fun status(head: String, s: String) {
+        if (::chat.isInitialized && chat.isOpen) { chat.setStatus(head); return }
+        caption.text = "$head\n$s"
         caption.visibility = if (s.isBlank()) View.GONE else View.VISIBLE
         caption.removeCallbacks(hideCaption)
         caption.postDelayed(hideCaption, (tuc.settings.markSeconds * 1000L).coerceAtLeast(8000))
@@ -252,18 +337,17 @@ class TucAccessibilityService : AccessibilityService() {
 
     private val hideCaption = Runnable { if (lesson == null && live == null) caption.visibility = View.GONE }
 
-    // ---- windows --------------------------------------------------------------------------------
-
     private fun addOverlay() {
         root = FrameLayout(this)
         marks = MarkView(this)
         root.addView(marks, FrameLayout.LayoutParams(-1, -1))
-        caption = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 16f; setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = GradientDrawable().apply { setColor(Color.argb(225, 27, 29, 42)); cornerRadius = dp(16).toFloat() }
-            maxLines = 6
+        caption = Hud.label(TextView(this), sizeSp = 14f).apply {
+            background = Hud.PanelDrawable(this@TucAccessibilityService)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            maxLines = 5
+            visibility = View.GONE
         }
-        root.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(96)) })
+        root.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(14), 0, dp(14), dp(88)) })
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -277,36 +361,6 @@ class TucAccessibilityService : AccessibilityService() {
         wm.addView(root, lp)
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun addBubble() {
-        bubble = TextView(this).apply {
-            text = "TUC"; setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(255, 106, 0)); setStroke(dp(3), Color.WHITE) }
-            contentDescription = "TUC: tap to ask, long-press for live"
-        }
-        val lp = WindowManager.LayoutParams(
-            dp(60), dp(60), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = resources.displayMetrics.widthPixels - dp(76); y = resources.displayMetrics.heightPixels / 2 }
-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false; var downAt = 0L
-        bubble.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false; downAt = System.currentTimeMillis() }
-                MotionEvent.ACTION_MOVE -> {
-                    if (abs(e.rawX - downX) + abs(e.rawY - downY) > dp(8)) moved = true
-                    if (moved) { lp.x = startX + (e.rawX - downX).toInt(); lp.y = startY + (e.rawY - downY).toInt(); wm.updateViewLayout(v, lp) }
-                }
-                MotionEvent.ACTION_UP -> if (!moved) {
-                    if (System.currentTimeMillis() - downAt > 600) toggleLive()
-                    else if (lesson != null) nextStep() else askByVoice()
-                }
-            }
-            true
-        }
-        wm.addView(bubble, lp)
-    }
-
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun Rect.scale(k: Float) = Rect(x * k, y * k, w * k, h * k)
@@ -314,6 +368,9 @@ class TucAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var instance: TucAccessibilityService? = null
             private set
+
+        private val SKIP = setOf("next", "susunod", "laktaw", "skip", "sunod")
+        private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na")
 
         private const val LIVE_SYSTEM = "You are TUC, a friendly guide who can see the user's phone screen and point at things on it. " +
             "Speak briefly, like a friend beside them, in the language they use (often Filipino/Tagalog or Taglish). " +

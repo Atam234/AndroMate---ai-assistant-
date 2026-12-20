@@ -13,6 +13,7 @@ import com.tuc6.core.safety.Guard
 object Prompts {
     const val MAX_ELEMENTS = 120
     private const val NAME_CLIP = 60
+    private const val MAX_TURNS = 4
 
     /** Control kinds whose names are UI labels; other text stays on the phone (Nus fastpoint). */
     private val SENT_ROLES = setOf("Button", "ImageButton", "TextView", "CheckBox", "Switch", "RadioButton", "EditText", "Tab", "MenuItem", "Spinner", "ImageView", "ToggleButton", "View")
@@ -61,10 +62,16 @@ object Prompts {
         return listOf(b.x * sx, b.y * sy, b.right * sx, b.bottom * sy).joinToString(",") { it.toInt().toString() }
     }
 
-    fun user(question: String, frame: Frame, coords: CoordSpace): String {
+    /** [history] is the chat so far, oldest first: (user, TUC) pairs. Only the last few go along. */
+    fun user(question: String, frame: Frame, coords: CoordSpace, history: List<Pair<String, String>> = emptyList()): String {
         val list = elementList(frame, coords)
         val app = if (frame.appPackage.isNotBlank()) "App in front: ${frame.appPackage}\n" else ""
         return buildString {
+            if (history.isNotEmpty()) {
+                append("Earlier in this chat (the screen may have changed since):\n")
+                history.takeLast(MAX_TURNS).forEach { (q, a) -> append("User: ").append(clip(q, 300)).append("\nTUC: ").append(clip(a, 400)).append('\n') }
+                append('\n')
+            }
             append(app)
             if (list.isNotEmpty()) append(list).append("\n\n")
             append("Question: ").append(question)
@@ -83,8 +90,8 @@ object Prompts {
 
   Answer:"""
 
-    private fun clip(s: String): String {
+    private fun clip(s: String, max: Int = NAME_CLIP): String {
         val t = s.replace(Regex("\\s+"), " ").trim().replace("\"", "'")
-        return if (t.length > NAME_CLIP) t.take(NAME_CLIP - 1) + "…" else t
+        return if (t.length > max) t.take(max - 1) + "…" else t
     }
 }
