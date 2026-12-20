@@ -42,10 +42,12 @@ object FastPointer {
     /** The one control the question names, when it is clear enough to point before the model answers. */
     fun pick(question: String, frame: Frame): UiElement? {
         val want = subject(question) ?: return null
+        // "Nasaan ang orasan" on an English screen, or a camera detection called "clock".
+        val names = Lexicon.alternatives(want).ifEmpty { listOf(want) }
         val scored = frame.elements
-            .filter { it.kind == UiElement.Kind.NODE || it.kind == UiElement.Kind.OCR_LINE }
+            .filter { it.kind == UiElement.Kind.NODE || it.kind == UiElement.Kind.OCR_LINE || it.kind == UiElement.Kind.OBJECT }
             .filter { !it.password && !Guard.sensitive(it.text) && !Guard.irreversible(it.text) }
-            .map { it to TextMatch.score(want, it.text) }
+            .map { e -> e to names.maxOf { TextMatch.score(it, e.text) } }
             .sortedByDescending { it.second }
         val best = scored.firstOrNull() ?: return null
         val second = scored.drop(1).firstOrNull { !sameThing(it.first, best.first) }?.second ?: 0f

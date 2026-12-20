@@ -97,6 +97,61 @@ class HudPreviewTest {
         save(ask, "hud-agent-confirm.png")
     }
 
+    /** Camera ISA-ISA: every thing numbered, the second one locked on, with the caption and the tour bar. */
+    @Test fun cameraTour() {
+        val shot = desk()
+        val c = Canvas(shot)
+        val items = listOf(
+            PlacedMark(MarkShape.ARROW, Rect(930f, 330f, 220f, 220f), "orasan", Certainty.CONFIRMED),
+            PlacedMark(MarkShape.ARROW, Rect(150f, 1180f, 260f, 330f), "tasa", Certainty.CONFIRMED),
+            PlacedMark(MarkShape.ARROW, Rect(470f, 900f, 640f, 520f), "laptop", Certainty.CONFIRMED),
+            PlacedMark(MarkShape.ARROW, Rect(120f, 1720f, 520f, 330f), "kuwaderno", Certainty.APPROXIMATE),
+            PlacedMark(MarkShape.ARROW, Rect(820f, 1660f, 300f, 420f), "halaman sa paso", Certainty.CONFIRMED),
+        )
+        val marks = MarkView(ctx).apply { showTour(items, 1, MarkView.Mapping.IDENTITY) }
+        Thread.sleep(1600)
+        render(marks, c, w, h)
+        val d = ctx.resources.displayMetrics.density
+        val caption = com.tuc6.app.overlay.Hud.label(android.widget.TextView(ctx), sizeSp = 15f).apply {
+            setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
+            background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
+            text = "ISA-ISA ▸ 2/5\nTASA\nPuting tasa na may kape pa; mainit pa siguro, ingat sa paghawak."
+        }
+        c.save(); c.translate(36f, 108f); render(caption, c, w - 72, (110 * d).toInt()); c.restore()
+        val bar = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER
+            background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
+            for (t in listOf("◀ BALIK", "❚❚", "SUSUNOD ▶", "♪ ON", "■ TIGIL")) addView(android.widget.Button(ctx).apply {
+                text = t; isAllCaps = false; typeface = com.tuc6.app.overlay.Hud.MONO; setTextColor(com.tuc6.app.overlay.Hud.CYAN); textSize = 14f; background = null; minWidth = 0; minimumWidth = 0; setPadding(22, 0, 22, 0)
+            })
+        }
+        val bh = (52 * d).toInt()
+        c.save(); c.translate(0f, (h - bh - 170).toFloat()); render(bar, c, w, bh); c.restore()
+        save(shot, "hud-tour.png")
+    }
+
+    /** A dim desk seen through the camera: a clock, a mug, a laptop, a notebook and a plant. */
+    private fun desk(): Bitmap {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawColor(Color.rgb(58, 52, 48))
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = Color.rgb(96, 74, 58); c.drawRect(0f, 820f, w.toFloat(), h.toFloat(), p)
+        p.color = Color.rgb(230, 228, 220); c.drawCircle(1040f, 440f, 105f, p)
+        p.color = Color.rgb(40, 40, 40); p.strokeWidth = 10f; c.drawLine(1040f, 440f, 1040f, 370f, p); c.drawLine(1040f, 440f, 1090f, 460f, p)
+        p.color = Color.rgb(28, 30, 34); c.drawRoundRect(500f, 900f, 1090f, 1290f, 18f, 18f, p)
+        p.color = Color.rgb(70, 120, 170); c.drawRect(530f, 930f, 1060f, 1260f, p)
+        p.color = Color.rgb(150, 150, 156); c.drawRect(470f, 1300f, 1110f, 1420f, p)
+        p.color = Color.rgb(240, 240, 236); c.drawRoundRect(170f, 1220f, 380f, 1500f, 30f, 30f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 26f; c.drawCircle(400f, 1330f, 55f, p); p.style = Paint.Style.FILL
+        p.color = Color.rgb(90, 50, 30); c.drawOval(190f, 1225f, 360f, 1265f, p)
+        p.color = Color.rgb(200, 60, 50); c.drawRect(130f, 1730f, 630f, 2040f, p)
+        p.color = Color.WHITE; p.textSize = 64f; c.drawText("NOTEBOOK", 200f, 1900f, p)
+        p.color = Color.rgb(170, 100, 70); c.drawRect(870f, 1900f, 1070f, 2080f, p)
+        p.color = Color.rgb(60, 140, 70); c.drawCircle(970f, 1800f, 130f, p); c.drawCircle(900f, 1720f, 80f, p); c.drawCircle(1050f, 1730f, 80f, p)
+        return b
+    }
+
     private fun renderWrap(v: View, c: Canvas) {
         v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST))
         v.layout(0, 0, w, v.measuredHeight)

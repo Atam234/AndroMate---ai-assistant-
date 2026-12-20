@@ -19,7 +19,16 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   are done: the agent looks, picks one typed action (tap, type, scroll, back, open an app, a switch...),
   does it, looks again. A STOP strip stays at the top while it works; tapping the orb or saying
   *"Jarvis"* also stops it. See [The agent](#the-agent).
-- **Camera mode** — point at the real world. Marks follow their object as the camera moves.
+- **Camera mode** — point at the real world. The phone itself names 80 kinds of things (cup, bottle,
+  phone, laptop, chair, book, clock, person, car, dog...), so *"nasaan ang tasa?"* gets its arrow before
+  the AI answers, and marks follow their things as the camera moves.
+- **Isa-isahin** — the **ISA-ISA** button (or *"isa-isahin mo"*, *"ano-ano ang nakikita mo?"*) goes through
+  everything in view one by one: a number on each thing, then a lock-on, its name and a line about it,
+  said aloud, and on to the next. *Susunod*, *balik*, *ulitin*, *tigil* steer it. Works on the screen too
+  (*"Jarvis, isa-isahin mo ang mga app dito"*), and in the camera even with no AI (the phone's own
+  detections, named in Tagalog).
+
+![Isa-isahin in camera mode](docs/hud-tour.png)
 - **Live mode** — Gemini Live voice conversation (screen or camera) with a `point_at` tool, so the
   live model shows where while it talks.
 - **Lessons** — "Teach me step by step": numbered steps with a *why*, each one completes by itself
@@ -81,28 +90,38 @@ question ──► capture ──► quick point ──► brain (any LLM) ─�
 1. **Capture** (`access/ScreenEyes.kt`, `vision/OnDeviceEyes.kt`): accessibility screenshot (no screen
    recording prompt), the accessibility node tree, on-device OCR and object detection. The frame is
    sized exactly as the model will see it (`core/vision/ImageBudget.kt`), so coordinates need no rescaling.
-2. **Quick point** (`core/snap/FastPointer.kt`): "where is X" / "saan ang X" that names a control on
-   screen gets an arrow in milliseconds, before the model answers. Never for pay/send/delete controls.
+2. **Quick point** (`core/snap/FastPointer.kt`, `PhraseFinder.kt`, `Lexicon.kt`): "where is X" / "saan ang X"
+   that names a control on screen, words read off the pixels (a letter off is fine, as in Nus find.js) or a
+   detected object (*orasan* finds `clock`) gets an arrow in milliseconds, before the model answers. When the
+   AI then only guesses a place, or fails, the sure quick arrow stays. Never for pay/send/delete controls.
 3. **Brain** (`core/grounding/Prompts.kt`, `core/llm/Providers.kt`): the picture plus a numbered list of
    controls; the model answers in short sentences followed by mark tags: `[ARROW:"Wi-Fi"]`, `[CIRCLE:12]`,
    `[BOX:120,340,180,400:the gear icon]`, `[ARROW:"Total" -> "Tax"]`, `[FIND:the blue gear at the top]`.
 4. **Parser** (`core/grounding/GroundingParser.kt`): reads those tags and also UGround `(x, y)`,
    Xiaomi-Lens `<bbox>[x1,y1,x2,y2]</bbox>`, Qwen2-VL `<|box_start|>`, and Gemini `box_2d` JSON, each in
-   its own scale (0–1000, or pixels for Claude).
+   its own scale and order: pixels for Claude; 0–1000 **y first** (`[ymin, xmin, ymax, xmax]`, points `[y, x]`)
+   for Gemini, which is how it was trained (asked for x first it often answers y first, and the arrow lands
+   on the mirror place); 0–1000 x first for the rest. The element list is sent to each in its own order too.
 5. **Grounder** (`core/agent/TucBrain.kt`): marks that cannot be placed go, as one description each, to a
-   grounding model with UGround's own prompt (planner + grounder, as in UGround's SeeAct-V).
+   grounding model with UGround's own prompt (planner + grounder, as in UGround's SeeAct-V); Gemini is
+   asked in its native `{"point": [y, x]}` format instead.
 6. **Snapper** (`core/snap/Snapper.kt`): a mark is moved onto something the system reports (node, OCR
    word, detected object). With nothing there it is drawn dashed as "about here". An underline is never
    drawn on a guess.
 7. **Overlay** (`overlay/MarkView.kt`, `core/overlay/ArrowLayout.kt`): click-through window; the sign is
    placed where it fits, the shaft bows away from the edges; every mark removes itself after a few seconds.
 
+Every AI call (`core/llm/Hedge.kt`, after Nus hedge.js) is tried once more on a busy server or a dropped
+connection, and gets a twin when it has not answered in 15 s. A used-up quota (429), a bad key or an
+unknown model is never retried, and is reported in plain Tagalog with what to do. Gemini gets room to
+think (8192 output tokens), and an empty Gemini answer says why instead of passing silently.
+
 ## Where each part comes from
 
 | Repository | What TUC6.0 takes |
 |---|---|
 | big-arrow-on-the-screen | Arrow geometry (sign placement over 8 directions × reaches, bowed quadratic shaft, head), click-through overlay that never steals focus, every mark ends by itself |
-| nus-companion | Mark tags and their rules (a mark must land on what the OS reports, "about here" for guesses, never underline a guess, max marks/area), quick-point thresholds (0.85 / 0.35), irreversible and sensitive word lists, change hash (6 of 256 bits), normalized ↔ pixel mapping |
+| nus-companion | Find-before-asking (find.js: fuzzy word match, a letter off, words needed 1-2 all / more 60%, up to 3 places), hedged and retried calls (hedge.js), mark tags and their rules (a mark must land on what the OS reports, "about here" for guesses, never underline a guess, max marks/area), quick-point thresholds (0.85 / 0.35), irreversible and sensitive word lists, change hash (6 of 256 bits), normalized ↔ pixel mapping |
 | tutorial_overlay | Lessons: steps with target, *why* and self-completing conditions (tap, change, text); numbered element list for the model (`inspect`); OCR fallback for apps with no labels |
 | UGround | Grounding prompt (verbatim), `(x, y)` in 0–1000, temperature 0, planner + grounder split; vLLM preset |
 | xiaomi-lens-0 | `<bbox>[x1,y1,x2,y2]</bbox>` 0–1000 parsing; boxes inside `<think>` ignored |
@@ -110,7 +129,7 @@ question ──► capture ──► quick point ──► brain (any LLM) ─�
 | gemini-live (Gemini Live Cam) | Live API session: 16 kHz PCM up, 24 kHz PCM down, voice "Leda", one frame per second from camera or screen |
 | live-multimodal-voice-agent (LiveLens) | Frame budget for live mode: 768 px JPEG, quality 0.6, 1 fps (parameters only, no code; see notices) |
 | vision-demo (LiveKit) | Frame pacing: 1 fps while the user speaks, 0.3 fps otherwise, 1024 px max |
-| DeepCamera | Detect locally, let the LLM name: on-device object detection as anchors, tracking marks across frames |
+| DeepCamera | Detect locally, let the LLM name: an on-device COCO detector (EfficientDet-Lite2 on MediaPipe, in DeepCamera's YOLO role) as anchors, AI boxes snapped onto detections, marks tracked across frames, and a tour of the detections alone when there is no AI |
 | AndroMate | Multi-provider OpenAI-compatible brain with presets (OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM), on-device speech-to-text and text-to-speech |
 
 ## Build
@@ -132,6 +151,7 @@ Install, open **TUC6.0**, follow the three cards: pick a brain, paste its API ke
 ```
 core/   pure Kotlin, tested on the JVM: parser, prompts, snapper, quick pointer, arrow layout,
         frame hash and pacer, image budget, providers (Claude / Gemini / OpenAI-compatible), lessons
-app/    Android: accessibility service + bubble + overlay, camera mode (CameraX + ML Kit),
+app/    Android: accessibility service + bubble + overlay, camera mode (CameraX, ML Kit OCR,
+        MediaPipe object detector, isa-isahin tours),
         Gemini Live (OkHttp WebSocket + AudioRecord/AudioTrack), voice, settings
 ```

@@ -22,7 +22,11 @@ import com.tuc6.app.overlay.Hud
 import com.tuc6.app.overlay.MarkView
 import com.tuc6.app.tuc
 import com.tuc6.app.util.Images
+import com.tuc6.app.tour.TourPlayer
 import com.tuc6.app.vision.OnDeviceEyes
+import com.tuc6.core.llm.LlmErrors
+import com.tuc6.core.tour.Tour
+import com.tuc6.core.tour.TourIntent
 import com.tuc6.app.voice.Voice
 import com.tuc6.app.wake.WakeEar
 import com.tuc6.core.agent.AgentAction
@@ -90,7 +94,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private lateinit var bubble: Bubble
     private lateinit var chat: ChatPanel
     private lateinit var voice: Voice
-    private val eyes by lazy { OnDeviceEyes(streamMode = false) }
+    private val eyes by lazy { OnDeviceEyes() }
     private var job: Job? = null
     private var last: Captured? = null
     /** The chat so far, for follow-up questions. */
@@ -168,6 +172,9 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         val word = text.lowercase().trim().trimEnd('.', '!')
         if (word in STOP && agentCancel != null) { stopAgent(); return }
         val said = Wake.command(text, tuc.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
+        if (player.running) TourIntent.command(said)?.let { chat.add(ChatPanel.Who.USER, said); player.command(it); return }
+        // "Isa-isahin mo ang nasa screen": point at everything, one by one (never an order for the agent).
+        if (TourIntent.asksForTour(said)) { screenTour(said, spoken); return }
         val mode = Router.route(said)
         val pending = pendingGoal
         when {
@@ -204,7 +211,9 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                 val quick = quickFromTree(question, brain)
                 val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
                 last = cap
-                if (quick == null) brain.quickPoint(question, cap.frame)?.let { show(it.marks, cap) }
+                // In frame pixels: the tree's quick arrow, or one found now among the words read off the pixels.
+                val quickMarks = quick?.marks?.map { it.copy(rect = it.rect.scaledBy(cap.k)) }
+                    ?: brain.quickPoint(question, cap.frame)?.marks?.also { show(it, cap) }
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val ans = brain.ask(question, cap.frame, history.toList())
@@ -217,8 +226,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                     }
                 }
                 result.onSuccess { a0 ->
-                    // The AI found nothing to mark but the quick pointer did: keep that arrow and say so.
-                    val a = if (a0.marks.isEmpty() && quick != null) a0.copy(marks = quick.marks.map { it.copy(rect = it.rect.scaledBy(cap.k)) }, speech = a0.speech.ifBlank { "Ito po ang ${quick.marks.first().label}." }) else a0
+                    // The AI marked nothing, or only guessed, while the quick pointer found the very thing: keep that arrow.
+                    val a = brain.preferSure(a0, quickMarks)
                     var text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Ito po." else "Wala akong nakitang sagot dito." }
                     if (a.marks.isEmpty()) appNotOnScreen(question)?.let { text = "$text\n\nWala sa screen na ito ang $it. Sabihin ang \"buksan ang $it\" kung gusto mong buksan ko." }
                     if (a.marks.isNotEmpty()) show(a.marks, cap)
@@ -228,11 +237,76 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                     status("TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}", text)
                     bubble.unread = true
                     if (spoken || tuc.settings.speak) voice.say(text.substringBefore("\n\n"))
-                }.onFailure { fail(reply, "May problema sa AI: ${it.message}") }
+                }.onFailure { e ->
+                    val why = LlmErrors.friendly(e, tuc.settings.brain.model)
+                    if (quickMarks.isNullOrEmpty()) { fail(reply, why); return@onFailure }
+                    // No AI, but the phone found it itself: the arrow stays and the answer says so.
+                    val text = "Ito po ang ${quickMarks.first().label}."
+                    show(quickMarks, cap)
+                    answers += quickMarks to cap
+                    reply.text = "$text\n\n(Hindi sumagot ang AI: $why)\n\n↗ i-tap para ituro ulit"
+                    chat.setReplay(reply, answers.lastIndex)
+                    status("TUC ▸ ${quickMarks.size} TARGET", text)
+                    if (spoken || tuc.settings.speak) voice.say(text)
+                }
             } finally {
                 bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
             }
         }
+    }
+
+    // ---- isa-isahin -----------------------------------------------------------------------------------
+
+    private val player by lazy {
+        TourPlayer(voice, render = ::renderTour, caption = { h, b -> agentBar.show(); agentBar.step(h, b) }, onEnd = ::tourEnded)
+    }
+    private var tourCap: Captured? = null
+
+    /** "Isa-isahin mo ang mga app dito": the AI lists what is on the screen, TUC points at each in turn. */
+    private fun screenTour(question: String, spoken: Boolean) {
+        job?.cancel()
+        player.stop(silent = true)
+        chat.add(ChatPanel.Who.USER, question)
+        val reply = chat.add(ChatPanel.Who.TUC, "⟳ Iisa-isahin ko ang nasa screen…")
+        chat.close()
+        job = scope.launch {
+            bubble.state = Bubble.State.THINKING
+            try {
+                val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
+                last = cap
+                val found = withContext(Dispatchers.IO) { runCatching { tuc.brain().inventory(cap.frame, tourLanguage()) } }
+                val list = found.getOrElse { fail(reply, LlmErrors.friendly(it, tuc.settings.brain.model)); return@launch }
+                if (list.isEmpty()) { reply.text = "Wala akong maisa-isang bagay sa screen na ito."; return@launch }
+                tourCap = cap
+                reply.text = "ISA-ISA ▸ ${list.size}\n" + list.mapIndexed { i, it -> "${i + 1}. ${it.label}" }.joinToString("\n") +
+                    "\n\nSabihin o i-type: \"susunod\", \"balik\", \"ulitin\" o \"tigil\"."
+                player.speak = spoken || tuc.settings.speak
+                player.start(Tour(list), "May ${list.size} sa screen.")
+            } finally {
+                bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
+            }
+        }
+    }
+
+    private fun tourLanguage(): String {
+        val l = tuc.settings.language
+        return if (l.startsWith("the language of the question")) "Filipino (Tagalog)" else l
+    }
+
+    private fun renderTour(t: Tour) {
+        val cap = tourCap ?: return
+        val loc = IntArray(2).also { root.getLocationOnScreen(it) }
+        marks.showTour(t.items.map { PlacedMark(MarkShape.ARROW, it.rect, it.label, it.certainty) }, t.index, MarkView.Mapping(1f / cap.k, -loc[0].toFloat(), -loc[1].toFloat()))
+    }
+
+    private fun tourEnded(t: Tour, completed: Boolean) {
+        tourCap = null
+        agentBar.dismiss()
+        marks.clear()
+        if (completed) {
+            status("ISA-ISA ▸ TAPOS", "${t.size}: ${t.items.joinToString(", ") { it.label }}")
+            if (player.speak) voice.say("Iyan ang ${t.size}.")
+        } else chat.add(ChatPanel.Who.SYSTEM, "ISA-ISA ▸ TINIGIL")
     }
 
     /**
@@ -328,7 +402,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { AgentLoop(tuc.client(), hands, tuc.settings.language, tuc.settings.agentMaxSteps).run(fullGoal) { cancel.get() } }
-                    .getOrElse { AgentResult(false, "May problema sa AI: ${it.message}", 0) }
+                    .getOrElse { AgentResult(false, LlmErrors.friendly(it, tuc.settings.brain.model), 0) }
             }
             if (cancel.get() && agentCancel !== cancel) return@launch // stopped or replaced: already reported
             agentCancel = null
@@ -354,6 +428,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private fun toggleChatOpen() { if (!chat.isOpen) toggleChat() }
 
     fun stopAgent() {
+        if (player.running) { player.stop(); return }
         val c = agentCancel ?: return
         c.set(true)
         agentCancel = null
@@ -448,7 +523,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                 val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
                 last = cap
                 val raw = withContext(Dispatchers.IO) { runCatching { tuc.brain().raw(LessonRunner.prompt(goal), cap.frame) } }
-                val runner = raw.mapCatching { LessonRunner(LessonRunner.parse(it)) }.getOrElse { fail(reply, "Hindi ko nagawa ang aralin: ${it.message}"); return@launch }
+                val runner = raw.mapCatching { LessonRunner(LessonRunner.parse(it)) }.getOrElse { fail(reply, "Hindi ko nagawa ang aralin: ${LlmErrors.friendly(it, tuc.settings.brain.model)}"); return@launch }
                 lesson = runner
                 reply.text = "📘 ${runner.lesson.title}: ${runner.lesson.steps.size} hakbang. Sundan ang mga marka; kusang lilipat sa susunod. I-type ang \"next\" para lumaktaw o \"stop\" para tumigil."
                 runner.begin(Images.hash(cap.bitmap))

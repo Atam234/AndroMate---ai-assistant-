@@ -19,6 +19,8 @@ data class UiElement(
     val editable: Boolean = false,
     val password: Boolean = false,
     val packageName: String = "",
+    /** How sure the on-device detector is (objects only); 1 for everything the OS reports. */
+    val confidence: Float = 1f,
 ) {
     enum class Kind { NODE, OCR_WORD, OCR_LINE, OBJECT }
 }

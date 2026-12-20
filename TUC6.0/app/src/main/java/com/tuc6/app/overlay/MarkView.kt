@@ -60,6 +60,7 @@ class MarkView(context: Context) : View(context) {
     fun show(newMarks: List<PlacedMark>, map: Mapping = Mapping.IDENTITY) {
         marks = newMarks
         mapping = map
+        tourFocus = -1
         removeCallbacks(clearer)
         if (marks.isEmpty()) { clear(); return }
         shownAt = System.currentTimeMillis(); now = shownAt
@@ -67,10 +68,28 @@ class MarkView(context: Context) : View(context) {
         postDelayed(clearer, lifetimeMs)
     }
 
+    /** In a tour: the item being pointed at, or -1 for ordinary marks. */
+    private var tourFocus = -1
+
+    /**
+     * "Isa-isahin": every item as a small numbered tag, the one at [focus] locked on and named.
+     * Stays until the tour moves on or ends (no time limit of its own).
+     */
+    fun showTour(items: List<PlacedMark>, focus: Int, map: Mapping) {
+        val again = focus != tourFocus || marks.isEmpty()
+        marks = items; mapping = map; tourFocus = focus
+        removeCallbacks(clearer)
+        if (items.isEmpty()) { clear(); return }
+        lifetimeMs = TOUR_LIFETIME_MS
+        if (again) { shownAt = System.currentTimeMillis(); now = shownAt }
+        if (!ticker.isStarted) ticker.start()
+        invalidate()
+    }
+
     /** Move existing marks (camera tracking) without replaying the lock-on. */
     fun update(newMarks: List<PlacedMark>, map: Mapping) { marks = newMarks; mapping = map; invalidate() }
 
-    fun clear() { marks = emptyList(); ticker.cancel(); removeCallbacks(clearer); invalidate() }
+    fun clear() { marks = emptyList(); tourFocus = -1; ticker.cancel(); removeCallbacks(clearer); invalidate() }
 
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); ticker.cancel() }
 
@@ -84,8 +103,9 @@ class MarkView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         if (marks.isEmpty()) return
         now = System.currentTimeMillis()
-        drawSweep(canvas)
         val screen = Rect(0f, 0f, width.toFloat(), height.toFloat())
+        if (tourFocus >= 0) { drawTour(canvas, screen); return }
+        drawSweep(canvas)
         val placed = mutableListOf<Rect>()
         marks.forEachIndexed { i, m ->
             val r = mapping.rect(m.rect)
@@ -103,6 +123,46 @@ class MarkView(context: Context) : View(context) {
             }
             placed += r
         }
+    }
+
+    /** The others as numbered tags first, then the current one on top with its reticle and name. */
+    private fun drawTour(canvas: Canvas, screen: Rect) {
+        if (tourFocus == 0) drawSweep(canvas)
+        marks.forEachIndexed { i, m -> if (i != tourFocus) chip(canvas, mapping.rect(m.rect), i + 1, m.certainty == Certainty.APPROXIMATE) }
+        val m = marks.getOrNull(tourFocus) ?: return
+        val r = mapping.rect(m.rect)
+        val approx = m.certainty == Certainty.APPROXIMATE
+        val tag = "OBJ·%02d/%02d ▸ %s".format(tourFocus + 1, marks.size, if (approx) "≈ APPROX" else "LOCKED")
+        reticle(canvas, r, Hud.CYAN, approx)
+        // The name panel keeps clear of the other things and their numbers.
+        val others = marks.filterIndexed { i, _ -> i != tourFocus }.map { mapping.rect(it.rect).let { o -> Rect(o.x - 4f * d, o.y - 4f * d, 30f * d, 30f * d) } }
+        callout(canvas, r, tag, m.label, Hud.CYAN, screen, others)
+        chip(canvas, r, tourFocus + 1, approx, current = true)
+    }
+
+    /** A thing waiting its turn: faint corners round it and its number in a small glass disc. */
+    private fun chip(canvas: Canvas, r: Rect, n: Int, approx: Boolean, current: Boolean = false) {
+        if (!current) {
+            val len = (min(r.w, r.h) * 0.25f).coerceIn(6f * d, 16f * d)
+            glow.pathEffect = if (approx) DashPathEffect(floatArrayOf(4f * d, 4f * d), 0f) else null
+            glow.strokeWidth = 1.4f * d; setGlow(Hud.CYAN, 120, 3f)
+            canvas.drawPath(Path().apply {
+                moveTo(r.x, r.y + len); lineTo(r.x, r.y); lineTo(r.x + len, r.y)
+                moveTo(r.right - len, r.bottom); lineTo(r.right, r.bottom); lineTo(r.right, r.bottom - len)
+            }, glow)
+            glow.pathEffect = null
+        }
+        val rad = 11f * d
+        val cx = (r.x + rad).coerceIn(rad, width - rad)
+        val cy = (r.y + rad).coerceIn(rad, height - rad)
+        fill.shader = null; fill.color = Hud.GLASS_DEEP; fill.alpha = (230 * fade).toInt()
+        canvas.drawCircle(cx, cy, rad, fill)
+        glow.strokeWidth = (if (current) 2f else 1.3f) * d; setGlow(if (current) Color.WHITE else Hud.CYAN, if (current) 255 else 200, 4f)
+        canvas.drawCircle(cx, cy, rad, glow)
+        head.color = if (current) Color.WHITE else Hud.CYAN; head.alpha = (255 * fade).toInt()
+        head.textAlign = Paint.Align.CENTER
+        canvas.drawText("$n", cx, cy + head.textSize * 0.36f, head)
+        head.textAlign = Paint.Align.LEFT
     }
 
     // ---- pieces -------------------------------------------------------------------------------------
@@ -291,4 +351,8 @@ class MarkView(context: Context) : View(context) {
     }
 
     private fun ease(x: Float) = 1f - (1f - x) * (1f - x) * (1f - x)
+
+    companion object {
+        const val TOUR_LIFETIME_MS = 60 * 60_000L
+    }
 }

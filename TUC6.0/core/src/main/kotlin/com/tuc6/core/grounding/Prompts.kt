@@ -23,7 +23,9 @@ object Prompts {
         val place = when (coords) {
             is CoordSpace.Pixels -> "in pixels of this ${coords.width}x${coords.height} image: left,top,right,bottom"
             CoordSpace.Thousand -> "on a 0-1000 scale of the image: left,top,right,bottom"
+            CoordSpace.ThousandYX -> "as a box_2d on a 0-1000 scale of the image, y first: ymin,xmin,ymax,xmax"
         }
+        val example = if (coords == CoordSpace.ThousandYX) "340,120,400,180" else "120,340,180,400"
         return listOf(
             "You are TUC, a guide who points. You see $where. Answer the question in one to three short sentences, the way a friend beside them would, and point at what you talk about.",
             "Right after a sentence that mentions something visible, add one mark tag. A tag goes after the sentence, never inside it. The tags, each shown as an example:",
@@ -31,7 +33,7 @@ object Prompts {
             "[CIRCLE:\"Battery\"]  a ring round a small thing. [BOX:\"Recent apps\"]  a frame round a whole area, named by its heading.",
             "[UNDERLINE:\"Total due\"]  a line under words; copy two to eight words exactly as written.",
             "[ARROW:\"Total\" -> \"Tax\"]  a line from one thing to another, when one explains the other.",
-            "For a thing with no words on it (an icon, a photo, an object in the camera view), give its place $place, then what it is: [ARROW:120,340,180,400:the gear icon]",
+            "Name a thing by its number from the list, or by the words written on it. Only for a thing with neither (an icon with no label, a photo, an object in the camera view), give its place $place, then what it is: [ARROW:$example:the gear icon]",
             "[FIND:the small blue gear icon at the top]  when you are unsure where it is: describe it and a grounding model will find it.",
             "If what they need is not on this screen, say where to go first and point at the first step. Mark one to three things, only things really here. Never say a tag, number or coordinate out loud.",
             "Never tell them to tap something that pays, sends, deletes or confirms without saying so plainly first.",
@@ -52,14 +54,20 @@ object Prompts {
                 "${e.id}: ${e.role}$tap \"${clip(e.text)}\" @${box(e, frame, coords)}"
             }.toList()
         if (lines.isEmpty()) return ""
-        val scale = if (coords is CoordSpace.Pixels) "pixel boxes of the ${frame.width}x${frame.height} image" else "boxes on the 0-1000 scale"
+        val scale = when (coords) {
+            is CoordSpace.Pixels -> "pixel boxes of the ${frame.width}x${frame.height} image, left,top,right,bottom"
+            CoordSpace.Thousand -> "boxes on the 0-1000 scale, left,top,right,bottom"
+            CoordSpace.ThousandYX -> "box_2d on the 0-1000 scale, ymin,xmin,ymax,xmax"
+        }
         return "Numbered things on the ${if (frame.source == FrameSource.SCREEN) "screen" else "image"} ($scale):\n" + lines.joinToString("\n")
     }
 
     private fun box(e: UiElement, frame: Frame, coords: CoordSpace): String {
         val b = e.bounds
         val (sx, sy) = if (coords is CoordSpace.Pixels) 1f to 1f else 1000f / frame.width to 1000f / frame.height
-        return listOf(b.x * sx, b.y * sy, b.right * sx, b.bottom * sy).joinToString(",") { it.toInt().toString() }
+        val v = if (coords == CoordSpace.ThousandYX) listOf(b.y * sy, b.x * sx, b.bottom * sy, b.right * sx)
+        else listOf(b.x * sx, b.y * sy, b.right * sx, b.bottom * sy)
+        return v.joinToString(",") { it.toInt().toString() }
     }
 
     /** [history] is the chat so far, oldest first: (user, TUC) pairs. Only the last few go along. */
@@ -75,6 +83,45 @@ object Prompts {
             append(app)
             if (list.isNotEmpty()) append(list).append("\n\n")
             append("Question: ").append(question)
+        }
+    }
+
+    /**
+     * One description to one place, asked the way each model points best: Claude in pixels,
+     * Gemini in its native JSON with [y, x] on 0-1000, everything else UGround's prompt.
+     */
+    fun ground(description: String, coords: CoordSpace): String = when (coords) {
+        is CoordSpace.Pixels -> "Give the pixel coordinates (x, y) in this ${coords.width}x${coords.height} image of: $description\nAnswer with only (x, y)."
+        CoordSpace.ThousandYX -> "Point to: $description\nAnswer with only JSON: [{\"point\": [y, x], \"label\": \"<what it is>\"}] with the point normalized to 0-1000. " +
+            "If it is not in the image, answer []."
+        CoordSpace.Thousand -> uground(description)
+    }
+
+    /**
+     * "Isa-isahin": every distinct thing in view, one entry each, so TUC can point at them one by
+     * one. Gemini gets its native detection format; the others name a detection by number or give a box.
+     */
+    fun inventory(frame: Frame, coords: CoordSpace, language: String, max: Int = 12): String {
+        val box = when (coords) {
+            CoordSpace.ThousandYX -> "\"box_2d\": [ymin, xmin, ymax, xmax] normalized to 0-1000"
+            CoordSpace.Thousand -> "\"box\": [left, top, right, bottom] on a 0-1000 scale of the image"
+            is CoordSpace.Pixels -> "\"box\": [left, top, right, bottom] in pixels of this ${coords.width}x${coords.height} image"
+        }
+        val key = if (coords == CoordSpace.ThousandYX) "box_2d" else "box"
+        val sample = if (coords == CoordSpace.ThousandYX) "[410, 220, 700, 380]" else "[220, 410, 380, 700]"
+        val list = elementList(frame, coords)
+        return buildString {
+            if (list.isNotEmpty()) append(list).append("\n\n")
+            if (frame.source == FrameSource.SCREEN) {
+                append("This is a phone screen. List the distinct things on it a person would want explained, one entry per thing, at most $max: ")
+                append("app icons, buttons, switches, tabs, pictures and sections. Skip the status bar and the navigation bar. ")
+            } else {
+                append("List the distinct things you can see in this picture, one entry per thing, the most noticeable first, at most $max. ")
+                append("Count objects, people, animals, screens, signs and blocks of text; skip the floor, walls and sky. ")
+            }
+            append("For each give a short name in $language and one short helpful sentence in $language about it (what it is, what it is for, or what it says). ")
+            append("Give its place as $box, or, when it is one of the numbered things above, its number as \"id\". ")
+            append("Answer with only a JSON array, like: [{\"$key\": $sample, \"label\": \"tasa\", \"info\": \"Lalagyan ng kape; may laman pa.\"}]")
         }
     }
 

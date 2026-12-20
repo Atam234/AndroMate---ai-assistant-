@@ -1,6 +1,5 @@
 package com.tuc6.core.agent
 
-import com.tuc6.core.grounding.CoordSpace
 import com.tuc6.core.grounding.GroundingParser
 import com.tuc6.core.grounding.Prompts
 import com.tuc6.core.llm.LlmClient
@@ -12,8 +11,13 @@ import com.tuc6.core.model.MarkShape
 import com.tuc6.core.model.MarkTarget
 import com.tuc6.core.model.PlacedMark
 import com.tuc6.core.model.RawMark
+import com.tuc6.core.model.UiElement
 import com.tuc6.core.snap.FastPointer
+import com.tuc6.core.snap.Lexicon
+import com.tuc6.core.snap.PhraseFinder
 import com.tuc6.core.snap.Snapper
+import com.tuc6.core.tour.Inventory
+import com.tuc6.core.tour.TourItem
 
 /** What TUC says and where it points. */
 data class Answer(val speech: String, val marks: List<PlacedMark>, val raw: String = "", val quick: Boolean = false)
@@ -37,9 +41,31 @@ class TucBrain(
 ) {
     private val maxMarks = 4
 
+    /**
+     * The arrow that needs no AI: a control the question names (FastPointer), else the asked words
+     * wherever the screen shows them, letter slips allowed (PhraseFinder, after Nus find.js).
+     * Several equally good places are all ringed, so the user picks the one they mean.
+     */
     fun quickPoint(question: String, frame: Frame): Answer? {
-        val e = FastPointer.pick(question, frame) ?: return null
-        return Answer("", listOf(PlacedMark(MarkShape.ARROW, e.bounds, e.text, Certainty.CONFIRMED, elementId = e.id)), quick = true)
+        FastPointer.pick(question, frame)?.let { e ->
+            val label = if (e.kind == UiElement.Kind.OBJECT) Lexicon.tagalog(e.text) else e.text
+            return Answer("", listOf(PlacedMark(MarkShape.ARROW, e.bounds, label, Certainty.CONFIRMED, elementId = e.id)), quick = true)
+        }
+        val subject = FastPointer.subject(question) ?: return null
+        val hits = PhraseFinder.find(subject, frame).filter { it.complete }
+        if (hits.isEmpty()) return null
+        val shape = if (hits.size == 1) MarkShape.ARROW else MarkShape.CIRCLE
+        return Answer("", hits.map { PlacedMark(shape, it.rect, it.text.take(40), Certainty.CONFIRMED, elementId = it.element?.id) }, quick = true)
+    }
+
+    /**
+     * "Isa-isahin": everything in view, one entry each, merged with the phone's own detections.
+     * Throws when the AI fails; the caller then tours the detections alone ([Inventory.fromDetections]).
+     */
+    fun inventory(frame: Frame, language: String = "Filipino (Tagalog)", max: Int = 12): List<TourItem> {
+        val space = Wire.coordSpace(brain.config, frame.width, frame.height)
+        val reply = brain.ask(VisionRequest("", Prompts.inventory(frame, space, language, max), frame.jpeg, frame.width, frame.height))
+        return Inventory.merge(Inventory.parse(reply, space, frame), frame, max)
     }
 
     /** [history]: earlier (question, answer) turns of the same chat, so follow-ups like "and then?" work. */
@@ -50,6 +76,19 @@ class TucBrain(
         )
         val marks = GroundingParser.parse(reply, space).take(maxMarks).mapNotNull { place(it, frame) }
         return Answer(GroundingParser.speakable(reply), dedupe(marks), reply)
+    }
+
+    /**
+     * The AI's answer, unless the quick arrow is surer: when the AI marked nothing, or only guessed
+     * places ("about here") while the quick pointer landed on the very control or words asked for,
+     * the quick marks stay. [quick] must already be in the same pixels as [a].
+     */
+    fun preferSure(a: Answer, quick: List<PlacedMark>?): Answer {
+        if (quick.isNullOrEmpty()) return a
+        val sureQuick = quick.all { it.certainty == Certainty.CONFIRMED }
+        val aiGuessed = a.marks.isEmpty() || a.marks.all { it.certainty == Certainty.APPROXIMATE }
+        if (!sureQuick || !aiGuessed) return a
+        return a.copy(marks = quick, speech = a.speech.ifBlank { "Ito po ang ${quick.first().label}." })
     }
 
     /** Checks the key and model with a text-only call; returns the model's short reply. */
@@ -65,9 +104,7 @@ class TucBrain(
     fun ground(description: String, frame: Frame, shape: MarkShape = MarkShape.ARROW): PlacedMark? {
         val client = grounder ?: brain
         val space = Wire.coordSpace(client.config, frame.width, frame.height)
-        val prompt = if (space is CoordSpace.Pixels) {
-            "Give the pixel coordinates (x, y) in this ${frame.width}x${frame.height} image of: $description\nAnswer with only (x, y)."
-        } else Prompts.uground(description)
+        val prompt = Prompts.ground(description, space)
         val reply = runCatching { client.ask(VisionRequest("", prompt, frame.jpeg, frame.width, frame.height)) }.getOrNull() ?: return null
         val rect = GroundingParser.parsePoint(reply, space) ?: return null
         return snapper.place(RawMark(shape, MarkTarget.Place(rect, description), description), frame)

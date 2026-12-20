@@ -12,9 +12,14 @@ android {
         // AccessibilityService.takeScreenshot (API 30) is how TUC sees the screen without MediaProjection prompts.
         minSdk = 30
         targetSdk = 35
-        versionCode = 2
-        versionName = "6.1.0"
+        versionCode = 3
+        versionName = "6.2.0"
+        // Phones only: the x86 copies of the native libraries (ML Kit, MediaPipe, Porcupine) were half the APK.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+
+    // The object detector is memory-mapped straight from the APK, so it must stay uncompressed.
+    androidResources { noCompress += "tflite" }
 
     // One fixed debug key for every build machine, so a new APK always installs over the old one.
     // (A different key forces an uninstall, which also turns TUC off in Accessibility.)
@@ -58,9 +63,11 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
 
-    // On-device eyes: OCR words (like Windows OCR in Nus / TutorialOverlay) and tracked objects (DeepCamera's local detection)
+    // On-device eyes: OCR words (like Windows OCR in Nus / TutorialOverlay) and named objects
+    // (DeepCamera's local detection: EfficientDet-Lite2 on MediaPipe, the 80 COCO classes).
+    // 1.0.0 is the newest MediaPipe that does not pull in its on-device LLM runtime (~20 MB more).
     implementation("com.google.mlkit:text-recognition:16.0.1")
-    implementation("com.google.mlkit:object-detection:17.0.2")
+    implementation("com.google.mediapipe:tasks-vision:1.0.0")
 
     // Agent: Shizuku (ADB-level switches without root) and the on-device "Jarvis" wake word
     implementation("dev.rikka.shizuku:api:13.1.5")

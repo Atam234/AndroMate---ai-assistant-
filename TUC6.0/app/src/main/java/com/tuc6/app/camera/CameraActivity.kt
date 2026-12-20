@@ -8,7 +8,9 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.util.Size
 import android.view.Gravity
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
@@ -19,6 +21,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -27,16 +31,25 @@ import com.tuc6.app.live.AudioIO
 import com.tuc6.app.live.GeminiLive
 import com.tuc6.app.overlay.Hud
 import com.tuc6.app.overlay.MarkView
+import com.tuc6.app.tour.TourPlayer
 import com.tuc6.app.tuc
 import com.tuc6.app.util.Images
+import com.tuc6.app.vision.ObjectEyes
 import com.tuc6.app.vision.OnDeviceEyes
 import com.tuc6.app.voice.Voice
+import com.tuc6.core.llm.LlmErrors
 import com.tuc6.core.model.Certainty
 import com.tuc6.core.model.Frame
 import com.tuc6.core.model.FrameSource
 import com.tuc6.core.model.MarkShape
 import com.tuc6.core.model.PlacedMark
 import com.tuc6.core.model.Rect
+import com.tuc6.core.snap.FastPointer
+import com.tuc6.core.tour.Inventory
+import com.tuc6.core.tour.Tour
+import com.tuc6.core.tour.TourIntent
+import com.tuc6.core.tour.TourItem
+import com.tuc6.core.tour.TourTracker
 import com.tuc6.core.vision.FramePacer
 import com.tuc6.core.vision.ImageBudget
 import kotlinx.coroutines.Dispatchers
@@ -44,30 +57,42 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
 /**
- * Point at the real world: ask "nasaan ang susi ko?" or "which cable is HDMI?" and TUC draws the
- * arrow on the live camera picture. On-device OCR and object detection give the anchors
- * (DeepCamera: detect locally, let the LLM name), the arrow then follows its object as the
- * camera moves. "Live" opens a spoken Gemini Live conversation that points as it talks.
+ * Point at the real world: ask "nasaan ang tasa?" or "which cable is HDMI?" and TUC draws the
+ * arrow on the live camera picture. The phone itself reads text and names objects (DeepCamera:
+ * detect locally, let the LLM name), so a plain "where is X" gets its arrow before the AI answers,
+ * and arrows follow their things as the camera moves.
+ *
+ * ISA-ISA goes through everything in view one by one: a number on each thing, then a lock-on,
+ * its name and a line about it, said aloud, and on to the next. "Live" opens a spoken Gemini
+ * Live conversation that points as it talks.
  */
 class CameraActivity : AppCompatActivity() {
     private lateinit var preview: PreviewView
     private lateinit var marks: MarkView
     private lateinit var caption: TextView
+    private lateinit var input: EditText
     private lateinit var liveButton: Button
+    private lateinit var tourBar: LinearLayout
+    private lateinit var pauseButton: Button
+    private lateinit var muteButton: Button
     private lateinit var voice: Voice
+    private lateinit var player: TourPlayer
     private val analysisExecutor = Executors.newSingleThreadExecutor()
-    private val askEyes by lazy { OnDeviceEyes(streamMode = false) }
-    private val trackEyes by lazy { OnDeviceEyes(streamMode = true) }
+    private val textEyes by lazy { OnDeviceEyes() }
+    private val objects by lazy { ObjectEyes(this) }
 
     @Volatile private var latest: Bitmap? = null
-    /** Marks in camera-image pixels, followed frame to frame. */
+    private var lastConvert = 0L
+    /** Marks of the last answer, in camera-image pixels, followed frame to frame. */
     @Volatile private var tracked: List<PlacedMark> = emptyList()
+    /** The tour's things in camera-image pixels; the analysis thread moves them, the UI shows them. */
+    @Volatile private var tourItems: List<TourItem> = emptyList()
     private var lastTrack = 0L
+    private var asking: Job? = null
     private var live: GeminiLive? = null
     private var audio: AudioIO? = null
     private var liveLoop: Job? = null
@@ -75,9 +100,12 @@ class CameraActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         voice = Voice(this)
+        player = TourPlayer(voice, render = ::renderTour, caption = { h, b -> caption.text = "$h\n$b" }, onEnd = ::tourEnded)
         setContentView(buildUi())
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO), 1)
+        // Load the detector off the main thread, so the first question does not wait for it.
+        analysisExecutor.execute { objects.available }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -86,8 +114,18 @@ class CameraActivity : AppCompatActivity() {
         else caption.text = "Kailangan ng camera permission."
     }
 
+    override fun onPause() {
+        player.stop(silent = true)
+        tourItems = emptyList()
+        hideTourBar()
+        voice.stop()
+        super.onPause()
+    }
+
     override fun onDestroy() {
-        stopLive(); voice.release(); analysisExecutor.shutdown(); askEyes.close(); trackEyes.close()
+        stopLive(); voice.release()
+        analysisExecutor.execute { objects.close(); textEyes.close() }
+        analysisExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -96,11 +134,20 @@ class CameraActivity : AppCompatActivity() {
         future.addListener({
             val provider = future.get()
             val p = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+            // Sharper than CameraX's default 640x480, so small print and small things are found too.
+            val size = ResolutionSelector.Builder()
+                .setResolutionStrategy(ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                .build()
             val analysis = ImageAnalysis.Builder()
+                .setResolutionSelector(size)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build()
             analysis.setAnalyzer(analysisExecutor) { image ->
+                val now = System.currentTimeMillis()
+                // A picture about seven times a second is plenty, and keeps the phone cool.
+                if (now - lastConvert < 140) { image.close(); return@setAnalyzer }
+                lastConvert = now
                 val bmp = image.toBitmap()
                 val rot = image.imageInfo.rotationDegrees
                 latest = if (rot == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot.toFloat()) }, true)
@@ -112,20 +159,33 @@ class CameraActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    /** Keep each mark on its object: the detection that overlaps it most moves it (5 times a second). */
+    // ---- following things as the camera moves ---------------------------------------------------------
+
+    /** Four times a second: find the objects again and move the marks with them. */
     private fun track() {
         val now = System.currentTimeMillis()
         val bmp = latest ?: return
-        if (tracked.isEmpty() || now - lastTrack < 200) return
+        val touring = tourItems.isNotEmpty()
+        if ((!touring && tracked.isEmpty()) || now - lastTrack < 250) return
         lastTrack = now
-        val objects = runCatching { runBlocking { trackEyes.detect(bmp, 0) } }.getOrDefault(emptyList())
-        if (objects.isEmpty()) return
-        tracked = tracked.map { m ->
-            val best = objects.maxByOrNull { it.bounds.iou(m.rect) }
-            if (best != null && best.bounds.iou(m.rect) > 0.3f) m.copy(rect = best.bounds) else m
+        val seen = objects.detect(bmp, 0)
+        if (seen.isEmpty()) return
+        if (touring) {
+            val moved = TourTracker.follow(tourItems, seen)
+            tourItems = moved
+            runOnUiThread {
+                val t = player.tour ?: return@runOnUiThread
+                t.move(moved)
+                marks.update(tourMarks(t), mapping(bmp.width, bmp.height))
+            }
+        } else {
+            tracked = tracked.map { m ->
+                val best = seen.maxByOrNull { it.bounds.iou(m.rect) }
+                if (best != null && best.bounds.iou(m.rect) > 0.3f) m.copy(rect = best.bounds) else m
+            }
+            val snapshot = tracked
+            runOnUiThread { marks.update(snapshot, mapping(bmp.width, bmp.height)) }
         }
-        val snapshot = tracked
-        runOnUiThread { marks.update(snapshot, mapping(bmp.width, bmp.height)) }
     }
 
     /** Camera-image pixels to PreviewView pixels under FILL_CENTER. */
@@ -134,24 +194,58 @@ class CameraActivity : AppCompatActivity() {
         return MarkView.Mapping(s, (preview.width - iw * s) / 2f, (preview.height - ih * s) / 2f)
     }
 
-    /** The latest camera picture as a frame for the brain, with on-device anchors. */
+    /**
+     * The camera picture as a frame for the brain, with what the phone found in it: OCR lines
+     * and words (ids from 1000) and named objects (ids from 5000). The second value is
+     * frame pixels per camera pixel.
+     */
     private suspend fun frame(forLive: Boolean): Pair<Frame, Float>? = withContext(Dispatchers.Default) {
         val bmp = latest ?: return@withContext null
         val (fw, fh) = ImageBudget.sizeFor(tuc.settings.brain.kind, bmp.width, bmp.height, forLive)
         val k = fw / bmp.width.toFloat()
         val small = Images.scaled(bmp, fw, fh)
-        val anchors = runCatching { askEyes.read(small, 1000) + askEyes.detect(small, 5000) }.getOrDefault(emptyList())
-        Frame(FrameSource.CAMERA, fw, fh, Images.jpeg(small, if (forLive) 60 else 82), anchors) to k
+        val text = if (forLive) emptyList() else runCatching { textEyes.read(small, 1000) }.getOrDefault(emptyList())
+        val things = runCatching { objects.detect(small, 5000) }.getOrDefault(emptyList())
+        Frame(FrameSource.CAMERA, fw, fh, Images.jpeg(small, if (forLive) 60 else 82), text + things) to k
     }
 
+    // ---- asking ---------------------------------------------------------------------------------------
+
     private fun ask(question: String, spoken: Boolean = false) {
-        if (question.isBlank()) return
-        lifecycleScope.launch {
-            caption.text = "Tinitingnan ko… \"$question\""
+        val q = question.trim()
+        if (q.isEmpty()) return
+        if (player.running) TourIntent.command(q)?.let { player.command(it); return }
+        if (TourIntent.asksForTour(q)) { startTour(); return }
+        player.stop(silent = true); tourItems = emptyList(); hideTourBar()
+        asking?.cancel()
+        asking = lifecycleScope.launch {
+            caption.text = "TUC ▸ HINAHANAP\n\"$q\""
             val (f, k) = frame(forLive = false) ?: run { caption.text = "Wala pang larawan mula sa camera."; return@launch }
-            withContext(Dispatchers.IO) { runCatching { tuc.brain().ask(question, f) } }
-                .onSuccess { a -> showMarks(a.marks, k); caption.text = "TUC ▸ ${a.marks.size} TARGET\n${a.speech}"; if (spoken || tuc.settings.speak) voice.say(a.speech) }
-                .onFailure { caption.text = "May problema sa AI: ${it.message}" }
+            val brain = tuc.brain()
+            // The phone may know already: "nasaan ang tasa" with a cup in view gets its arrow now.
+            val quick = brain.quickPoint(q, f)
+            if (quick != null) { showMarks(quick.marks, k); caption.text = "TUC ▸ ${quick.marks.first().label.uppercase()}\nNakita ko. Tinatanong ko pa ang AI…" }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val a = brain.ask(q, f)
+                    val subject = FastPointer.subject(q)
+                    // Words only from the AI: find the thing it was asked about anyway.
+                    if (a.marks.isNotEmpty() || quick != null || subject == null) a
+                    else brain.ground(subject, f)?.let { a.copy(marks = listOf(it.copy(label = subject.take(40)))) } ?: a
+                }
+            }
+            result.onSuccess { a0 ->
+                val a = brain.preferSure(a0, quick?.marks)
+                if (a.marks.isNotEmpty()) showMarks(a.marks, k)
+                val text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Ito po." else "Hindi ko ito makita sa kuha. Itutok ang camera nang mas malapit, o sabihin kung ano ang itsura nito." }
+                val approx = a.marks.any { it.certainty == Certainty.APPROXIMATE }
+                caption.text = "TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}${if (approx) " ≈" else ""}\n$text"
+                if (spoken || tuc.settings.speak) voice.say(text)
+            }.onFailure { e ->
+                val why = LlmErrors.friendly(e, tuc.settings.brain.model)
+                caption.text = if (quick != null) "TUC ▸ ${quick.marks.first().label.uppercase()}\nIto po. (Hindi sumagot ang AI: $why)"
+                else "TUC ▸ ERROR\n$why"
+            }
         }
     }
 
@@ -162,9 +256,79 @@ class CameraActivity : AppCompatActivity() {
         marks.show(tracked, mapping(bmp.width, bmp.height))
     }
 
+    // ---- isa-isahin -----------------------------------------------------------------------------------
+
+    /**
+     * Everything in view, one by one. What the phone recognises is numbered at once; the AI then
+     * names everything (also what the phone does not know) with a line about each, and the tour
+     * starts. With no AI answer the phone's own findings make the tour.
+     */
+    private fun startTour() {
+        player.stop(silent = true)
+        tourItems = emptyList()
+        if (live != null) stopLive()
+        asking?.cancel()
+        tracked = emptyList()
+        asking = lifecycleScope.launch {
+            caption.text = "ISA-ISA ▸ SINUSURI\nTinitingnan ko ang lahat ng nasa harap…"
+            val (f, k) = frame(forLive = false) ?: run { caption.text = "Wala pang larawan mula sa camera."; return@launch }
+            val bmp = latest ?: return@launch
+            val local = Inventory.order(Inventory.fromDetections(f))
+            if (local.isNotEmpty()) marks.showTour(local.map { it.toMark(k) }, local.size, mapping(bmp.width, bmp.height))
+            val fromAi = withContext(Dispatchers.IO) { runCatching { tuc.brain().inventory(f, tourLanguage()) } }
+            val list = fromAi.getOrNull()?.takeIf { it.isNotEmpty() } ?: local
+            val note = fromAi.exceptionOrNull()?.let { "Hindi sumagot ang AI (${LlmErrors.friendly(it, tuc.settings.brain.model)}). Ang nakilala lang ng phone ang ituturo ko." }
+            if (list.isEmpty()) {
+                marks.clear()
+                caption.text = "ISA-ISA ▸ WALA\n" + (note ?: "Wala akong makilalang bagay. Ilapit o liwanagan ang kuha, saka subukan ulit.")
+                return@launch
+            }
+            val tour = Tour(list.map { it.copy(rect = it.rect.scale(1f / k)) })
+            tourItems = tour.items
+            tourBar.visibility = View.VISIBLE
+            pauseButton.text = "❚❚"
+            val intro = (if (note != null) "Offline muna. " else "") + "May ${list.size} akong nakita."
+            player.speak = muteButton.tag != true
+            player.start(tour, intro)
+            note?.let { caption.append("\n$it") }
+        }
+    }
+
+    private fun tourLanguage(): String {
+        val l = tuc.settings.language
+        return if (l.startsWith("the language of the question")) "Filipino (Tagalog)" else l
+    }
+
+    private fun renderTour(t: Tour) {
+        val bmp = latest ?: return
+        marks.showTour(tourMarks(t), t.index, mapping(bmp.width, bmp.height))
+    }
+
+    private fun tourMarks(t: Tour) = t.items.map { PlacedMark(MarkShape.ARROW, it.rect, it.label, it.certainty) }
+
+    private fun tourEnded(t: Tour, completed: Boolean) {
+        tourItems = emptyList()
+        hideTourBar()
+        marks.clear()
+        if (completed) {
+            val names = t.items.joinToString(", ") { it.label }
+            caption.text = "ISA-ISA ▸ TAPOS\n${t.size}: $names\nItanong ang alinman para ituro ulit."
+            if (player.speak) voice.say("Iyan ang ${t.size} na nakita ko.")
+        } else {
+            caption.text = "ISA-ISA ▸ HINTO\nPindutin ang ISA-ISA para magsimula ulit."
+        }
+    }
+
+    private fun hideTourBar() { if (::tourBar.isInitialized) tourBar.visibility = View.GONE }
+
+    private fun TourItem.toMark(k: Float) = PlacedMark(MarkShape.ARROW, rect.scale(1f / k), label, certainty)
+
+    // ---- Gemini Live ----------------------------------------------------------------------------------
+
     @SuppressLint("MissingPermission")
     private fun toggleLive() {
         if (live != null) { stopLive(); return }
+        player.stop(silent = true); tourItems = emptyList(); hideTourBar()
         val key = tuc.settings.geminiLiveKey
         if (key.isBlank()) { caption.text = "Ilagay muna ang Gemini API key para sa Live."; return }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -212,6 +376,8 @@ class CameraActivity : AppCompatActivity() {
         if (::liveButton.isInitialized) liveButton.text = "LIVE"
     }
 
+    // ---- layout ---------------------------------------------------------------------------------------
+
     private fun buildUi(): FrameLayout {
         val d = resources.displayMetrics.density
         val root = FrameLayout(this)
@@ -222,33 +388,57 @@ class CameraActivity : AppCompatActivity() {
         caption = Hud.label(TextView(this), sizeSp = 15f).apply {
             setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
             background = Hud.PanelDrawable(this@CameraActivity)
-            text = "TUC ▸ CAMERA\nItanong: \"Nasaan ang…?\""; maxLines = 5
+            text = "TUC ▸ CAMERA\nItanong: \"Nasaan ang…?\" o pindutin ang ISA-ISA para ituro ko ang lahat, isa-isa."; maxLines = 6
         }
         root.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins((12 * d).toInt(), (36 * d).toInt(), (12 * d).toInt(), 0) })
+
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tourBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding((8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
+            background = Hud.PanelDrawable(this@CameraActivity)
+            visibility = View.GONE
+        }
+        tourBar.addView(hudButton("◀ BALIK") { player.previous() })
+        pauseButton = hudButton("❚❚") { pauseButton.text = if (player.togglePause()) "❚❚" else "▶" }
+        tourBar.addView(pauseButton)
+        tourBar.addView(hudButton("SUSUNOD ▶") { player.next() })
+        muteButton = hudButton("♪ ON") {
+            val muted = muteButton.tag != true
+            muteButton.tag = muted; muteButton.text = if (muted) "♪ OFF" else "♪ ON"
+            player.speak = !muted
+            if (muted) voice.stop()
+        }
+        tourBar.addView(muteButton)
+        tourBar.addView(hudButton("■ TIGIL") { player.stop() })
+        bottom.addView(tourBar, LinearLayout.LayoutParams(-1, -2))
+
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setPadding((8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
             background = Hud.PanelDrawable(this@CameraActivity, deep = true)
             gravity = Gravity.CENTER_VERTICAL
         }
-        val input = EditText(this).apply {
+        input = EditText(this).apply {
             Hud.label(this, sizeSp = 15f)
-            hint = "Saan ang…? / Where is…?"; setHintTextColor(Hud.TEXT_DIM); imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true
+            hint = "Saan ang…? / Isa-isahin"; setHintTextColor(Hud.TEXT_DIM); imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true
             background = GradientDrawable().apply { setColor(Color.argb(120, 0, 20, 32)); setStroke((1 * d).toInt(), Hud.CYAN_SOFT); cornerRadius = 22 * d }
             setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
-            setOnEditorActionListener { v, _, _ -> ask(v.text.toString()); true }
+            setOnEditorActionListener { v, _, _ -> ask(v.text.toString()); v.text = ""; true }
         }
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(hudButton("MIC") { voice.listen(onError = { caption.text = it }) { input.setText(it); ask(it, spoken = true) } })
-        bar.addView(hudButton("➤") { ask(input.text.toString()) })
+        bar.addView(hudButton("MIC") { voice.listen(onError = { caption.text = it }) { ask(it, spoken = true) } })
+        bar.addView(hudButton("➤") { ask(input.text.toString()); input.setText("") })
+        bar.addView(hudButton("ISA-ISA") { startTour() })
         liveButton = hudButton("LIVE") { toggleLive() }
         bar.addView(liveButton)
-        root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        bottom.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         return root
     }
 
     private fun hudButton(t: String, onClick: () -> Unit) = Button(this).apply {
-        text = t; isAllCaps = false; typeface = Hud.MONO; setTextColor(Hud.CYAN); textSize = 15f
-        background = null; minWidth = 0; setPadding(28, 0, 28, 0)
+        text = t; isAllCaps = false; typeface = Hud.MONO; setTextColor(Hud.CYAN); textSize = 14f
+        background = null; minWidth = 0; minimumWidth = 0; setPadding(22, 0, 22, 0)
         setOnClickListener { onClick() }
     }
 

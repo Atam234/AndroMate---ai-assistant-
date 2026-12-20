@@ -54,8 +54,17 @@ object Wire {
     const val ANTHROPIC_VERSION = "2026-10-21"
 
     /** The scale this provider's model gives coordinates in, for the image as sent. */
-    fun coordSpace(cfg: ProviderConfig, w: Int, h: Int): CoordSpace =
-        if (cfg.kind == ProviderKind.ANTHROPIC) CoordSpace.Pixels(w, h) else CoordSpace.Thousand
+    fun coordSpace(cfg: ProviderConfig, w: Int, h: Int): CoordSpace = when (cfg.kind) {
+        ProviderKind.ANTHROPIC -> CoordSpace.Pixels(w, h)
+        ProviderKind.GEMINI -> CoordSpace.ThousandYX
+        ProviderKind.OPENAI_COMPATIBLE -> CoordSpace.Thousand
+    }
+
+    /**
+     * Gemini's thinking is paid out of maxOutputTokens: with 2048 a thinking model can spend it all
+     * and return an empty answer. The answer itself stays short; the room is for the thinking.
+     */
+    const val GEMINI_MIN_OUTPUT = 8192
 
     fun build(cfg: ProviderConfig, req: VisionRequest): WireRequest = when (cfg.kind) {
         ProviderKind.OPENAI_COMPATIBLE -> openAi(cfg, req)
@@ -107,7 +116,7 @@ object Wire {
                     }
                 }
             }
-            putJsonObject("generationConfig") { put("temperature", 0); put("maxOutputTokens", cfg.maxTokens) }
+            putJsonObject("generationConfig") { put("temperature", 0); put("maxOutputTokens", maxOf(cfg.maxTokens, GEMINI_MIN_OUTPUT)) }
         },
     )
 
@@ -146,13 +155,24 @@ object Wire {
         },
     )
 
+    /** Gemini's text parts (thoughts left out); an empty answer says why instead of passing silently. */
+    private fun geminiText(root: kotlinx.serialization.json.JsonElement): String {
+        JsonTools.path(root, "promptFeedback", "blockReason").takeIf { it.isNotBlank() }?.let { throw LlmException("Gemini blocked the request ($it).") }
+        val parts = JsonTools.at(root, "candidates", 0, "content", "parts") as? kotlinx.serialization.json.JsonArray
+        val text = parts.orEmpty().filter { JsonTools.path(it, "thought") != "true" }.joinToString("") { JsonTools.path(it, "text") }
+        if (text.isNotBlank()) return text
+        val why = JsonTools.path(root, "candidates", 0, "finishReason")
+        if (why.isNotBlank() && why != "STOP") throw LlmException("Gemini gave no answer (finishReason $why).")
+        return text
+    }
+
     /** The answer text, whichever format it came back in. */
     fun text(cfg: ProviderConfig, body: String): String {
         val root = runCatching { JsonTools.json.parseToJsonElement(body) }.getOrElse { throw LlmException("not JSON: ${body.take(200)}") }
         JsonTools.errorMessage(root)?.let { throw LlmException(it) }
         return when (cfg.kind) {
             ProviderKind.OPENAI_COMPATIBLE -> JsonTools.path(root, "choices", 0, "message", "content")
-            ProviderKind.GEMINI -> JsonTools.joinTexts(JsonTools.at(root, "candidates", 0, "content", "parts"))
+            ProviderKind.GEMINI -> geminiText(root)
             ProviderKind.ANTHROPIC -> {
                 if (JsonTools.path(root, "stop_reason") == "refusal") throw LlmException("The model declined this request.")
                 JsonTools.joinTexts(JsonTools.at(root, "content"), onlyType = "text")
@@ -161,11 +181,16 @@ object Wire {
     }
 }
 
-/** Sends a [VisionRequest] to one provider and returns the reply text. */
-class LlmClient(private val cfg: ProviderConfig, private val http: HttpTransport) {
+/**
+ * Sends a [VisionRequest] to one provider and returns the reply text. A busy server or a dropped
+ * connection is tried once more, and a request still unanswered after a while gets a twin
+ * ([Hedge], after Nus' hedge.js); a used-up quota or a bad key is never retried.
+ */
+class LlmClient(private val cfg: ProviderConfig, private val http: HttpTransport, private val hedge: Hedge = Hedge()) {
     val config: ProviderConfig get() = cfg
     fun ask(req: VisionRequest): String {
         val w = Wire.build(cfg, req)
-        return Wire.text(cfg, http.post(w.url, w.headers, w.body.toString()))
+        val body = w.body.toString()
+        return hedge.run { Wire.text(cfg, http.post(w.url, w.headers, body)) }
     }
 }

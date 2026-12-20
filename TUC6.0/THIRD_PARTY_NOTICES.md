@@ -29,3 +29,6 @@ text is reproduced, it is named here.
 Libraries: AndroidX, CameraX and ML Kit (Google, Apache 2.0 / ML Kit terms), OkHttp (Apache 2.0),
 kotlinx.serialization and kotlinx.coroutines (Apache 2.0), Shizuku API and provider (RikkaApps, MIT),
 Porcupine for Android (Picovoice, Apache 2.0; using it needs a Picovoice AccessKey under Picovoice's terms).
+MediaPipe Tasks Vision (Google, Apache 2.0) and the EfficientDet-Lite2 object detection model
+(`app/src/main/assets/efficientdet_lite2.tflite`, from MediaPipe's model hub, Apache 2.0; trained on the
+COCO dataset, whose annotations are CC BY 4.0).

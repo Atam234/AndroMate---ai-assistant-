@@ -284,7 +284,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { TucBrain(LlmClient(cfg, UrlConnectionTransport())).ping() } }
             r.onSuccess { keyResult.text = "✓ Gumagana! (${cfg.model})"; keyResult.setTextColor(Hud.CYAN) }
-                .onFailure { keyResult.text = "✗ Hindi gumana: ${it.message?.take(160)}"; keyResult.setTextColor(Hud.AMBER) }
+                .onFailure { keyResult.text = "✗ Hindi gumana: ${com.tuc6.core.llm.LlmErrors.friendly(it, cfg.model)}"; keyResult.setTextColor(Hud.AMBER) }
         }
     }
 

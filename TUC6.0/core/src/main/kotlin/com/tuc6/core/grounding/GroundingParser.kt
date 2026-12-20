@@ -24,8 +24,14 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 /** The scale a model's numbers are in. Fractions (all values <= 1) are always read as fractions. */
 sealed interface CoordSpace {
-    /** Qwen2-VL, UGround, Xiaomi-Lens, Gemini: 0..1000 of the image. */
+    /** Qwen2-VL, UGround, Xiaomi-Lens: 0..1000 of the image, x first. */
     data object Thousand : CoordSpace
+    /**
+     * Gemini: 0..1000 of the image, y first ([ymin, xmin, ymax, xmax], points [y, x]): the order it
+     * was trained on. Asked for x first, it often answers y first anyway and the arrow lands on
+     * the mirror place, so TUC asks and reads in its own order.
+     */
+    data object ThousandYX : CoordSpace
     /** Claude: absolute pixels of the image as sent (it does poorly with 0..1000). */
     data class Pixels(val width: Int, val height: Int) : CoordSpace
 }
@@ -97,7 +103,7 @@ object GroundingParser {
         QUOTED.matchEntire(b)?.let { return MarkTarget.Words(it.groupValues[1].trim()) }
         ELEMENT_ID.matchEntire(b)?.let { return MarkTarget.ElementId(it.groupValues[1].toInt()) }
         NUMBERS.matchEntire(b)?.let { m ->
-            val v = m.groupValues.subList(1, 5).filter { it.isNotEmpty() }.map { it.toFloat() }
+            val v = xFirst(m.groupValues.subList(1, 5).filter { it.isNotEmpty() }.map { it.toFloat() }, space)
             val label = m.groupValues[5].trim()
             val (sx, sy) = scaleOf(v, space)
             val rect = if (v.size == 2) NormRect.point(v[0] / sx, v[1] / sy)
@@ -134,6 +140,9 @@ object GroundingParser {
         nums(o["box_2d"])?.takeIf { it.size == 4 }?.let { (ymin, xmin, ymax, xmax) ->
             return RawMark(MarkShape.BOX, MarkTarget.Place(box(listOf(xmin, ymin, xmax, ymax), space), label), label)
         }
+        nums(o["box"])?.takeIf { it.size == 4 }?.let { v ->
+            return RawMark(MarkShape.BOX, MarkTarget.Place(box(xFirst(v, space), space), label), label)
+        }
         nums(o["point"])?.takeIf { it.size == 2 }?.let { (y, x) ->
             val (sx, sy) = scaleOf(listOf(x, y), space)
             return RawMark(MarkShape.ARROW, MarkTarget.Place(NormRect.point(x / sx, y / sy), label), label)
@@ -141,18 +150,26 @@ object GroundingParser {
         return null
     }
 
-    private fun nums(e: JsonElement?): List<Float>? =
+    fun nums(e: JsonElement?): List<Float>? =
         (e as? JsonArray)?.map { it.jsonPrimitive.floatOrNull ?: return null }
 
     private fun ugroundPoint(answer: String, space: CoordSpace): RawMark? {
         val m = UGROUND_POINT.matchEntire(answer.trim()) ?: return null
-        val v = listOf(m.groupValues[1].toFloat(), m.groupValues[2].toFloat())
+        val v = xFirst(listOf(m.groupValues[1].toFloat(), m.groupValues[2].toFloat()), space)
         val (sx, sy) = scaleOf(v, space)
         return RawMark(MarkShape.ARROW, MarkTarget.Place(NormRect.point(v[0] / sx, v[1] / sy), ""))
     }
 
+    /** Numbers as the model gave them, reordered to x first: (y, x) or (ymin, xmin, ymax, xmax) in [CoordSpace.ThousandYX]. */
+    fun xFirst(v: List<Float>, space: CoordSpace): List<Float> = when {
+        space != CoordSpace.ThousandYX -> v
+        v.size == 2 -> listOf(v[1], v[0])
+        v.size == 4 -> listOf(v[1], v[0], v[3], v[2])
+        else -> v
+    }
+
     /** [v] is x1, y1, x2, y2 in the model's scale. */
-    private fun box(v: List<Float>, space: CoordSpace): NormRect {
+    fun box(v: List<Float>, space: CoordSpace): NormRect {
         val (sx, sy) = scaleOf(v, space)
         return NormRect.ltrb(v[0] / sx, v[1] / sy, v[2] / sx, v[3] / sy)
     }
