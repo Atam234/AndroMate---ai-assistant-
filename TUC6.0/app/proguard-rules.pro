@@ -6,3 +6,5 @@
 -keep class rikka.shizuku.ShizukuRemoteProcess { *; }
 # Porcupine loads its JNI bindings by name
 -keep class ai.picovoice.** { *; }
+# sherpa-onnx (on-device wake word) reads its config fields by name from JNI
+-keep class com.k2fsa.sherpa.onnx.** { *; }

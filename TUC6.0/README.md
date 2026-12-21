@@ -14,7 +14,7 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 - **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
   brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
   a bracket frame; guesses are dashed and read `≈ APPROX`.
-- **Jarvis agent** — say *"Jarvis, buksan ang YouTube at hanapin ang lofi"* or type an order in the chat
+- **Jarvis agent** — say *"Jarvis"*, and after the ting *"buksan ang YouTube at hanapin ang lofi"*, or type an order in the chat
   (*"i-on ang Bluetooth"*, *"Jarvis, i-message si Mama: pauwi na ako"*). Questions are pointed at; orders
   are done: the agent looks, picks one typed action (tap, type, scroll, back, open an app, a switch...),
   does it, looks again. A STOP strip stays at the top while it works; tapping the orb or saying
@@ -48,15 +48,22 @@ are never sent as text and never typed into.
 
 ## The agent
 
-**Wake word.** Turn it on in the app (card 4). With a free Picovoice AccessKey, Porcupine's built-in
-on-device "Jarvis" keyword listens; nothing leaves the phone until it hears the word. Without a key, the
-phone's speech recognizer listens in a loop and matches *jarvis* and its common mis-hearings (*jarbis,
-dyarvis...*); that uses more battery and some phones beep on each restart. Another name can be set; only
-Porcupine's built-in names (Jarvis, Computer, Terminator...) use Porcupine. Say the order in the same
-breath (*"Jarvis, ituro ang Play Store"*) or say *"Jarvis"* alone: TUC answers *"Opo?"* and listens. The
-listener (`wake/WakeEar.kt`) runs inside the accessibility service, so it starts with TUC and needs no
-background service of its own; the notification service is optional and never restarted in the
-background. If TUC ever crashes, the app shows the last error under the wake switch.
+**Wake word.** Turn it on in the app (card 4). TUC's own ear listens on the phone itself
+(`wake/KwsEar.kt`): sherpa-onnx keyword spotting with a 5 MB model, so it needs no key and no
+internet, never pauses between phrases, and lifts a quiet voice with a software AGC
+(`core/wake/Agc.kt`) so the name need not be shouted. *"Jarvis"* has tuned keyword lines (including
+*"Jarbis"*, as many Filipinos say it). Another name is split into the model's sub-word pieces on the
+phone (`core/wake/WakeWords.kt`, matching SentencePiece), and *"Jarvis"* keeps working alongside it.
+On a hit, TUC plays a short "ting" and is already listening: say *"Jarvis"*, wait for the ting, then
+give the order. A spoken *"Opo?"* is an option, but slower. The sensitivity is Mataas, Katamtaman or
+Mababa (Mataas by default; turn it down if it wakes by mistake). Card 4 shows a live meter of how loud
+the microphone hears you and when the name was last heard. How the settings were chosen, and the
+numbers on synthetic voices, are in [docs/wake-eval.md](docs/wake-eval.md). A Picovoice AccessKey is
+optional (Porcupine then listens for its built-in names). If the on-device ear cannot load on a phone,
+the phone's speech recognizer takes over: it needs the internet and can miss a call while it restarts.
+The listener (`wake/WakeEar.kt`) runs inside the accessibility service, so it starts with TUC; the
+notification service is optional and never restarted in the background. If TUC ever crashes, the app
+shows the last error under the wake switch.
 
 **Routing.** The wake name is dropped, then the first telling word decides: *ituro / ipakita / saan /
 ano / paano / where / show...* → point (nothing is tapped); *buksan / i-on / tawagan / open / play...* →

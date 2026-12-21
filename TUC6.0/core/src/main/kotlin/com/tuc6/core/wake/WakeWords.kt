@@ -1,0 +1,82 @@
+package com.tuc6.core.wake
+
+/**
+ * How sure the ear must be before it answers. Boost and threshold go to the on-device keyword
+ * spotter (sherpa-onnx), the last number to Porcupine. Chosen by streaming synthetic voices (normal,
+ * 10 and 30 times quieter, with and without noise) and confusable sentences through the spotter.
+ */
+enum class WakeSensitivity(val label: String, val boost: Float, val threshold: Float, val porcupine: Float) {
+    LOW("Mababa", 1.5f, 0.20f, 0.5f),
+    MEDIUM("Katamtaman", 2.0f, 0.08f, 0.65f),
+    HIGH("Mataas", 2.0f, 0.05f, 0.8f);
+
+    companion object {
+        fun parse(s: String?): WakeSensitivity = entries.firstOrNull { it.name == s } ?: HIGH
+    }
+}
+
+/**
+ * Turns the wake name into keyword lines for the on-device keyword spotter. The model hears
+ * sub-word pieces (a SentencePiece unigram vocabulary of 500), so "JARVIS" becomes "▁JA R VI S".
+ */
+object WakeWords {
+    /**
+     * The tuned lines for Jarvis: the usual pieces, two other ways the model may split the same
+     * sound, and "Jarbis", as many Filipinos say it. Also in assets/kws/keywords.txt.
+     */
+    val JARVIS = listOf("▁JA R VI S", "▁JA R V IS", "▁ J AR VI S", "▁JA R B IS")
+
+    /** Keyword lines ("pieces @NAME") for [name]; empty when the name cannot be spelled in pieces. */
+    fun lines(name: String, vocab: Map<String, Float>): List<String> {
+        val word = normalize(name)
+        if (word.isEmpty()) return emptyList()
+        val tag = "@" + word.replace(' ', '_')
+        if (word == "JARVIS") return JARVIS.map { "$it $tag" }
+        val spellings = buildList {
+            add(word)
+            // Filipino ears and mouths swap V and B (and F and P): "Jarbis", "Prayday".
+            if ('V' in word) add(word.replace('V', 'B'))
+            if ('F' in word) add(word.replace('F', 'P'))
+        }
+        return spellings.mapNotNull { segment(it, vocab) }.distinct().map { "$it $tag" }
+    }
+
+    /** Upper-case letters and single spaces only, as the model's vocabulary is written. */
+    fun normalize(name: String): String =
+        name.uppercase().replace(Regex("[^A-Z' ]"), " ").trim().replace(Regex("\\s+"), " ")
+
+    /**
+     * The most likely split into pieces (Viterbi over the unigram log-probabilities), with "▁" in
+     * front of every word as SentencePiece writes it. Null when some letter has no piece.
+     */
+    fun segment(text: String, vocab: Map<String, Float>): String? {
+        if (vocab.isEmpty()) return null
+        val s = text.split(' ').filter { it.isNotEmpty() }.joinToString("") { "▁$it" }
+        val n = s.length
+        if (n == 0) return null
+        val best = FloatArray(n + 1) { Float.NEGATIVE_INFINITY }.also { it[0] = 0f }
+        val from = IntArray(n + 1) { -1 }
+        val longest = vocab.keys.maxOf { it.length }
+        for (end in 1..n) {
+            for (start in maxOf(0, end - longest) until end) {
+                if (best[start] == Float.NEGATIVE_INFINITY) continue
+                val score = vocab[s.substring(start, end)] ?: continue
+                if (best[start] + score > best[end]) { best[end] = best[start] + score; from[end] = start }
+            }
+        }
+        if (from[n] < 0) return null
+        val pieces = ArrayList<String>()
+        var end = n
+        while (end > 0) { val start = from[end]; pieces.add(s.substring(start, end)); end = start }
+        return pieces.asReversed().joinToString(" ")
+    }
+
+    /** Reads assets/kws/vocab.txt: one "piece<TAB>log-probability" per line. */
+    fun parseVocab(text: String): Map<String, Float> = text.lineSequence()
+        .mapNotNull { line ->
+            val tab = line.indexOf('\t')
+            if (tab <= 0) null else line.substring(0, tab) to (line.substring(tab + 1).trim().toFloatOrNull() ?: return@mapNotNull null)
+        }
+        .filterNot { it.first.startsWith("<") }
+        .toMap()
+}

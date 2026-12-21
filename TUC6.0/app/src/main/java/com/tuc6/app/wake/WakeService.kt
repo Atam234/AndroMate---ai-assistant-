@@ -54,7 +54,7 @@ class WakeService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_mic)
             .setContentTitle("TUC ▸ nakikinig para sa \"${tuc.settings.wakeName}\"")
-            .setContentText("Sabihin: \"${tuc.settings.wakeName}, ituro ang Play Store\"")
+            .setContentText("Sabihin: \"${tuc.settings.wakeName}\", hintayin ang ting, saka ang utos")
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Patayin", stop).build())
             .setOngoing(true)

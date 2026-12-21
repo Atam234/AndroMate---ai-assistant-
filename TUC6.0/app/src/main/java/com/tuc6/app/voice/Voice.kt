@@ -85,6 +85,12 @@ class Voice(private val context: Context) {
         main.post(cb)
     }
 
+    /** TUC is talking right now. */
+    val speaking: Boolean get() = runCatching { tts?.isSpeaking == true }.getOrDefault(false)
+
+    /** Stops talking only (the wake name heard while TUC speaks means "listen to me"). */
+    fun hush() { runCatching { tts?.stop() } }
+
     fun stop() { tts?.stop(); recognizer?.cancel() }
 
     fun release() { recognizer?.destroy(); tts?.shutdown(); recognizer = null; tts = null }

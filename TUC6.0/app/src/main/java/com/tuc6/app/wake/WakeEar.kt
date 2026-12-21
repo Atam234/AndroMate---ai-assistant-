@@ -12,6 +12,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import com.tuc6.core.agent.Wake
+import com.tuc6.core.wake.WakeSensitivity
 
 /**
  * Listens for the wake word ("Jarvis") and hands over what follows. It lives inside the
@@ -19,10 +20,12 @@ import com.tuc6.core.agent.Wake
  * foreground service of its own (that one could crash when Android restarted it in the background,
  * taking TUC down with it).
  *
- * Two ears:
- * - Porcupine (Picovoice), when a free AccessKey is set: on-device, always listening, answers at once.
- * - Otherwise the phone's speech recognizer, restarted after every phrase. When it catches the name
- *   alone it answers after a short pause instead of waiting for the whole recognition to finish.
+ * Three ears, the first that can run:
+ * - Porcupine (Picovoice), when the user set an AccessKey and the name is one of its built-ins.
+ * - TUC's own on-device ear ([KwsEar], sherpa-onnx): no key, no internet, always listening, and it
+ *   lifts a quiet voice. The default.
+ * - The phone's speech recognizer, only if the on-device ear cannot load on this phone. It restarts
+ *   after every phrase, so it can miss a call made during the restart.
  *
  * Call everything on the main thread.
  */
@@ -38,12 +41,26 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
 
     var name = "Jarvis"
     var accessKey = ""
+    var sensitivity = WakeSensitivity.HIGH
     var lastHeard = ""; private set
-    var lastError = ""; private set
+    /** When the name was last heard (SystemClock.elapsedRealtime), 0 = never. */
+    var heardAt = 0L; private set
+    private var ownError = ""
+    val lastError: String get() = ownError.ifBlank { if (usingKws) kws.lastError.ifBlank { kws.note } else "" }
     val running: Boolean get() = on
-    val engine: String get() = if (porcupine != null) "Porcupine (on-device, mabilis)" else "speech recognizer ng phone"
+    val engine: String get() = when {
+        porcupine != null -> "Porcupine (may key)"
+        usingKws -> "on-device na tainga ng TUC (walang key, offline)"
+        else -> "speech recognizer ng phone (kailangan ng internet)"
+    }
+    /** How loud the microphone hears you, 0..1, or -1 when this ear cannot tell. */
+    val level: Float get() = if (usingKws && kws.running) kws.level else -1f
 
     private val main = Handler(Looper.getMainLooper())
+    private val kws = KwsEar(ctx, onName = { lastHeard = name; heard("") }, onBroken = ::kwsFailed)
+    /** Why the on-device ear cannot run here; null while it can. */
+    private var kwsBroken: String? = null
+    private val usingKws: Boolean get() = porcupine == null && kwsBroken == null && !(accessKey.isNotBlank() && builtIn(name) != null)
     private var porcupine: PorcupineManager? = null
     private var recognizer: SpeechRecognizer? = null
     private var on = false
@@ -62,6 +79,9 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         recognizer?.destroy(); recognizer = null
     }
 
+    /** TUC is being turned off: also free the on-device model. */
+    fun release() { stop(); kws.release() }
+
     /** Lets go of the microphone (TUC is listening for the order, or Live mode is on). */
     fun pause() { paused = true; quiet() }
 
@@ -72,8 +92,15 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
 
     private fun quiet() {
         runCatching { porcupine?.stop() }
+        kws.stop()
         recognizer?.cancel()
         main.removeCallbacksAndMessages(null)
+    }
+
+    private fun kwsFailed(why: String) {
+        kwsBroken = why
+        ownError = "$why; speech recognizer muna"
+        if (on && !paused && porcupine == null) recognize()
     }
 
     private var building = false
@@ -81,30 +108,35 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
     private fun listen() {
         if (!on || paused) return
         val keyword = builtIn(name)
-        if (accessKey.isBlank() || keyword == null) { recognize(); return }
+        if (accessKey.isBlank() || keyword == null) {
+            ownError = kwsBroken?.let { "$it; speech recognizer muna" }.orEmpty()
+            if (kwsBroken == null) kws.start(name, sensitivity) else recognize()
+            return
+        }
         val pm = porcupine
         if (pm != null) {
-            if (runCatching { pm.start() }.isSuccess) { lastError = ""; return }
+            if (runCatching { pm.start() }.isSuccess) { ownError = ""; return }
             runCatching { pm.delete() }; porcupine = null
         }
         if (building) return
         building = true
         // Building checks the key over the network: never on the main thread.
         val key = accessKey
+        val sens = sensitivity.porcupine
         Thread {
             val built = runCatching {
-                PorcupineManager.Builder().setAccessKey(key).setKeyword(keyword).setSensitivity(0.65f)
-                    .setErrorCallback { e -> main.post { lastError = "Porcupine: ${e.message}" } }
+                PorcupineManager.Builder().setAccessKey(key).setKeyword(keyword).setSensitivity(sens)
+                    .setErrorCallback { e -> main.post { ownError = "Porcupine: ${e.message}" } }
                     .build(ctx) { main.post { lastHeard = name; heard("") } }
             }
             main.post {
                 building = false
                 val m = built.getOrNull()
                 if (m == null) {
-                    lastError = "Picovoice key: ${built.exceptionOrNull()?.message?.take(120)} (speech recognizer muna)"
                     Log.w(TAG, "porcupine", built.exceptionOrNull())
                     accessKey = "" // do not retry a bad key on every resume
-                    recognize()
+                    listen() // TUC's own ear instead
+                    ownError = "Picovoice key: ${built.exceptionOrNull()?.message?.take(120)} (ang sariling tainga ng TUC muna)"
                 } else if (!on || key != accessKey) runCatching { m.delete() }
                 else { porcupine = m; listen() }
             }
@@ -115,7 +147,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
 
     private fun recognize() {
         if (!on || paused) return
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { lastError = "walang speech recognizer sa phone na ito"; return }
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { ownError = "walang speech recognizer sa phone na ito"; return }
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(ctx).also { recognizer = it; it.setRecognitionListener(ear) }
         partialText = ""; flagged = false
         runCatching {
@@ -129,7 +161,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
             })
-        }.onFailure { lastError = "speech recognizer: ${it.message}"; again(1000) }
+        }.onFailure { ownError = "speech recognizer: ${it.message}"; again(1000) }
     }
 
     /** The name alone and then quiet for a moment: answer now, do not wait for the final result. */
@@ -166,7 +198,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
                 error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT
             if (normal) { errorsInARow = 0; again(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 300 else 40); return@safe }
             errorsInARow++
-            lastError = "speech recognizer error $error" + when (error) {
+            ownError = "speech recognizer error $error" + when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> " (walang pahintulot sa mikropono)"
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> " (walang internet)"
                 12, 13 -> " (hindi suportado ang wika; English na lang)"
@@ -191,14 +223,14 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
 
     private fun heard(command: String) {
         if (paused || !on) return
-        lastError = ""
+        heardAt = android.os.SystemClock.elapsedRealtime()
         pause()
         callbacks.onHeard(command)
     }
 
     /** A bug in a callback must never take the whole app (and TUC's accessibility service) down. */
     private inline fun safe(block: () -> Unit) {
-        try { block() } catch (t: Throwable) { Log.e(TAG, "wake", t); lastError = "error: ${t.message}"; again(1000) }
+        try { block() } catch (t: Throwable) { Log.e(TAG, "wake", t); ownError = "error: ${t.message}"; again(1000) }
     }
 
     companion object {

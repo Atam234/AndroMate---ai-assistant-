@@ -29,6 +29,10 @@ text is reproduced, it is named here.
 Libraries: AndroidX, CameraX and ML Kit (Google, Apache 2.0 / ML Kit terms), OkHttp (Apache 2.0),
 kotlinx.serialization and kotlinx.coroutines (Apache 2.0), Shizuku API and provider (RikkaApps, MIT),
 Porcupine for Android (Picovoice, Apache 2.0; using it needs a Picovoice AccessKey under Picovoice's terms).
+sherpa-onnx (Xiaomi Corporation and the k2-fsa authors, Apache 2.0; `app/libs/sherpa-onnx-2.0.4-slim.aar`
+holds its release files unchanged, see `app/libs/README.md`), which bundles ONNX Runtime (Microsoft, MIT).
+The keyword spotting model `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (k2-fsa, Apache 2.0;
+trained on GigaSpeech) in `app/src/main/assets/kws/`.
 MediaPipe Tasks Vision (Google, Apache 2.0) and the EfficientDet-Lite2 object detection model
 (`app/src/main/assets/efficientdet_lite2.tflite`, from MediaPipe's model hub, Apache 2.0; trained on the
 COCO dataset, whose annotations are CC BY 4.0).

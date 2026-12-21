@@ -28,6 +28,7 @@ import com.tuc6.core.llm.LlmErrors
 import com.tuc6.core.tour.Tour
 import com.tuc6.core.tour.TourIntent
 import com.tuc6.app.voice.Voice
+import com.tuc6.app.wake.Chime
 import com.tuc6.app.wake.WakeEar
 import com.tuc6.core.agent.AgentAction
 import com.tuc6.core.agent.AgentEvent
@@ -84,6 +85,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     /** Listens for the wake name while TUC is on (Settings ▸ wake). */
     lateinit var ear: WakeEar
         private set
+    private val chime = Chime()
     private val prefWatcher = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != null && key.startsWith("wake.")) applyWakeSettings()
     }
@@ -137,7 +139,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         // only forget it if it is still this one, or the app and the wake word lose TUC.
         if (instance === this) instance = null
         stopLive()
-        if (::ear.isInitialized) ear.stop()
+        if (::ear.isInitialized) ear.release()
+        chime.release()
         tuc.settings.unwatch(prefWatcher)
         agentCancel?.set(true)
         if (::agentBar.isInitialized) agentBar.dismiss()
@@ -346,7 +349,12 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         status("TUC ▸ NAKIKINIG", "Magsalita na…")
         voice.listen(
             onPartial = { status("TUC ▸ NAKIKINIG", "… $it") },
-            onError = { bubble.state = Bubble.State.IDLE; status("TUC ▸ ERROR", it); ear.resume() },
+            onError = {
+                bubble.state = Bubble.State.IDLE
+                // Nothing said after the name (or it woke by mistake): no alarm, just say so quietly.
+                status("TUC ▸ HANDA", "Wala akong narinig. Tawagin ulit: \"${tuc.settings.wakeName}\".")
+                ear.resume()
+            },
         ) { bubble.state = Bubble.State.IDLE; ear.resume(); route(it, spoken = true) }
     }
 
@@ -354,8 +362,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     fun applyWakeSettings() {
         if (!::ear.isInitialized) return
         val s = tuc.settings
-        val changed = ear.name != s.wakeName || ear.accessKey != s.picovoiceKey
-        ear.name = s.wakeName; ear.accessKey = s.picovoiceKey
+        val changed = ear.name != s.wakeName || ear.accessKey != s.picovoiceKey || ear.sensitivity != s.wakeSensitivity
+        ear.name = s.wakeName; ear.accessKey = s.picovoiceKey; ear.sensitivity = s.wakeSensitivity
         when {
             !s.wakeOn -> ear.stop()
             changed -> { ear.stop(); ear.start() }
@@ -378,10 +386,13 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         bubble.awake()
         if (command.isNotBlank()) { ear.resume(); route(command, spoken = true); return }
         if (agentCancel != null) { stopAgent(); voice.say("Itinigil ko na."); ear.resume(); return } // the name alone while working = stop
-        // Answer out loud like an assistant, then listen for the order once the reply has been said.
+        if (voice.speaking) voice.hush() // called while TUC talks: stop talking and listen
         bubble.state = Bubble.State.LISTENING
-        status("${tuc.settings.wakeName.uppercase()} ▸ NAKIKINIG", "Ano po iyon?")
-        voice.say(REPLIES.random()) { askByVoice() }
+        status("${tuc.settings.wakeName.uppercase()} ▸ NAKIKINIG", "Opo? Ano po iyon?")
+        if (tuc.settings.wakeSayReply) { voice.say(REPLIES.random()) { askByVoice() }; return }
+        // The quick way: a "ting" and the microphone is already listening for the order.
+        chime.play()
+        askByVoice()
     }
 
     // ---- the agent: does what you order --------------------------------------------------------------

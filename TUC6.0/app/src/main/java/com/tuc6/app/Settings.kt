@@ -48,15 +48,25 @@ class Settings(context: Context) {
         get() = p.getBoolean("wake.on", false)
         set(v) = p.edit().putBoolean("wake.on", v).apply()
 
-    /** The name that wakes TUC. Porcupine has "Jarvis" built in; other names use the speech recognizer. */
+    /** The name that wakes TUC. "Jarvis" is tuned on-device; other names are spelled for the model too. */
     var wakeName: String
         get() = p.getString("wake.name", "Jarvis")!!.ifBlank { "Jarvis" }
         set(v) = p.edit().putString("wake.name", v.trim()).apply()
 
-    /** Free Picovoice AccessKey for the on-device wake word (console.picovoice.ai); blank = speech recognizer. */
+    /** Optional Picovoice AccessKey (console.picovoice.ai); blank = TUC's own on-device ear, no key needed. */
     var picovoiceKey: String
         get() = p.getString("wake.picovoice", "")!!
         set(v) = p.edit().putString("wake.picovoice", v.trim()).apply()
+
+    /** How readily the name is heard; HIGH unless the user turned it down (it woke by mistake). */
+    var wakeSensitivity: com.tuc6.core.wake.WakeSensitivity
+        get() = com.tuc6.core.wake.WakeSensitivity.parse(p.getString("wake.sensitivity", null))
+        set(v) = p.edit().putString("wake.sensitivity", v.name).apply()
+
+    /** Answer the name with a spoken "Opo?" (slower) instead of the quick chime. */
+    var wakeSayReply: Boolean
+        get() = p.getBoolean("wake.sayReply", false)
+        set(v) = p.edit().putBoolean("wake.sayReply", v).apply()
 
     /** Most actions the agent takes for one order before it checks back. */
     var agentMaxSteps: Int

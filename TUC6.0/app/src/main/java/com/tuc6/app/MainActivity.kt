@@ -63,9 +63,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var picoKey: EditText
     private lateinit var shizukuState: TextView
     private lateinit var wakeState: TextView
+    private lateinit var sayReply: CheckBox
+    private val sensitivityButtons = mutableListOf<Pair<com.tuc6.core.wake.WakeSensitivity, TextView>>()
     private lateinit var crashState: TextView
     private lateinit var batteryButton: TextView
-    private val ticker = object : Runnable { override fun run() { refreshStates(); window.decorView.postDelayed(this, 1500) } }
+    private val ticker = object : Runnable { override fun run() { refreshStates(); window.decorView.postDelayed(this, 700) } }
     private lateinit var shizukuButton: TextView
     private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refreshStates() } }
     private val presetNames = ProviderConfig.PRESETS.keys.toList()
@@ -116,8 +118,13 @@ class MainActivity : AppCompatActivity() {
         wakeState.text = when {
             !wake -> "○ Hindi nakikinig. I-tap ang Buhayin, saka sabihin: \"${s.wakeName}\"."
             ear == null -> "⚠ Naka-off si TUC sa Accessibility (hakbang 2), kaya walang nakikinig."
-            err.isNotBlank() -> "⚠ $err" + heardLine(ear.lastHeard)
-            else -> "✓ Nakikinig gamit ang ${ear.engine}. Sabihin: \"${s.wakeName}\"" + heardLine(ear.lastHeard)
+            err.isNotBlank() -> "⚠ $err\nTainga: ${ear.engine}" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
+            else -> "✓ Nakikinig gamit ang ${ear.engine}. Sabihin: \"${s.wakeName}\"" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
+        }
+        for ((level, b) in sensitivityButtons) {
+            val chosen = level == s.wakeSensitivity
+            b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
+            b.text = if (chosen) "● ${level.label}" else level.label
         }
         wakeState.setTextColor(if (wake && ear != null && err.isBlank()) Hud.CYAN else if (wake) Hud.AMBER else Hud.TEXT_DIM)
         crashState.text = if (s.lastCrash.isBlank()) "" else "Huling error ni TUC: ${s.lastCrash}"
@@ -179,13 +186,27 @@ class MainActivity : AppCompatActivity() {
         col.addView(card("4 ▸ JARVIS AGENT: GAGAWIN PARA SA IYO") { c ->
             c.addView(note("Sabihin ang \"Jarvis\" o i-type ang utos sa chat: \"Jarvis, buksan ang YouTube at hanapin ang lofi\", \"i-on ang Bluetooth\". Bago magpadala, magbayad, magbura o tumawag, magtatanong muna siya. Hindi siya nagta-type ng password o OTP. May STOP button sa itaas habang gumagawa siya."))
             wakeName = field(c, "Pangalan na gigising sa kanya", s.wakeName)
-            picoKey = field(c, "Picovoice AccessKey (para sumagot agad)", s.picovoiceKey, secret = true)
-            c.addView(note("Para sumagot agad si Jarvis sa unang tawag: kumuha ng LIBRENG AccessKey (mag-sign up, kopyahin ang key, i-paste sa itaas). Sa phone mismo nakikinig, walang pagitan, tipid sa baterya. Kung wala, ang speech recognizer ng phone ang gagamitin: gumagana, pero may maikling antala at puwedeng hindi marinig ang tawag habang nagre-restart ito."))
-            c.addView(hudButton("Kumuha ng libreng key ▸", accent = Hud.TEXT_DIM) {
-                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://console.picovoice.ai/")))
+            c.addView(note("Sa phone mismo nakikinig si TUC: walang key, walang internet, at pinapalakas niya ang mahinang boses. Sabihin ang \"Jarvis\", hintayin ang \"ting\", saka ang utos."))
+            c.addView(Hud.label(TextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "GAANO KADALING MARINIG"; setPadding(0, dp(10), 0, 0) })
+            c.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                sensitivityButtons.clear()
+                for (level in com.tuc6.core.wake.WakeSensitivity.entries.reversed()) {
+                    val b = hudButton(level.label) { s.wakeSensitivity = level; refreshStates() }
+                    b.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6); marginEnd = dp(6) }
+                    sensitivityButtons += level to b
+                    addView(b)
+                }
             })
+            c.addView(note("Mataas: naririnig kahit mahina o malayo ka. Kung nagigising siya nang hindi mo tinatawag, ibaba sa Katamtaman o Mababa."))
+            sayReply = CheckBox(this).apply {
+                text = "Sumagot ng boses (\"Opo?\") sa halip na \"ting\" (mas mabagal)"
+                isChecked = s.wakeSayReply; setTextColor(Hud.TEXT)
+                setOnCheckedChangeListener { _, on -> s.wakeSayReply = on }
+            }.also { c.addView(it) }
             wakeSwitch = hudButton("▶ Buhayin") { toggleWake() }.also { c.addView(it) }
             wakeState = note("").also { c.addView(it) }
+            picoKey = field(c, "Picovoice AccessKey (opsyonal, hindi na kailangan)", s.picovoiceKey, secret = true)
             crashState = note("").also { it.setTextColor(Hud.AMBER); c.addView(it) }
             shizukuState = note("").also { c.addView(it) }
             shizukuButton = hudButton("Shizuku") {
@@ -261,7 +282,18 @@ class MainActivity : AppCompatActivity() {
         s.picovoiceKey = picoKey.text.toString()
     }
 
-    private fun heardLine(h: String) = if (h.isBlank()) "" else "\nHuling narinig: \"${h.take(80)}\""
+    private fun heardLine(h: String, at: Long): String {
+        if (h.isBlank()) return ""
+        val ago = if (at > 0) (android.os.SystemClock.elapsedRealtime() - at) / 1000 else -1
+        return "\nHuling narinig: \"${h.take(80)}\"" + if (ago >= 0) " ($ago s ang nakalipas)" else ""
+    }
+
+    /** A live meter of how loud the microphone hears you, so a too-quiet microphone shows. */
+    private fun levelLine(level: Float): String {
+        if (level < 0f) return ""
+        val bars = (kotlin.math.sqrt(level.coerceIn(0f, 1f)) * 10).toInt().coerceIn(0, 10)
+        return "\nLakas ng naririnig: " + "▮".repeat(bars) + "▯".repeat(10 - bars)
+    }
 
     private fun toggleWake() {
         save()

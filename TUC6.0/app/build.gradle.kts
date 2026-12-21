@@ -12,14 +12,23 @@ android {
         // AccessibilityService.takeScreenshot (API 30) is how TUC sees the screen without MediaProjection prompts.
         minSdk = 30
         targetSdk = 35
-        versionCode = 4
-        versionName = "6.2.1"
+        versionCode = 5
+        versionName = "6.3.0"
         // Phones only: the x86 copies of the native libraries (ML Kit, MediaPipe, Porcupine) were half the APK.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // The object detector is memory-mapped straight from the APK, so it must stay uncompressed.
     androidResources { noCompress += "tflite" }
+
+    packaging {
+        jniLibs {
+            // Compressed in the APK (a smaller download); Android unpacks them once at install.
+            useLegacyPackaging = true
+            // The on-device wake word needs only sherpa-onnx's JNI library and ONNX Runtime.
+            excludes += listOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
+        }
+    }
 
     // One fixed debug key for every build machine, so a new APK always installs over the old one.
     // (A different key forces an uninstall, which also turns TUC off in Accessibility.)
@@ -73,6 +82,9 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("ai.picovoice:porcupine-android:4.0.2")
+    // On-device wake word without a key: sherpa-onnx keyword spotting (Apache 2.0), the ARM
+    // libraries of the v2.0.4 release AAR only (see libs/README.md).
+    implementation(files("libs/sherpa-onnx-2.0.4-slim.aar"))
 
     // Gemini Live over WebSocket
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
