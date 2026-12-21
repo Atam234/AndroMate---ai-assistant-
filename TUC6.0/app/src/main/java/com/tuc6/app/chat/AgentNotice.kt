@@ -31,7 +31,7 @@ object AgentNotice {
             .setSmallIcon(R.drawable.ic_tuc)
             .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
-            .addAction(0, "■ STOP", stop)
+            .addAction(0, "STOP", stop)
             .build()
         runCatching { nm.notify(ID, n) } // no notification permission: the chat still shows each step
     }

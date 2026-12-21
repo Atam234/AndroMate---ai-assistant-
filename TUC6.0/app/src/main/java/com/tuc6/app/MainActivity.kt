@@ -4,11 +4,9 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings as SystemSettings
 import android.text.InputType
-import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -27,7 +25,11 @@ import com.tuc6.app.agent.RootShell
 import com.tuc6.app.agent.ShizukuShell
 import com.tuc6.app.wake.WakeService
 import com.tuc6.app.camera.CameraActivity
+import com.tuc6.app.overlay.Glyph
 import com.tuc6.app.overlay.Hud
+import com.tuc6.app.overlay.HudButton
+import com.tuc6.app.overlay.HudKit
+import com.tuc6.app.overlay.HudTextView
 import com.tuc6.core.agent.TucBrain
 import com.tuc6.core.llm.LlmClient
 import com.tuc6.core.llm.ProviderConfig
@@ -46,7 +48,7 @@ class MainActivity : AppCompatActivity() {
     private val s get() = tuc.settings
     private lateinit var keyResult: TextView
     private lateinit var serviceState: TextView
-    private lateinit var serviceButton: TextView
+    private lateinit var serviceButton: HudButton
     private lateinit var micState: TextView
     private lateinit var preset: Spinner
     private lateinit var key: EditText
@@ -62,21 +64,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var language: EditText
     private lateinit var seconds: EditText
     private lateinit var speak: CheckBox
-    private lateinit var wakeSwitch: TextView
+    private lateinit var wakeSwitch: HudButton
     private lateinit var wakeName: EditText
     private lateinit var picoKey: EditText
     private lateinit var shizukuState: TextView
     private lateinit var wakeState: TextView
     private lateinit var sayReply: CheckBox
-    private lateinit var contactsButton: TextView
-    private val sensitivityButtons = mutableListOf<Pair<com.tuc6.core.wake.WakeSensitivity, TextView>>()
+    private lateinit var contactsButton: HudButton
+    private val sensitivityButtons = mutableListOf<Pair<com.tuc6.core.wake.WakeSensitivity, HudButton>>()
     private lateinit var crashState: TextView
-    private lateinit var batteryButton: TextView
+    private lateinit var batteryButton: HudButton
     private val ticker = object : Runnable { override fun run() { refreshStates(); window.decorView.postDelayed(this, 700) } }
-    private lateinit var shizukuButton: TextView
+    private lateinit var shizukuButton: HudButton
     private lateinit var powerState: TextView
     private lateinit var powerResult: TextView
-    private lateinit var rootButton: TextView
+    private lateinit var rootButton: HudButton
     private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refreshStates() } }
     private val presetNames = ProviderConfig.PRESETS.keys.toList()
     private val kinds = ProviderKind.entries.map { it.name }
@@ -114,13 +116,16 @@ class MainActivity : AppCompatActivity() {
         }
         serviceState.setTextColor(if (on) Hud.CYAN else Hud.AMBER)
         serviceButton.text = if (on) "Open Accessibility settings" else "Turn on TUC ▸"
+        serviceButton.glyph = if (on) Glyph.GEAR else Glyph.POWER
         val free = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        batteryButton.text = if (free) "✓ Battery saver will not stop TUC" else "Don't let battery saver stop TUC ▸"
+        batteryButton.text = if (free) "Battery saver will not stop TUC" else "Don't let battery saver stop TUC ▸"
+        batteryButton.glyph = if (free) Glyph.CHECK else Glyph.BATTERY
         batteryButton.setTextColor(if (free) Hud.TEXT_DIM else Hud.AMBER)
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val ear = TucAccessibilityService.instance?.ear
         val wake = s.wakeOn
-        wakeSwitch.text = if (wake) "■ Turn off \"${s.wakeName}\"" else "▶ Turn on \"${s.wakeName}\""
+        wakeSwitch.text = if (wake) "Turn off \"${s.wakeName}\"" else "Turn on \"${s.wakeName}\""
+        wakeSwitch.glyph = if (wake) Glyph.STOP else Glyph.MIC
         wakeSwitch.setTextColor(if (wake) Hud.AMBER else Hud.CYAN)
         val err = ear?.lastError.orEmpty()
         wakeState.text = when {
@@ -132,11 +137,13 @@ class MainActivity : AppCompatActivity() {
         for ((level, b) in sensitivityButtons) {
             val chosen = level == s.wakeSensitivity
             b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
-            b.text = if (chosen) "● ${level.label}" else level.label
+            b.text = level.label
+            b.glyph = if (chosen) Glyph.DOT else Glyph.RING
         }
         wakeState.setTextColor(if (wake && ear != null && err.isBlank()) Hud.CYAN else if (wake) Hud.AMBER else Hud.TEXT_DIM)
         val people = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        contactsButton.text = if (people) "✓ \"Call…\" and \"Text…\" work now" else "Allow contacts and calls ▸"
+        contactsButton.text = if (people) "\"Call…\" and \"Text…\" work now" else "Allow contacts and calls ▸"
+        contactsButton.glyph = if (people) Glyph.CHECK else Glyph.PERSON
         contactsButton.setTextColor(if (people) Hud.TEXT_DIM else Hud.AMBER)
         crashState.text = if (s.lastCrash.isBlank()) "" else "TUC's last error: ${s.lastCrash}"
         crashState.visibility = if (s.lastCrash.isBlank()) View.GONE else View.VISIBLE
@@ -148,11 +155,13 @@ class MainActivity : AppCompatActivity() {
         }
         shizukuState.setTextColor(if (ShizukuShell.ready()) Hud.CYAN else Hud.TEXT_DIM)
         shizukuButton.text = when {
-            ShizukuShell.ready() -> "✓ TUC is allowed in Shizuku"
+            ShizukuShell.ready() -> "TUC is allowed in Shizuku"
             ShizukuShell.running() -> "Allow TUC in Shizuku ▸"
             else -> "How to install Shizuku ▸"
         }
-        rootButton.text = if (Privileged.via() == Privileged.Via.ROOT) "✓ Root: in use" else if (s.useRoot) "Root: try again ▸" else "Use root (if the phone is rooted) ▸"
+        shizukuButton.glyph = if (ShizukuShell.ready()) Glyph.CHECK else Glyph.SHIELD
+        rootButton.text = if (Privileged.via() == Privileged.Via.ROOT) "Root: in use" else if (s.useRoot) "Root: try again ▸" else "Use root (if the phone is rooted) ▸"
+        rootButton.glyph = if (Privileged.via() == Privileged.Via.ROOT) Glyph.CHECK else Glyph.KEY
         fun mark(ok: Boolean, t: String) = (if (ok) "✓ " else "○ ") + t
         val via = Privileged.via()
         powerState.text = listOf(
@@ -170,92 +179,92 @@ class MainActivity : AppCompatActivity() {
 
     private fun page(): LinearLayout {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(28), dp(16), dp(48)) }
-        col.addView(Hud.label(TextView(this), mono = true, sizeSp = 30f, color = Hud.CYAN).apply { text = "⚙ SETTINGS" })
-        col.addView(Hud.label(TextView(this), sizeSp = 15f, color = Hud.TEXT_DIM).apply {
+        col.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 30f, color = Hud.CYAN).apply { text = "⚙ SETTINGS" })
+        col.addView(Hud.label(HudTextView(this), sizeSp = 15f, color = Hud.TEXT_DIM).apply {
             text = "The AI that does more than answer: it points at where things are on the screen or in the camera."
             setPadding(0, dp(4), 0, dp(12))
         })
 
         // Step 1: the brain.
-        col.addView(card("1 ▸ CHOOSE AN AI") { c ->
+        col.addView(card("1 ▸ CHOOSE AN AI", Glyph.TARGET) { c ->
             c.addView(note("Where TUC gets its brain. You need an API key from the provider you pick."))
             preset = spinner(presetNames).also { c.addView(it) }
             key = field(c, "API key", s.brain.apiKey, secret = true)
-            c.addView(hudButton("Test the key") { testKey() })
+            c.addView(hudButton("Test the key", Glyph.KEY) { testKey() })
             keyResult = note("").also { c.addView(it) }
         })
 
         // Full control: Shizuku or root.
-        col.addView(card("⚡ FULL CONTROL: SHIZUKU / ROOT") { c ->
+        col.addView(card("FULL CONTROL: SHIZUKU / ROOT", Glyph.BOLT) { c ->
             c.addView(note("With Shizuku (or root), TUC itself turns Wi-Fi, Bluetooth, mobile data, airplane mode, dark mode, battery saver, NFC and location on and off; closes apps, frees RAM and clears caches, restarts the phone; taps and types even when Accessibility is off; and turns itself back on when Android turns it off."))
             powerState = note("").also { c.addView(it) }
             shizukuState = note("").also { c.addView(it) }
-            shizukuButton = hudButton("Shizuku") {
+            shizukuButton = hudButton("Shizuku", Glyph.SHIELD) {
                 if (ShizukuShell.running()) ShizukuShell.requestPermission()
                 else startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/guide/setup/")))
             }.also { c.addView(it) }
-            rootButton = hudButton("Root", accent = Hud.TEXT_DIM) { useRoot() }.also { c.addView(it) }
-            c.addView(hudButton("⚡ Give TUC full control") { giveAll() })
+            rootButton = hudButton("Root", Glyph.KEY, solid = false) { useRoot() }.also { c.addView(it) }
+            c.addView(hudButton("Give TUC full control", Glyph.BOLT, accent = Hud.AMBER) { giveAll() })
             powerResult = note("").also { c.addView(it) }
-            c.addView(CheckBox(this).apply {
+            c.addView(HudKit.check(CheckBox(this)).apply {
                 text = "Turn TUC back on when Android turns it off"
                 isChecked = s.keepOn; setTextColor(Hud.TEXT)
                 setOnCheckedChangeListener { _, on -> s.keepOn = on }
             })
-            c.addView(hudButton("Allow reading notifications ▸", accent = Hud.TEXT_DIM) {
+            c.addView(hudButton("Allow reading notifications ▸", Glyph.BELL, solid = false) {
                 startActivity(Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             })
         })
 
         // Step 2: the pointer over other apps.
-        col.addView(card("2 ▸ TURN ON TUC OVER YOUR APPS") { c ->
+        col.addView(card("2 ▸ TURN ON TUC OVER YOUR APPS", Glyph.POWER) { c ->
             c.addView(note("So TUC can see the screen, draw marks over other apps and, when you tell it to, tap for you."))
             serviceState = note("").also { c.addView(it) }
-            serviceButton = hudButton("Turn on TUC ▸") { startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }.also { c.addView(it) }
-            batteryButton = hudButton("Don't let battery saver stop TUC ▸") {
+            serviceButton = hudButton("Turn on TUC ▸", Glyph.POWER) { startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }.also { c.addView(it) }
+            batteryButton = hudButton("Don't let battery saver stop TUC ▸", Glyph.BATTERY, solid = false) {
                 runCatching { startActivity(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
                     .onFailure { startActivity(Intent(SystemSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             }.also { c.addView(it) }
             micState = note("").also { c.addView(it) }
-            c.addView(hudButton("Allow microphone and camera", accent = Hud.TEXT_DIM) {
+            c.addView(hudButton("Allow microphone and camera", Glyph.MIC, solid = false) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA), 1)
             })
         })
 
         // Step 3: use it.
-        col.addView(card("3 ▸ TRY IT") { c ->
+        col.addView(card("3 ▸ TRY IT", Glyph.PLAY) { c ->
             c.addView(note("The chat is the app itself. From any other app: say \"Jarvis\", or swipe down Quick Settings and add the \"Jarvis\" tile to open the chat in one tap."))
-            c.addView(hudButton("◀ Back to the chat") { save(); finish() })
-            c.addView(hudButton("Camera mode: point at the real world") { save(); startActivity(Intent(this, CameraActivity::class.java)) })
+            c.addView(hudButton("Back to the chat", Glyph.BACK) { save(); finish() })
+            c.addView(hudButton("Camera mode: point at the real world", Glyph.CAMERA, solid = false) { save(); startActivity(Intent(this, CameraActivity::class.java)) })
         })
 
         // Step 4: the agent that does things.
-        col.addView(card("4 ▸ JARVIS AGENT: DOES IT FOR YOU") { c ->
+        col.addView(card("4 ▸ JARVIS AGENT: DOES IT FOR YOU", Glyph.MIC) { c ->
             c.addView(note("Say \"Jarvis\" or type an order in the chat: \"Jarvis, open YouTube and search lofi\", \"turn on Bluetooth\". Before it sends, pays, deletes or calls, it asks you first. It never types passwords or one-time codes. A STOP button stays at the top while it works."))
             wakeName = field(c, "Name that wakes it", s.wakeName)
             c.addView(note("TUC listens on the phone itself: no key, no internet, and it boosts a quiet voice. Say \"Jarvis\", wait for the chime, then say the order."))
-            c.addView(Hud.label(TextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "HOW EASILY IT HEARS YOU"; setPadding(0, dp(10), 0, 0) })
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "HOW EASILY IT HEARS YOU"; setPadding(0, dp(10), 0, 0) })
             c.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 sensitivityButtons.clear()
                 for (level in com.tuc6.core.wake.WakeSensitivity.entries.reversed()) {
-                    val b = hudButton(level.label) { s.wakeSensitivity = level; refreshStates() }
+                    val b = hudButton(level.label, Glyph.RING, solid = false) { s.wakeSensitivity = level; refreshStates() }
                     b.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6); marginEnd = dp(6) }
                     sensitivityButtons += level to b
                     addView(b)
                 }
             })
             c.addView(note("High: hears you even when you are quiet or far away. If it wakes up when you did not call it, lower it to Medium or Low."))
-            sayReply = CheckBox(this).apply {
+            sayReply = HudKit.check(CheckBox(this)).apply {
                 text = "Answer out loud (\"Yes?\") instead of the chime (slower)"
                 isChecked = s.wakeSayReply; setTextColor(Hud.TEXT)
                 setOnCheckedChangeListener { _, on -> s.wakeSayReply = on }
             }.also { c.addView(it) }
-            wakeSwitch = hudButton("▶ Turn on") { toggleWake() }.also { c.addView(it) }
+            wakeSwitch = hudButton("Turn on", Glyph.MIC) { toggleWake() }.also { c.addView(it) }
             wakeState = note("").also { c.addView(it) }
             picoKey = field(c, "Picovoice AccessKey (optional, no longer needed)", s.picovoiceKey, secret = true)
             c.addView(note("INSTANT, NO AI: flashlight, volume, music, brightness, alarm, timer, time, battery, screenshot, open or close an app, close all apps, clear cache, dark mode, battery saver, NFC, restart, read notifications, YouTube, Google, directions to a place, \"call Mom\", \"text Ben: on my way\". Anything longer, the agent does."))
-            contactsButton = hudButton("Allow contacts and calls ▸", accent = Hud.TEXT_DIM) {
+            contactsButton = hudButton("Allow contacts and calls ▸", Glyph.PERSON, solid = false) {
                 requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 4)
             }.also { c.addView(it) }
             crashState = note("").also { it.setTextColor(Hud.AMBER); c.addView(it) }
@@ -263,7 +272,7 @@ class MainActivity : AppCompatActivity() {
 
         // Advanced: hidden until asked for.
         val advanced = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val toggle = Hud.label(TextView(this), mono = true, sizeSp = 13f, color = Hud.CYAN).apply {
+        val toggle = Hud.label(HudTextView(this), mono = true, sizeSp = 13f, color = Hud.CYAN).apply {
             text = "ADVANCED ▾"; setPadding(dp(4), dp(20), dp(4), dp(8))
         }
         toggle.setOnClickListener {
@@ -272,26 +281,26 @@ class MainActivity : AppCompatActivity() {
             toggle.text = if (show) "ADVANCED ▴" else "ADVANCED ▾"
         }
         col.addView(toggle)
-        advanced.addView(card("MODEL") { c ->
+        advanced.addView(card("MODEL", Glyph.GEAR) { c ->
             kind = spinner(kinds).also { it.setSelection(kinds.indexOf(s.brain.kind.name)); c.addView(it) }
             base = field(c, "Base URL", s.brain.baseUrl)
             model = field(c, "Model", s.brain.model)
         })
-        advanced.addView(card("GROUNDER (optional, e.g. UGround)") { c ->
+        advanced.addView(card("GROUNDER (optional, e.g. UGround)", Glyph.TARGET) { c ->
             c.addView(note("A second model for more precise pointing."))
             val g = s.grounder ?: ProviderConfig.PRESETS.getValue("UGround on vLLM (grounder)")
-            useGrounder = CheckBox(this).apply { text = "Use it"; isChecked = s.grounder != null; setTextColor(Hud.TEXT) }
+            useGrounder = HudKit.check(CheckBox(this)).apply { text = "Use it"; isChecked = s.grounder != null; setTextColor(Hud.TEXT) }
             c.addView(useGrounder)
             gBase = field(c, "Base URL", g.baseUrl); gKey = field(c, "API key", g.apiKey, secret = true); gModel = field(c, "Model", g.model)
         })
-        advanced.addView(card("LIVE VOICE (Gemini Live)") { c ->
+        advanced.addView(card("LIVE VOICE (Gemini Live)", Glyph.LIVE) { c ->
             liveKey = field(c, "Gemini API key", s.geminiLiveKey, secret = true)
             liveModel = field(c, "Live model", s.geminiLiveModel)
         })
-        advanced.addView(card("BEHAVIOUR") { c ->
+        advanced.addView(card("BEHAVIOUR", Glyph.GEAR) { c ->
             language = field(c, "Answer language", s.language)
             seconds = field(c, "Seconds before a mark goes away", s.markSeconds.toString()).apply { inputType = InputType.TYPE_CLASS_NUMBER }
-            speak = CheckBox(this).apply { text = "Also read answers to typed questions out loud"; isChecked = s.speak; setTextColor(Hud.TEXT) }
+            speak = HudKit.check(CheckBox(this)).apply { text = "Also read answers to typed questions out loud"; isChecked = s.speak; setTextColor(Hud.TEXT) }
             c.addView(speak)
         })
         col.addView(advanced)
@@ -391,42 +400,45 @@ class MainActivity : AppCompatActivity() {
 
     // ---- HUD widgets ------------------------------------------------------------------------------
 
-    private fun card(title: String, content: (LinearLayout) -> Unit) = LinearLayout(this).apply {
+    private fun card(title: String, glyph: Glyph, content: (LinearLayout) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = Hud.PanelDrawable(this@MainActivity)
         setPadding(dp(18), dp(16), dp(18), dp(18))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
-        addView(Hud.label(TextView(this@MainActivity), mono = true, sizeSp = 13f, color = Hud.CYAN).apply { text = title; setPadding(0, 0, 0, dp(6)) })
+        addView(Hud.label(HudTextView(this@MainActivity), mono = true, sizeSp = 13f, color = Hud.CYAN).apply {
+            text = title; setPadding(0, 0, 0, dp(6))
+            val size = dp(18)
+            setCompoundDrawables(com.tuc6.app.overlay.GlyphDrawable(glyph, size) { Hud.CYAN }.apply { setBounds(0, 0, size, size) }, null, null, null)
+            compoundDrawablePadding = dp(8)
+        })
         content(this)
     }
 
-    private fun note(t: String) = Hud.label(TextView(this), sizeSp = 14f, color = Hud.TEXT_DIM).apply { text = t; setPadding(0, dp(4), 0, dp(4)) }
+    private fun note(t: String) = Hud.label(HudTextView(this), sizeSp = 14f, color = Hud.TEXT_DIM).apply { text = t; setPadding(0, dp(4), 0, dp(4)) }
 
-    private fun hudButton(t: String, accent: Int = Hud.CYAN, onClick: () -> Unit) = Hud.label(TextView(this), mono = true, sizeSp = 13.5f, color = accent).apply {
-        text = t; gravity = Gravity.CENTER
-        setPadding(dp(14), dp(13), dp(14), dp(13))
-        background = GradientDrawable().apply { setColor(Color.argb(35, 0, 229, 255)); setStroke(dp(1), accent); cornerRadius = dp(6).toFloat() }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
-        setOnClickListener { onClick() }
-    }
+    private fun hudButton(t: String, glyph: Glyph, accent: Int = Hud.CYAN, solid: Boolean = true, onClick: () -> Unit) =
+        HudKit.button(this, t, glyph, accent, solid, onClick = onClick).apply {
+            if (!solid) setTextColor(Hud.TEXT_DIM)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+        }
 
     private fun spinner(items: List<String>) = Spinner(this).apply {
         adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items) {
             override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup) =
                 (super.getView(position, convertView, parent) as TextView).also { Hud.label(it, sizeSp = 16f) }
         }
-        background = GradientDrawable().apply { setColor(Color.argb(120, 0, 20, 32)); setStroke(dp(1), Hud.CYAN_SOFT); cornerRadius = dp(6).toFloat() }
+        background = HudKit.field(this@MainActivity)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
     }
 
     private fun field(c: LinearLayout, hint: String, value: String, secret: Boolean = false): EditText {
-        c.addView(Hud.label(TextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = hint.uppercase(); setPadding(0, dp(10), 0, dp(2)) })
+        c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = hint.uppercase(); setPadding(0, dp(10), 0, dp(2)) })
         return EditText(this).apply {
             Hud.label(this, sizeSp = 15f)
             setText(value); isSingleLine = true; setHintTextColor(Hud.TEXT_DIM)
             if (secret) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            background = GradientDrawable().apply { setColor(Color.argb(120, 0, 20, 32)); setStroke(dp(1), Hud.CYAN_SOFT); cornerRadius = dp(6).toFloat() }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = HudKit.field(this@MainActivity)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             c.addView(this)
         }
     }

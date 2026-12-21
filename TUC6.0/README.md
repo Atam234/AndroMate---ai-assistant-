@@ -20,6 +20,11 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 - **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
   brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
   a bracket frame; guesses are dashed and read `≈ APPROX`.
+- **HUD controls, no emoji** — every icon is drawn by TUC itself as a thin glowing line glyph
+  (`overlay/Glyphs.kt`: mic, send, gear, target, stop, check...). Buttons are chamfered glass plates with
+  scanlines, corner ticks and a lit edge that brighten and press in when touched, with a short haptic tick
+  (`overlay/HudKit.kt`). The mic and send buttons are round dials whose segmented ring turns while Jarvis
+  listens or thinks; the camera tour runs on a row of dials.
 - **Jarvis agent** — say *"Jarvis"*, and after the ting *"buksan ang YouTube at hanapin ang lofi"*, or type an order in the chat
   (*"i-on ang Bluetooth"*, *"Jarvis, i-message si Mama: pauwi na ako"*). Questions are pointed at; orders
   are done: the agent looks, picks one typed action (tap, type, scroll, back, open an app, a switch...),
@@ -50,7 +55,7 @@ TUC only acts when you give it an order, and asks before anything that sends, pa
 Screenshots and screen text go only to the providers you set, only while answering you. Password fields
 are never sent as text and never typed into.
 
-<p><img src="docs/app-chat.png" width="240"> <img src="docs/app-welcome.png" width="240"> <img src="docs/app-settings.png" width="240"> <img src="docs/hud-marks.png" width="240"> <img src="docs/hud-agent-confirm.png" width="240"></p>
+<p><img src="docs/app-chat.png" width="240"> <img src="docs/app-welcome.png" width="240"> <img src="docs/app-settings.png" width="240"> <img src="docs/hud-marks.png" width="240"> <img src="docs/hud-agent-confirm.png" width="240"> <img src="docs/hud-controls.png" width="240"></p>
 
 ## Full control: Shizuku or root
 

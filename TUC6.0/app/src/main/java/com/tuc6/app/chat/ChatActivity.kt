@@ -28,7 +28,11 @@ import com.tuc6.app.access.TucAccessibilityService
 import com.tuc6.app.agent.AccessGuard
 import com.tuc6.app.agent.Privileged
 import com.tuc6.app.camera.CameraActivity
+import com.tuc6.app.overlay.Glyph
 import com.tuc6.app.overlay.Hud
+import com.tuc6.app.overlay.HudDial
+import com.tuc6.app.overlay.HudKit
+import com.tuc6.app.overlay.HudTextView
 import com.tuc6.app.tuc
 import com.tuc6.app.voice.Voice
 
@@ -45,6 +49,8 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private lateinit var stateLine: TextView
     private lateinit var powerLine: TextView
     private lateinit var stopChip: TextView
+    private lateinit var micDial: HudDial
+    private lateinit var sendDial: HudDial
     private val views = HashMap<Long, View>()
     private var shown = -1
     private val voice by lazy { Voice(this) }
@@ -106,13 +112,13 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         setPadding(dp(16), dp(10), dp(10), dp(8))
         background = GradientDrawable().apply { setColor(Hud.GLASS_DEEP); setStroke(dp(1), Hud.CYAN_FAINT) }
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(Hud.label(TextView(context), mono = true, sizeSp = 22f, color = Hud.CYAN).apply { text = "JARVIS" }, LinearLayout.LayoutParams(-2, -2))
-        top.addView(Hud.label(TextView(context), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "  TUC6.0" }, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(icon("＋", "New chat") { newChat() })
-        top.addView(icon("⚙", "Settings") { startActivity(Intent(this@ChatActivity, MainActivity::class.java)) })
+        top.addView(Hud.label(HudTextView(context), mono = true, sizeSp = 22f, color = Hud.CYAN).apply { text = "JARVIS" }, LinearLayout.LayoutParams(-2, -2))
+        top.addView(Hud.label(HudTextView(context), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "  TUC6.0" }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(icon(Glyph.PLUS, "New chat") { newChat() })
+        top.addView(icon(Glyph.GEAR, "Settings") { startActivity(Intent(this@ChatActivity, MainActivity::class.java)) })
         addView(top)
-        stateLine = Hud.label(TextView(context), mono = true, sizeSp = 11f, color = Hud.CYAN).also { addView(it) }
-        powerLine = Hud.label(TextView(context), mono = true, sizeSp = 10.5f, color = Hud.TEXT_DIM).apply {
+        stateLine = Hud.label(HudTextView(context), mono = true, sizeSp = 11f, color = Hud.CYAN).also { addView(it) }
+        powerLine = Hud.label(HudTextView(context), mono = true, sizeSp = 10.5f, color = Hud.TEXT_DIM).apply {
             setOnClickListener { startActivity(Intent(this@ChatActivity, MainActivity::class.java)) }
         }.also { addView(it) }
     }
@@ -120,12 +126,12 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun tools() = HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(6), dp(10), dp(2)) }
-        row.addView(chip("◎ Point on screen") { prefill("show me the ") })
-        row.addView(chip("☰ Go through the screen") { tuc.jarvis.send("go through the screen one by one") })
-        row.addView(chip("🎓 Teach me") { prefill("teach me how to ") })
-        row.addView(chip("📷 Camera") { startActivity(Intent(this@ChatActivity, CameraActivity::class.java)) })
-        row.addView(chip("≋ Live") { live() })
-        stopChip = chip("■ STOP", Hud.AMBER) { tuc.jarvis.stop() }.also { row.addView(it) }
+        row.addView(chip("Point on screen", Glyph.TARGET) { prefill("show me the ") })
+        row.addView(chip("Go through the screen", Glyph.LIST) { tuc.jarvis.send("go through the screen one by one") })
+        row.addView(chip("Teach me", Glyph.TEACH) { prefill("teach me how to ") })
+        row.addView(chip("Camera", Glyph.CAMERA) { startActivity(Intent(this@ChatActivity, CameraActivity::class.java)) })
+        row.addView(chip("Live", Glyph.LIVE) { live() })
+        stopChip = chip("Stop", Glyph.STOP, Hud.AMBER) { tuc.jarvis.stop() }.also { row.addView(it) }
         addView(row)
     }
 
@@ -141,12 +147,12 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             maxLines = 5
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, id, e -> if (id == EditorInfo.IME_ACTION_SEND || e?.keyCode == KeyEvent.KEYCODE_ENTER) { send(); true } else false }
-            background = GradientDrawable().apply { setColor(Color.argb(150, 0, 22, 36)); setStroke(dp(1), Hud.CYAN_SOFT); cornerRadius = dp(22).toFloat() }
-            setPadding(dp(16), dp(11), dp(16), dp(11))
+            background = HudKit.field(context)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(round("🎙", "Speak") { mic() })
-        addView(round("➤", "Send") { send() })
+        micDial = HudKit.dial(context, Glyph.MIC, "Speak") { mic() }.also { addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) }) }
+        sendDial = HudKit.dial(context, Glyph.SEND, "Send") { send() }.also { addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) }) }
     }
 
     // ---- messages --------------------------------------------------------------------------------------
@@ -168,19 +174,19 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         when (m.who) {
             ChatLog.Who.USER -> {
                 lp.gravity = Gravity.END; lp.marginStart = dp(48)
-                box.background = GradientDrawable().apply { setColor(Color.argb(60, 0, 229, 255)); setStroke(dp(1), Hud.CYAN_SOFT); cornerRadius = dp(16).toFloat() }
+                box.background = com.tuc6.app.overlay.ButtonDrawable(this, Hud.CYAN, solid = true)
                 box.setPadding(dp(14), dp(10), dp(14), dp(10))
             }
             ChatLog.Who.TUC -> {
                 lp.gravity = Gravity.START; lp.marginEnd = dp(28)
                 box.background = Hud.PanelDrawable(this)
                 box.setPadding(dp(16), dp(12), dp(16), dp(12))
-                box.addView(Hud.label(TextView(this), mono = true, sizeSp = 10f, color = Hud.CYAN).apply { text = "JARVIS"; setPadding(0, 0, 0, dp(3)) })
+                box.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 10f, color = Hud.CYAN).apply { text = "JARVIS"; setPadding(0, 0, 0, dp(3)) })
             }
             ChatLog.Who.SYSTEM -> { lp.gravity = Gravity.CENTER_HORIZONTAL; lp.topMargin = dp(4) }
         }
         box.layoutParams = lp
-        val body = Hud.label(TextView(this), mono = m.who == ChatLog.Who.SYSTEM, sizeSp = if (m.who == ChatLog.Who.SYSTEM) 11f else 15.5f,
+        val body = Hud.label(HudTextView(this), mono = m.who == ChatLog.Who.SYSTEM, sizeSp = if (m.who == ChatLog.Who.SYSTEM) 11f else 15.5f,
             color = if (m.who == ChatLog.Who.SYSTEM) Hud.TEXT_DIM else Hud.TEXT).apply { setTextIsSelectable(true); tag = "body"; setLineSpacing(0f, 1.12f) }
         box.addView(body)
         val extra = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; tag = "extra" }
@@ -195,37 +201,38 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         val extra = box.findViewWithTag<LinearLayout>("extra")
         extra.removeAllViews()
         m.question?.let {
-            extra.addView(chip("YES, DO IT", Hud.CYAN) { log.answer(m, true) })
-            extra.addView(chip("NO", Hud.AMBER) { log.answer(m, false) })
+            extra.addView(chip("Yes, do it", Glyph.CHECK, Hud.CYAN) { log.answer(m, true) })
+            extra.addView(chip("No", Glyph.CROSS, Hud.AMBER) { log.answer(m, false) })
         }
-        m.answered?.let { extra.addView(Hud.label(TextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it) "✓ Yes" else "✗ No"; setPadding(0, dp(6), 0, 0) }) }
+        m.answered?.let { extra.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it) "✓ Yes" else "✗ No"; setPadding(0, dp(6), 0, 0) }) }
         m.replay?.let { i ->
-            extra.addView(Hud.label(TextView(this), mono = true, sizeSp = 11.5f, color = Hud.CYAN).apply {
-                text = "↗ POINT AGAIN ON SCREEN"; setPadding(0, dp(8), 0, 0)
-                setOnClickListener { TucAccessibilityService.instance?.replay(i) }
-            })
+            extra.addView(chip("Point again on screen", Glyph.POINT) { TucAccessibilityService.instance?.replay(i) })
         }
     }
 
     private fun welcome() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(8), dp(40), dp(8), dp(8))
-        addView(Hud.label(TextView(context), sizeSp = 26f).apply { text = "How can I help?" })
-        addView(Hud.label(TextView(context), sizeSp = 14f, color = Hud.TEXT_DIM).apply {
+        addView(Hud.label(HudTextView(context), sizeSp = 26f).apply { text = "How can I help?" })
+        addView(Hud.label(HudTextView(context), sizeSp = 14f, color = Hud.TEXT_DIM).apply {
             text = "Ask me anything, or give me an order: I can do things on your phone and point at them."
             setPadding(0, dp(6), 0, dp(18))
         })
         for (row in EXAMPLES.chunked(2)) addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            for (e in row) addView(example(e), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8); topMargin = dp(8) })
+            for ((e, g) in row) addView(example(e, g), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8); topMargin = dp(8) })
         })
     }
 
-    private fun example(t: String) = Hud.label(TextView(this), sizeSp = 13.5f).apply {
+    private fun example(t: String, g: Glyph) = Hud.label(HudTextView(this), sizeSp = 13.5f).apply {
         text = t
         setPadding(dp(12), dp(12), dp(12), dp(12))
-        background = GradientDrawable().apply { setColor(Color.argb(110, 0, 22, 36)); setStroke(dp(1), Hud.CYAN_FAINT); cornerRadius = dp(10).toFloat() }
-        setOnClickListener { tuc.jarvis.send(t) }
+        background = com.tuc6.app.overlay.ButtonDrawable(context, Hud.CYAN, solid = false)
+        val size = dp(18)
+        setCompoundDrawables(com.tuc6.app.overlay.GlyphDrawable(g, size) { Hud.CYAN }.apply { setBounds(0, 0, size, size) }, null, null, null)
+        compoundDrawablePadding = dp(8)
+        gravity = Gravity.CENTER_VERTICAL
+        setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); tuc.jarvis.send(t) }
     }
 
     // ---- doing -------------------------------------------------------------------------------------------
@@ -268,6 +275,10 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             ChatLog.State.LIVE -> "≋ LIVE"
         }
         stateLine.setTextColor(if (log.state == ChatLog.State.IDLE) Hud.CYAN else Hud.AMBER)
+        if (::micDial.isInitialized) {
+            micDial.active = log.state == ChatLog.State.LISTENING
+            sendDial.active = log.state == ChatLog.State.THINKING || log.state == ChatLog.State.ACTING
+        }
         stopChip.visibility = if (log.state == ChatLog.State.ACTING || tuc.jarvis.working) View.VISIBLE else View.GONE
     }
 
@@ -276,9 +287,9 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         val via = Privileged.via().label
         val wake = tuc.settings.wakeOn
         powerLine.text = listOf(
-            if (acc) "ACCESSIBILITY ✓" else "ACCESSIBILITY ✗",
-            if (via.isNotBlank()) "${via.uppercase()} ✓" else "SHIZUKU ✗",
-            if (wake && acc) "\"${tuc.settings.wakeName.uppercase()}\" 🎙" else "WAKE ○",
+            if (acc) "✓ ACCESSIBILITY" else "✗ ACCESSIBILITY",
+            if (via.isNotBlank()) "✓ ${via.uppercase()}" else "✗ SHIZUKU",
+            if (wake && acc) "🎙 \"${tuc.settings.wakeName.uppercase()}\"" else "○ WAKE",
         ).joinToString("  ·  ") + if (!acc || via.isBlank()) "   ▸ fix" else ""
         powerLine.setTextColor(if (acc && via.isNotBlank()) Hud.TEXT_DIM else Hud.AMBER)
         refreshState()
@@ -286,25 +297,12 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
 
     // ---- widgets -----------------------------------------------------------------------------------------
 
-    private fun chip(t: String, accent: Int = Hud.CYAN, onClick: () -> Unit) = Hud.label(TextView(this), mono = true, sizeSp = 11.5f, color = accent).apply {
-        text = t
-        setPadding(dp(12), dp(8), dp(12), dp(8))
-        background = GradientDrawable().apply { setColor(Color.argb(40, 0, 229, 255)); setStroke(dp(1), accent); cornerRadius = dp(16).toFloat() }
+    private fun chip(t: String, g: Glyph, accent: Int = Hud.CYAN, onClick: () -> Unit) = HudKit.chip(this, t, g, accent, onClick).apply {
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8); topMargin = dp(6) }
-        setOnClickListener { onClick() }
     }
 
-    private fun icon(glyph: String, desc: String, onClick: () -> Unit) = Hud.label(TextView(this), sizeSp = 20f, color = Hud.CYAN).apply {
-        text = glyph; contentDescription = desc; gravity = Gravity.CENTER
-        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-        setOnClickListener { onClick() }
-    }
-
-    private fun round(glyph: String, desc: String, onClick: () -> Unit) = Hud.label(TextView(this), sizeSp = 18f, color = Hud.CYAN).apply {
-        text = glyph; contentDescription = desc; gravity = Gravity.CENTER
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(60, 0, 229, 255)); setStroke(dp(1), Hud.CYAN) }
-        layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(8) }
-        setOnClickListener { onClick() }
+    private fun icon(g: Glyph, desc: String, onClick: () -> Unit) = HudKit.dial(this, g, desc, hex = true, onClick = onClick).apply {
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) }
     }
 
     private fun toast(t: String) = android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_SHORT).show()
@@ -313,10 +311,10 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     companion object {
         private val BG = Color.rgb(3, 9, 18)
         private val EXAMPLES = listOf(
-            "Turn on the flashlight", "Open YouTube and search lofi",
-            "Show me the Play Store", "Read my notifications",
-            "Turn on dark mode", "Close all apps",
-            "Call Mom", "What should I cook for dinner tonight?",
+            "Turn on the flashlight" to Glyph.BOLT, "Open YouTube and search lofi" to Glyph.PLAY,
+            "Show me the Play Store" to Glyph.TARGET, "Read my notifications" to Glyph.BELL,
+            "Turn on dark mode" to Glyph.GEAR, "Close all apps" to Glyph.CROSS,
+            "Call Mom" to Glyph.PERSON, "What should I cook for dinner tonight?" to Glyph.LIST,
         )
     }
 }

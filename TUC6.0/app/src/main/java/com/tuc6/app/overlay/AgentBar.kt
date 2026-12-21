@@ -2,15 +2,12 @@ package com.tuc6.app.overlay
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
 
 /**
  * The strip at the top of the screen while the agent works: which step, what it is doing, and a
@@ -22,9 +19,9 @@ class AgentBar(private val ctx: Context, private val wm: WindowManager, private 
     private val d = ctx.resources.displayMetrics.density
     private val root = FrameLayout(ctx)
     private val panel = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)) }
-    private val head = Hud.label(TextView(ctx), mono = true, sizeSp = 11f, color = Hud.CYAN)
-    private val body = Hud.label(TextView(ctx), sizeSp = 14.5f).apply { maxLines = 3 }
-    private val stop = button("■ STOP", Hud.RED) { onStop() }
+    private val head = Hud.label(HudTextView(ctx), mono = true, sizeSp = 11f, color = Hud.CYAN)
+    private val body = Hud.label(HudTextView(ctx), sizeSp = 14.5f).apply { maxLines = 3 }
+    private val stop = button("Stop", Glyph.STOP, Hud.RED) { onStop() }
     private val answers = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END; visibility = View.GONE }
     private var answer: ((Boolean) -> Unit)? = null
     var isShown = false
@@ -43,8 +40,8 @@ class AgentBar(private val ctx: Context, private val wm: WindowManager, private 
         top.addView(stop)
         panel.addView(top)
         panel.addView(body, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        answers.addView(button("NO", Hud.TEXT_DIM) { reply(false) })
-        answers.addView(button("YES, DO IT", Hud.AMBER) { reply(true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+        answers.addView(button("No", Glyph.CROSS, Hud.TEXT_DIM) { reply(false) })
+        answers.addView(button("Yes, do it", Glyph.CHECK, Hud.AMBER) { reply(true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
         panel.addView(answers, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         root.addView(panel, FrameLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), 0, dp(10), 0) })
         style(Hud.CYAN)
@@ -90,12 +87,7 @@ class AgentBar(private val ctx: Context, private val wm: WindowManager, private 
         head.setTextColor(accent)
     }
 
-    private fun button(text: String, color: Int, onClick: () -> Unit) = Hud.label(TextView(ctx), mono = true, sizeSp = 12f, color = color).apply {
-        this.text = text
-        setPadding(dp(14), dp(8), dp(14), dp(8))
-        background = GradientDrawable().apply { setColor(Color.argb(40, Color.red(color), Color.green(color), Color.blue(color))); setStroke(dp(1), color); cornerRadius = 16 * d }
-        setOnClickListener { onClick() }
-    }
+    private fun button(text: String, glyph: Glyph, color: Int, onClick: () -> Unit) = HudKit.chip(ctx, text, glyph, color, onClick)
 
     private fun dp(v: Int) = (v * d).toInt()
 }

@@ -11,6 +11,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.tuc6.app.overlay.AgentBar
 import com.tuc6.app.chat.ChatActivity
 import com.tuc6.app.chat.ChatLog
+import com.tuc6.app.overlay.Glyph
+import com.tuc6.app.overlay.HudKit
 import org.robolectric.Robolectric
 import com.tuc6.app.overlay.MarkView
 import com.tuc6.core.model.Certainty
@@ -123,7 +125,7 @@ class HudPreviewTest {
         Thread.sleep(1600)
         render(marks, c, w, h)
         val d = ctx.resources.displayMetrics.density
-        val caption = com.tuc6.app.overlay.Hud.label(android.widget.TextView(ctx), sizeSp = 15f).apply {
+        val caption = com.tuc6.app.overlay.Hud.label(com.tuc6.app.overlay.HudTextView(ctx), sizeSp = 15f).apply {
             setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
             background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
             text = "ONE BY ONE ▸ 2/5\nCUP\nA white cup with coffee still in it; probably hot, so hold it carefully."
@@ -132,13 +134,54 @@ class HudPreviewTest {
         val bar = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER
             background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
-            for (t in listOf("◀ BACK", "❚❚", "NEXT ▶", "♪ ON", "■ STOP")) addView(android.widget.Button(ctx).apply {
-                text = t; isAllCaps = false; typeface = com.tuc6.app.overlay.Hud.MONO; setTextColor(com.tuc6.app.overlay.Hud.CYAN); textSize = 14f; background = null; minWidth = 0; minimumWidth = 0; setPadding(22, 0, 22, 0)
-            })
+            for (g in listOf(Glyph.BACK, Glyph.PAUSE, Glyph.NEXT, Glyph.SOUND, Glyph.STOP))
+                addView(HudKit.dial(ctx, g, g.name, accent = if (g == Glyph.STOP) com.tuc6.app.overlay.Hud.AMBER else com.tuc6.app.overlay.Hud.CYAN) {}, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
         }
-        val bh = (52 * d).toInt()
+        val bh = (64 * d).toInt()
         c.save(); c.translate(0f, (h - bh - 170).toFloat()); render(bar, c, w, bh); c.restore()
         save(shot, "hud-tour.png")
+    }
+
+    /** Every glyph, and the buttons, chips, dials and check boxes, on one sheet. */
+    @Test fun controlsSheet() {
+        val d = ctx.resources.displayMetrics.density
+        val sheet = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(sheet)
+        c.drawColor(Color.rgb(3, 9, 18))
+        val cols = 6; val cell = w / cols.toFloat()
+        val names = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = com.tuc6.app.overlay.Hud.TEXT_DIM; textSize = 24f; textAlign = Paint.Align.CENTER }
+        Glyph.entries.forEachIndexed { i, g ->
+            val cx = cell * (i % cols) + cell / 2; val cy = 110f + cell * 0.8f * (i / cols)
+            com.tuc6.app.overlay.Glyphs.draw(c, g, cx, cy, 34 * d, com.tuc6.app.overlay.Hud.CYAN)
+            c.drawText(g.name, cx, cy + 30 * d, names)
+        }
+        val col = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding((16 * d).toInt(), 0, (16 * d).toInt(), 0)
+            fun lp() = android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = (10 * d).toInt() }
+            fun side() = android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * d).toInt() }
+            addView(HudKit.button(ctx, "Give TUC full control", Glyph.BOLT, com.tuc6.app.overlay.Hud.AMBER) {}, lp())
+            addView(HudKit.button(ctx, "Test the key", Glyph.KEY) {}, lp())
+            addView(HudKit.button(ctx, "Allow contacts and calls ▸", Glyph.PERSON, solid = false) {}.apply { setTextColor(com.tuc6.app.overlay.Hud.TEXT_DIM) }, lp())
+            addView(android.widget.LinearLayout(ctx).apply {
+                addView(HudKit.chip(ctx, "Point on screen", Glyph.TARGET) {})
+                addView(HudKit.chip(ctx, "Yes, do it", Glyph.CHECK) {}, side())
+                addView(HudKit.chip(ctx, "Stop", Glyph.STOP, com.tuc6.app.overlay.Hud.AMBER) {}, side())
+            }, lp())
+            addView(android.widget.LinearLayout(ctx).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(HudKit.dial(ctx, Glyph.MIC, "mic") {}.apply { active = true })
+                addView(HudKit.dial(ctx, Glyph.SEND, "send") {}, side())
+                addView(HudKit.dial(ctx, Glyph.GEAR, "gear", hex = true) {}, side())
+                addView(HudKit.dial(ctx, Glyph.PLUS, "new", hex = true) {}, side())
+                addView(HudKit.check(android.widget.CheckBox(ctx)).apply { text = "Turn TUC back on"; isChecked = true; setTextColor(com.tuc6.app.overlay.Hud.TEXT) }, side())
+            }, lp())
+            addView(com.tuc6.app.overlay.Hud.label(com.tuc6.app.overlay.HudTextView(ctx), sizeSp = 15f).apply {
+                text = "⚡ Dark mode: on.\n⚠ Really restart the phone?\n✓ ACCESSIBILITY · ✗ SHIZUKU · 🎙 \"JARVIS\"\n● READY · ⟳ THINKING… · ⛔ refused"
+            }, lp())
+        }
+        val top = (110f + cell * 0.8f * ((Glyph.entries.size + cols - 1) / cols)).toInt()
+        c.save(); c.translate(0f, top.toFloat()); render(col, c, w, h - top); c.restore()
+        save(sheet, "hud-controls.png")
     }
 
     /** "Show me all the AI apps": five icons side by side, each numbered and named, nothing piled up. */
@@ -153,7 +196,7 @@ class HudPreviewTest {
         Thread.sleep(1600)
         render(marks, c, w, h)
         val d = ctx.resources.displayMetrics.density
-        val caption = com.tuc6.app.overlay.Hud.label(android.widget.TextView(ctx), sizeSp = 15f).apply {
+        val caption = com.tuc6.app.overlay.Hud.label(com.tuc6.app.overlay.HudTextView(ctx), sizeSp = 15f).apply {
             setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
             background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
             text = "TUC ▸ 5 TARGET\nHere they all are: Claude, ChatGPT and Gemini, plus Wikipedia and ElevenReader.\n1 Claude · 2 ChatGPT · 3 Gemini · 4 Wikipedia · 5 ElevenReader"

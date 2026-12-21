@@ -843,7 +843,7 @@ class TucAccessibilityService : AccessibilityService() {
         root = FrameLayout(this)
         marks = MarkView(this)
         root.addView(marks, FrameLayout.LayoutParams(-1, -1))
-        caption = Hud.label(TextView(this), sizeSp = 14f).apply {
+        caption = Hud.label(com.tuc6.app.overlay.HudTextView(this), sizeSp = 14f).apply {
             background = Hud.PanelDrawable(this@TucAccessibilityService)
             setPadding(dp(18), dp(12), dp(18), dp(12))
             maxLines = 5

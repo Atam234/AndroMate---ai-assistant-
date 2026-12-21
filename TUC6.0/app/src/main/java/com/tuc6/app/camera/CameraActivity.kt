@@ -6,13 +6,11 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -29,7 +27,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.tuc6.app.live.AudioIO
 import com.tuc6.app.live.GeminiLive
+import com.tuc6.app.overlay.Glyph
 import com.tuc6.app.overlay.Hud
+import com.tuc6.app.overlay.HudButton
+import com.tuc6.app.overlay.HudDial
+import com.tuc6.app.overlay.HudKit
+import com.tuc6.app.overlay.HudTextView
 import com.tuc6.app.overlay.MarkView
 import com.tuc6.app.tour.TourPlayer
 import com.tuc6.app.tuc
@@ -75,10 +78,10 @@ class CameraActivity : AppCompatActivity() {
     private lateinit var marks: MarkView
     private lateinit var caption: TextView
     private lateinit var input: EditText
-    private lateinit var liveButton: Button
+    private lateinit var liveButton: HudButton
     private lateinit var tourBar: LinearLayout
-    private lateinit var pauseButton: Button
-    private lateinit var muteButton: Button
+    private lateinit var pauseButton: HudDial
+    private lateinit var muteButton: HudDial
     private lateinit var voice: Voice
     private lateinit var player: TourPlayer
     private val analysisExecutor = Executors.newSingleThreadExecutor()
@@ -288,7 +291,7 @@ class CameraActivity : AppCompatActivity() {
             val tour = Tour(list.map { it.copy(rect = it.rect.scale(1f / k)) })
             tourItems = tour.items
             tourBar.visibility = View.VISIBLE
-            pauseButton.text = "❚❚"
+            pauseButton.glyph = Glyph.PAUSE
             val intro = (if (note != null) "Offline for now. " else "") + "I see ${list.size}."
             player.speak = muteButton.tag != true
             player.start(tour, intro)
@@ -316,7 +319,7 @@ class CameraActivity : AppCompatActivity() {
             caption.text = "ONE BY ONE ▸ DONE\n${t.size}: $names\nAsk about any of them to point again."
             if (player.speak) voice.say("That is all ${t.size} I saw.")
         } else {
-            caption.text = "ONE BY ONE ▸ STOPPED\nTap ONE BY ONE to start again."
+            caption.text = "ONE BY ONE ▸ STOPPED\nTap ☰ ONE BY ONE to start again."
         }
     }
 
@@ -352,7 +355,7 @@ class CameraActivity : AppCompatActivity() {
             override fun onClosed(reason: String) { runOnUiThread { stopLive(); caption.text = "Live ended: $reason" } }
         })
         live = session
-        liveButton.text = "STOP"
+        liveButton.text = "Stop"; liveButton.glyph = Glyph.STOP
         session.connect()
         io.start { session.sendAudio(it) }
         val pacer = FramePacer()
@@ -374,7 +377,7 @@ class CameraActivity : AppCompatActivity() {
         liveLoop?.cancel(); liveLoop = null
         live?.close(); live = null
         audio?.stop(); audio = null
-        if (::liveButton.isInitialized) liveButton.text = "LIVE"
+        if (::liveButton.isInitialized) { liveButton.text = "Live"; liveButton.glyph = Glyph.LIVE }
     }
 
     // ---- layout ---------------------------------------------------------------------------------------
@@ -386,10 +389,10 @@ class CameraActivity : AppCompatActivity() {
         marks = MarkView(this)
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         root.addView(marks, FrameLayout.LayoutParams(-1, -1))
-        caption = Hud.label(TextView(this), sizeSp = 15f).apply {
+        caption = Hud.label(HudTextView(this), sizeSp = 15f).apply {
             setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
             background = Hud.PanelDrawable(this@CameraActivity)
-            text = "TUC ▸ CAMERA\nAsk: \"Where is the…?\" or tap ONE BY ONE and I point at everything in turn."; maxLines = 6
+            text = "TUC ▸ CAMERA\nAsk: \"Where is the…?\" or tap ☰ ONE BY ONE and I point at everything in turn."; maxLines = 6
         }
         root.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins((12 * d).toInt(), (36 * d).toInt(), (12 * d).toInt(), 0) })
 
@@ -400,47 +403,50 @@ class CameraActivity : AppCompatActivity() {
             background = Hud.PanelDrawable(this@CameraActivity)
             visibility = View.GONE
         }
-        tourBar.addView(hudButton("◀ BACK") { player.previous() })
-        pauseButton = hudButton("❚❚") { pauseButton.text = if (player.togglePause()) "❚❚" else "▶" }
-        tourBar.addView(pauseButton)
-        tourBar.addView(hudButton("NEXT ▶") { player.next() })
-        muteButton = hudButton("♪ ON") {
+        fun control(v: View) = tourBar.addView(v, LinearLayout.LayoutParams(0, -2, 1f))
+        control(HudKit.dial(this, Glyph.BACK, "Back") { player.previous() })
+        pauseButton = HudKit.dial(this, Glyph.PAUSE, "Pause") { pauseButton.glyph = if (player.togglePause()) Glyph.PAUSE else Glyph.PLAY }
+        control(pauseButton)
+        control(HudKit.dial(this, Glyph.NEXT, "Next") { player.next() })
+        muteButton = HudKit.dial(this, Glyph.SOUND, "Sound") {
             val muted = muteButton.tag != true
-            muteButton.tag = muted; muteButton.text = if (muted) "♪ OFF" else "♪ ON"
+            muteButton.tag = muted; muteButton.glyph = if (muted) Glyph.MUTE else Glyph.SOUND
             player.speak = !muted
             if (muted) voice.stop()
         }
-        tourBar.addView(muteButton)
-        tourBar.addView(hudButton("■ STOP") { player.stop() })
+        control(muteButton)
+        control(HudKit.dial(this, Glyph.STOP, "Stop", accent = Hud.AMBER) { player.stop() })
         bottom.addView(tourBar, LinearLayout.LayoutParams(-1, -2))
 
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setPadding((8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
             background = Hud.PanelDrawable(this@CameraActivity, deep = true)
-            gravity = Gravity.CENTER_VERTICAL
+        }
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chips.addView(HudKit.chip(this, "One by one", Glyph.LIST) { startTour() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * d).toInt() })
+        liveButton = HudKit.chip(this, "Live", Glyph.LIVE) { toggleLive() }
+        chips.addView(liveButton)
+        panel.addView(chips)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, (8 * d).toInt(), 0, 0)
         }
         input = EditText(this).apply {
             Hud.label(this, sizeSp = 15f)
             hint = "Where is the…? / One by one"; setHintTextColor(Hud.TEXT_DIM); imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true
-            background = GradientDrawable().apply { setColor(Color.argb(120, 0, 20, 32)); setStroke((1 * d).toInt(), Hud.CYAN_SOFT); cornerRadius = 22 * d }
+            background = HudKit.field(this@CameraActivity)
             setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
             setOnEditorActionListener { v, _, _ -> ask(v.text.toString()); v.text = ""; true }
         }
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(hudButton("MIC") { voice.listen(onError = { caption.text = it }) { ask(it, spoken = true) } })
-        bar.addView(hudButton("➤") { ask(input.text.toString()); input.setText("") })
-        bar.addView(hudButton("ONE BY ONE") { startTour() })
-        liveButton = hudButton("LIVE") { toggleLive() }
-        bar.addView(liveButton)
-        bottom.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        bar.addView(HudKit.dial(this, Glyph.MIC, "Speak") { voice.listen(onError = { caption.text = it }) { ask(it, spoken = true) } },
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = (6 * d).toInt() })
+        bar.addView(HudKit.dial(this, Glyph.SEND, "Send") { ask(input.text.toString()); input.setText("") },
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = (4 * d).toInt() })
+        panel.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        bottom.addView(panel, LinearLayout.LayoutParams(-1, -2))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         return root
-    }
-
-    private fun hudButton(t: String, onClick: () -> Unit) = Button(this).apply {
-        text = t; isAllCaps = false; typeface = Hud.MONO; setTextColor(Hud.CYAN); textSize = 14f
-        background = null; minWidth = 0; minimumWidth = 0; setPadding(22, 0, 22, 0)
-        setOnClickListener { onClick() }
     }
 
     private fun Rect.scale(k: Float) = Rect(x * k, y * k, w * k, h * k)
