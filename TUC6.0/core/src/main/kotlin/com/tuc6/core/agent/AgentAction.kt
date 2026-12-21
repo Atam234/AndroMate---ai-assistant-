@@ -52,13 +52,15 @@ sealed class AgentAction {
     data object Done : AgentAction()
     /** The agent needs the user to choose or do something (log in, pick one): [AgentStep.say] is the question. */
     data object Ask : AgentAction()
+    /** The model wants the screenshot before it decides (a step sent as text only). */
+    data object Look : AgentAction()
 
     /** The action name as the model writes it, for logs and the history sent back. */
     val verb: String get() = when (this) {
         is Tap -> "tap"; is LongPress -> "long_press"; is Type -> "type"; is Scroll -> "scroll"
         Back -> "back"; Home -> "home"; Recents -> "recents"; Notifications -> "notifications"
         is OpenApp -> "open_app"; is OpenUrl -> "open_url"; is Setting -> "setting"
-        is Brightness -> "brightness"; is Volume -> "volume"; is Wait -> "wait"; is Point -> "point"; Done -> "done"; Ask -> "ask"
+        is Brightness -> "brightness"; is Volume -> "volume"; is Wait -> "wait"; is Point -> "point"; Done -> "done"; Ask -> "ask"; Look -> "look"
     }
 }
 
@@ -90,10 +92,37 @@ object AgentParser {
             "point", "show", "point_at", "highlight" -> AgentAction.Point(target(obj, space, frame) ?: missing(verb))
             "done", "finish", "answer" -> AgentAction.Done
             "ask", "ask_user" -> AgentAction.Ask
+            "look", "screenshot", "see" -> AgentAction.Look
             else -> throw IllegalArgumentException("unknown action \"$verb\"")
         }
         return AgentStep(action, say, risky)
     }
+
+    /**
+     * One action, or a planned run as a JSON array. Actions after the first must not aim at an
+     * element of this screen (it will have changed); the run is cut at the first one that does.
+     */
+    fun parseMany(reply: String, space: CoordSpace, frame: Frame): List<AgentStep> {
+        val arrayAt = reply.indexOf('[')
+        val objectAt = reply.indexOf('{')
+        if (arrayAt < 0 || (objectAt in 0 until arrayAt)) return listOf(parse(reply, space, frame))
+        val array = runCatching { JsonTools.json.parseToJsonElement(reply.substring(arrayAt, reply.lastIndexOf(']') + 1)) as? kotlinx.serialization.json.JsonArray }.getOrNull()
+            ?: return listOf(parse(reply, space, frame))
+        val steps = array.filterIsInstance<JsonObject>().take(MAX_RUN).map { parse(it.toString(), space, frame) }
+        if (steps.isEmpty()) throw IllegalArgumentException("empty action list")
+        val rest = steps.drop(1).takeWhile { it.action.followUp() }
+        return listOf(steps.first()) + rest
+    }
+
+    /** Safe to do after the first action without a new look: needs no element of the old screen. */
+    private fun AgentAction.followUp() = when (this) {
+        is AgentAction.Type -> target == null
+        is AgentAction.Scroll, AgentAction.Back, AgentAction.Home, is AgentAction.Wait, is AgentAction.OpenApp,
+        is AgentAction.Setting, is AgentAction.Brightness, is AgentAction.Volume -> true
+        else -> false
+    }
+
+    private const val MAX_RUN = 3
 
     private fun missing(verb: String): Nothing = throw IllegalArgumentException("\"$verb\" is missing its target")
 

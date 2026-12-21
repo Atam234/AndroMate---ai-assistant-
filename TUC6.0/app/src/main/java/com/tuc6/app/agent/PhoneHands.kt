@@ -48,7 +48,7 @@ class PhoneHands(private val service: AccessibilityService) {
         is AgentAction.Brightness -> brightness(a.percent)
         is AgentAction.Volume -> volume(a.percent)
         is AgentAction.Wait -> { Thread.sleep(a.seconds * 1000L); "waited" }
-        AgentAction.Done, AgentAction.Ask, is AgentAction.Point -> "ok"
+        AgentAction.Done, AgentAction.Ask, AgentAction.Look, is AgentAction.Point -> "ok"
     }
 
     // ---- touch --------------------------------------------------------------------------------
@@ -143,7 +143,6 @@ class PhoneHands(private val service: AccessibilityService) {
             ?: return "no installed app is called \"$name\"; installed apps include: " + apps.map { it.first }.sorted().take(60).joinToString(", ")
         val intent = pm.getLaunchIntentForPackage(hit.second) ?: return "\"${hit.first}\" cannot be opened"
         start(intent)
-        Thread.sleep(900)
         return "opened ${hit.first}"
     }
 
@@ -172,7 +171,6 @@ class PhoneHands(private val service: AccessibilityService) {
             Toggle.LOCATION -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
         }
         start(Intent(panel))
-        Thread.sleep(900)
         return "Shizuku is off, so I opened the ${t.name.lowercase()} settings instead; now tap its switch on this screen"
     }
 
@@ -184,7 +182,6 @@ class PhoneHands(private val service: AccessibilityService) {
             return "brightness set to $percent%"
         }
         start(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-        Thread.sleep(900)
         return "opened display settings; drag the brightness slider"
     }
 

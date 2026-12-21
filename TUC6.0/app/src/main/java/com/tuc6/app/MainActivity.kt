@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var shizukuState: TextView
     private lateinit var wakeState: TextView
     private lateinit var sayReply: CheckBox
+    private lateinit var contactsButton: TextView
     private val sensitivityButtons = mutableListOf<Pair<com.tuc6.core.wake.WakeSensitivity, TextView>>()
     private lateinit var crashState: TextView
     private lateinit var batteryButton: TextView
@@ -127,6 +128,9 @@ class MainActivity : AppCompatActivity() {
             b.text = if (chosen) "● ${level.label}" else level.label
         }
         wakeState.setTextColor(if (wake && ear != null && err.isBlank()) Hud.CYAN else if (wake) Hud.AMBER else Hud.TEXT_DIM)
+        val people = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        contactsButton.text = if (people) "✓ Puwede na ang \"tawagan si…\" at \"i-text si…\"" else "Payagan ang contacts at pagtawag ▸"
+        contactsButton.setTextColor(if (people) Hud.TEXT_DIM else Hud.AMBER)
         crashState.text = if (s.lastCrash.isBlank()) "" else "Huling error ni TUC: ${s.lastCrash}"
         crashState.visibility = if (s.lastCrash.isBlank()) View.GONE else View.VISIBLE
         shizukuState.text = when {
@@ -207,6 +211,10 @@ class MainActivity : AppCompatActivity() {
             wakeSwitch = hudButton("▶ Buhayin") { toggleWake() }.also { c.addView(it) }
             wakeState = note("").also { c.addView(it) }
             picoKey = field(c, "Picovoice AccessKey (opsyonal, hindi na kailangan)", s.picovoiceKey, secret = true)
+            c.addView(note("AGAD, WALANG AI: flashlight, volume, music, liwanag, alarm, timer, oras, baterya, screenshot, buksan ang app, YouTube, Google, daan papunta sa isang lugar, \"tawagan si Mama\", \"i-text si Ben: pauwi na ako\". Ang mas mahaba, ang agent ang gagawa."))
+            contactsButton = hudButton("Payagan ang contacts at pagtawag ▸", accent = Hud.TEXT_DIM) {
+                requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 4)
+            }.also { c.addView(it) }
             crashState = note("").also { it.setTextColor(Hud.AMBER); c.addView(it) }
             shizukuState = note("").also { c.addView(it) }
             shizukuButton = hudButton("Shizuku") {

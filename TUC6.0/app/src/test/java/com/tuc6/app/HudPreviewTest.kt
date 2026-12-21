@@ -191,6 +191,22 @@ class HudPreviewTest {
         return b
     }
 
+    /** While the AI thinks: the sweep lights each control it passes. Then one target, locked, the rest dimmed. */
+    @Test fun scanThenLock() {
+        val scanShot = screen()
+        val rows = (0 until 8).map { Rect(40f, 440f + it * 230f, 1150f, 160f) } + Rect(920f, 2510f, 180f, 70f) + Rect(1080f, 205f, 90f, 90f)
+        MarkView(ctx).apply { scan(rows, MarkView.Mapping.IDENTITY) }.also { Thread.sleep(700); render(it, Canvas(scanShot), w, h) }
+        save(scanShot, "hud-scan.png")
+        val lockShot = screen()
+        val marks = MarkView(ctx).apply {
+            lifetimeMs = 60_000
+            show(listOf(PlacedMark(MarkShape.ARROW, Rect(920f, 2510f, 180f, 70f), "Bluetooth: i-tap para i-on", Certainty.CONFIRMED)))
+        }
+        Thread.sleep(1600)
+        render(marks, Canvas(lockShot), w, h)
+        save(lockShot, "hud-lock.png")
+    }
+
     private fun renderWrap(v: View, c: Canvas) {
         v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST))
         v.layout(0, 0, w, v.measuredHeight)

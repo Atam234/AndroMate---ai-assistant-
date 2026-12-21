@@ -39,6 +39,7 @@ import com.tuc6.core.agent.AgentStep
 import com.tuc6.core.agent.RiskPolicy
 import com.tuc6.core.agent.Router
 import com.tuc6.core.agent.Target
+import com.tuc6.core.agent.Settle
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.lesson.LessonRunner
 import com.tuc6.core.model.Certainty
@@ -47,6 +48,7 @@ import com.tuc6.core.model.FrameSource
 import com.tuc6.core.model.MarkShape
 import com.tuc6.core.model.PlacedMark
 import com.tuc6.core.model.Rect
+import com.tuc6.core.snap.Follow
 import com.tuc6.core.vision.FramePacer
 import com.tuc6.core.vision.ImageBudget
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -105,6 +107,11 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private val answers = mutableListOf<Pair<List<PlacedMark>, Captured>>()
     private var lesson: LessonRunner? = null
     private var refreshJob: Job? = null
+    private var followJob: Job? = null
+    /** Set by scroll and content events: the follower looks again only when the screen moved. */
+    @Volatile private var screenMoved = false
+    /** The scale of the marks now on screen (frame pixels per screen pixel). */
+    private var shownK = 1f
     private var lastRefresh = 0L
     private var live: GeminiLive? = null
     private var liveMsg: TextView? = null
@@ -112,6 +119,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private var liveLoop: Job? = null
     private lateinit var agentBar: AgentBar
     private val hands by lazy { PhoneHands(this) }
+    private val quickHands by lazy { com.tuc6.app.agent.QuickHands(this, hands) }
     private var agentCancel: AtomicBoolean? = null
     /** An order the agent paused on to ask the user something; the next chat message answers it. */
     private var pendingGoal: String? = null
@@ -178,8 +186,10 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         if (player.running) TourIntent.command(said)?.let { chat.add(ChatPanel.Who.USER, said); player.command(it); return }
         // "Isa-isahin mo ang nasa screen": point at everything, one by one (never an order for the agent).
         if (TourIntent.asksForTour(said)) { screenTour(said, spoken); return }
-        val mode = Router.route(said)
         val pending = pendingGoal
+        // Flashlight, volume, alarm, "tawagan si Mama", "buksan ang YouTube": done at once, no AI.
+        if (pending == null && agentCancel == null && lesson == null) com.tuc6.core.agent.QuickCommand.parse(said)?.let { quick(it, said, spoken); return }
+        val mode = Router.route(said)
         when {
             pending != null && mode == Router.Mode.DO -> runAgent(pending, spoken, answer = said)
             mode == Router.Mode.DO -> runAgent(said, spoken)
@@ -214,6 +224,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                 val quick = quickFromTree(question, brain)
                 val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
                 last = cap
+                // The HUD at work while the AI thinks: a sweep runs down the screen, lighting each control it passes.
+                marks.scan(cap.frame.elements.filter { it.kind != com.tuc6.core.model.UiElement.Kind.OCR_WORD }.map { it.bounds }, mappingFor(cap.k))
                 // In frame pixels: the tree's quick arrow, or one found now among the words read off the pixels.
                 val quickMarks = quick?.marks?.map { it.copy(rect = it.rect.scaledBy(cap.k)) }
                     ?: brain.quickPoint(question, cap.frame)?.marks?.also { show(it, cap) }
@@ -256,6 +268,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                     if (spoken || tuc.settings.speak) voice.say(text)
                 }
             } finally {
+                marks.stopScan()
                 bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
             }
         }
@@ -395,6 +408,44 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         askByVoice()
     }
 
+    // ---- quick commands: done at once, no screenshot, no AI --------------------------------------
+
+    private fun quick(cmd: com.tuc6.core.agent.QuickCommand, said: String, spoken: Boolean) {
+        job?.cancel()
+        chat.add(ChatPanel.Who.USER, said)
+        chat.close()
+        val name = tuc.settings.wakeName.uppercase()
+        job = scope.launch {
+            bubble.state = Bubble.State.THINKING
+            val shot = cmd is com.tuc6.core.agent.QuickCommand.Global && cmd.action == com.tuc6.core.agent.QuickCommand.GlobalAction.SCREENSHOT
+            if (shot) { root.visibility = View.INVISIBLE; bubble.hide(); delay(250) } // not in the picture
+            val out = withContext(Dispatchers.IO) {
+                runCatching { quickHands.run(cmd) }.getOrElse { com.tuc6.app.agent.QuickHands.Outcome.Done("Hindi ko nagawa: ${it.message}") }
+            }
+            if (shot) { delay(700); root.visibility = View.VISIBLE; bubble.show() }
+            bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
+            when (out) {
+                is com.tuc6.app.agent.QuickHands.Outcome.Done -> quickDone(name, out.say, spoken)
+                is com.tuc6.app.agent.QuickHands.Outcome.Agent -> runAgent(said, spoken)
+                is com.tuc6.app.agent.QuickHands.Outcome.Confirm -> {
+                    if (spoken) voice.say(out.question)
+                    agentBar.show()
+                    agentBar.ask("⚠ KUMPIRMAHIN", out.question) { yes ->
+                        agentBar.dismiss()
+                        if (!yes) { quickDone(name, "Sige, hindi ko itinuloy.", spoken); return@ask }
+                        scope.launch { quickDone(name, withContext(Dispatchers.IO) { runCatching { out.go() }.getOrElse { "Hindi ko nagawa: ${it.message}" } }, spoken) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun quickDone(name: String, say: String, spoken: Boolean) {
+        chat.add(ChatPanel.Who.TUC, "⚡ $say")
+        status("$name ▸ ⚡ TAPOS AGAD", say)
+        if (spoken || tuc.settings.speak) voice.say(say)
+    }
+
     // ---- the agent: does what you order --------------------------------------------------------------
 
     /** [answer]: the user's reply to the question the agent stopped on. */
@@ -469,15 +520,30 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
             try { capture(hide = true, live = false).also { cap = it; last = it }.frame } finally { agentBar.hideForAWhile(false) }
         }
 
+        /** The accessibility tree only, scaled like the last look: no screenshot, no flicker, a few ms. */
+        override fun glance(): Frame {
+            val c = cap ?: return look()
+            val (nodes, pkg) = ScreenEyes.elements(this@TucAccessibilityService)
+            return Frame(FrameSource.SCREEN, c.frame.width, c.frame.height, null, nodes.map { it.copy(bounds = it.bounds.scale(c.k)) }, pkg)
+        }
+
         override fun perform(action: AgentAction, frame: Frame): String {
             val c = cap ?: error("no screen yet")
-            target(action, frame)?.let { r -> onMain { show(listOf(PlacedMark(MarkShape.ARROW, r, doing.take(40), Certainty.CONFIRMED)), c) }; Thread.sleep(450) }
+            target(action, frame)?.let { r -> onMain { show(listOf(PlacedMark(MarkShape.ARROW, r, doing.take(40), Certainty.CONFIRMED)), c) }; Thread.sleep(260) }
             if (cancel.get()) return "stopped"
             onMain { agentBar.hideForAWhile(true); bubble.hide(); marks.clear() }
+            val before = Settle.signature(ScreenEyes.elements(this@TucAccessibilityService).first)
             try {
                 return hands.perform(action, frame, c.k)
             } finally {
-                Thread.sleep(if (action is AgentAction.Wait) 0 else 700) // let the app react before the next look
+                // Look again the moment the screen has reacted and stopped moving (nus-companion's
+                // settle), not after a fixed nap: quick screens are quick, slow pages are waited for.
+                // Opening an app or a settings screen can take a second to show anything: wait longer for that.
+                val opens = action is AgentAction.OpenApp || action is AgentAction.OpenUrl || action is AgentAction.Setting || action is AgentAction.Brightness
+                if (action !is AgentAction.Wait) Settle.Watcher(
+                    grab = { Settle.signature(ScreenEyes.elements(this@TucAccessibilityService).first) },
+                    capMs = if (opens) 3000 else 1500, giveUpMs = if (opens) 1500 else 500,
+                ).waitAfter(before, stale = { cancel.get() })
                 onMain { agentBar.hideForAWhile(false); bubble.show() }
             }
         }
@@ -572,6 +638,11 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.packageName?.toString() != packageName) when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> tappedMark(event)
+            AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> screenMoved = true
+        }
         val runner = lesson ?: return
         val cap = last ?: return
         when (event.eventType) {
@@ -682,10 +753,77 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private fun showScreen(list: List<PlacedMark>) = show(list, 1f)
 
     private fun show(list: List<PlacedMark>, k: Float, forever: Boolean = false) {
-        val loc = IntArray(2).also { root.getLocationOnScreen(it) }
         marks.lifetimeMs = if (forever) 10 * 60_000L else tuc.settings.markSeconds * 1000L
-        marks.show(list, MarkView.Mapping(1f / k, -loc[0].toFloat(), -loc[1].toFloat()))
+        marks.show(list, mappingFor(k))
+        shownK = k
+        follow(k)
     }
+
+    /** Frame pixels (k per screen pixel) to the overlay's own pixels. */
+    private fun mappingFor(k: Float): MarkView.Mapping {
+        val loc = IntArray(2).also { root.getLocationOnScreen(it) }
+        return MarkView.Mapping(1f / k, -loc[0].toFloat(), -loc[1].toFloat())
+    }
+
+    // ---- following: bigarrow's Follower and ClickWatcher -------------------------------------------
+
+    /**
+     * Keeps every mark on its control while the page scrolls or moves: each mark is tied to the named
+     * control under it and found again by name after the screen moves. Marks on pixels only move with
+     * the rest of the page. Once none of the controls can be found for a while (scrolled away, another
+     * app came up), the marks go.
+     */
+    private fun follow(k: Float) {
+        followJob?.cancel()
+        var shown = marks.current
+        if (shown.isEmpty() || marks.touring) return
+        followJob = scope.launch {
+            val first = treeNow() ?: return@launch
+            var anchors = shown.map { Follow.anchor(it.rect.scaledBy(1f / k), first) }
+            if (anchors.all { it == null }) return@launch
+            var lostAt = 0L
+            screenMoved = false
+            while (isActive && marks.current === shown) {
+                delay(FOLLOW_MS)
+                if (!screenMoved) continue
+                screenMoved = false
+                val now = treeNow() ?: continue
+                if (marks.current !== shown) break
+                val found = anchors.map { a -> a?.let { Follow.find(it, now) } }
+                val shifts = anchors.indices.mapNotNull { i -> found[i]?.let { Follow.shift(anchors[i]!!.rect, it) } }
+                val common = Follow.median(shifts)
+                if (common == null) {
+                    if (lostAt == 0L) lostAt = System.currentTimeMillis()
+                    if (System.currentTimeMillis() - lostAt > LOST_MS) { marks.clear(); break }
+                    screenMoved = true // keep looking until it comes back or the time is up
+                    continue
+                }
+                lostAt = 0L
+                if (shifts.all { it.first == 0f && it.second == 0f }) continue
+                val each = anchors.indices.map { i -> found[i]?.let { Follow.shift(anchors[i]!!.rect, it) } ?: common }
+                anchors = anchors.mapIndexed { i, a -> a?.copy(rect = found[i] ?: a.rect.moved(common)) }
+                val moved = shown.mapIndexed { i, m -> m.copy(rect = m.rect.moved(each[i], k), to = m.to?.moved(each[i], k)) }
+                marks.update(moved, mappingFor(k))
+                shown = marks.current
+            }
+        }
+    }
+
+    private suspend fun treeNow(): List<com.tuc6.core.model.UiElement>? =
+        withContext(Dispatchers.Default) { runCatching { ScreenEyes.elements(this@TucAccessibilityService).first }.getOrNull() }
+
+    /** The human tapped what TUC pointed at: a check flashes and the marks go (the arrow did its job). */
+    private fun tappedMark(event: AccessibilityEvent) {
+        if (!::marks.isInitialized || marks.touring) return
+        val shown = marks.current.ifEmpty { return }
+        val b = ARect().also { r -> event.source?.getBoundsInScreen(r) }
+        if (b.isEmpty) return
+        val tap = Rect(b.left.toFloat(), b.top.toFloat(), b.width().toFloat(), b.height().toFloat())
+        val i = Follow.tapped(tap, shown.map { it.rect.scaledBy(1f / shownK) })
+        if (i >= 0) marks.confirmTap(i)
+    }
+
+    private fun Rect.moved(d: Pair<Float, Float>, k: Float = 1f) = Rect(x + d.first * k, y + d.second * k, w, h)
 
     /** The HUD caption at the bottom of the screen: a readout line and the message. */
     private fun status(head: String, s: String) {
@@ -736,6 +874,10 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
         private val SKIP = setOf("next", "susunod", "laktaw", "skip", "sunod")
         private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na")
+
+        /** How often the follower may look again while the screen moves, and how long a gone target is waited for. */
+        private const val FOLLOW_MS = 250L
+        private const val LOST_MS = 1800L
 
         private const val LIVE_SYSTEM = "You are TUC, a friendly guide who can see the user's phone screen and point at things on it. " +
             "Speak briefly, like a friend beside them, in the language they use (often Filipino/Tagalog or Taglish). " +

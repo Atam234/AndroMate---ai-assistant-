@@ -59,6 +59,8 @@ class MarkView(context: Context) : View(context) {
     private val clearer = Runnable { clear() }
 
     fun show(newMarks: List<PlacedMark>, map: Mapping = Mapping.IDENTITY) {
+        scanRects = emptyList()
+        tapped = -1
         marks = newMarks
         mapping = map
         tourFocus = -1
@@ -87,10 +89,51 @@ class MarkView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** Move existing marks (camera tracking) without replaying the lock-on. */
+    /** Move existing marks (camera tracking, or following a scrolled screen) without replaying the lock-on. */
     fun update(newMarks: List<PlacedMark>, map: Mapping) { marks = newMarks; mapping = map; invalidate() }
 
-    fun clear() { marks = emptyList(); tourFocus = -1; ticker.cancel(); removeCallbacks(clearer); invalidate() }
+    /** The marks now on screen, in frame pixels (for following them). */
+    val current: List<PlacedMark> get() = marks
+
+    /** An "isa-isahin" tour is on: its marks move only with the tour. */
+    val touring: Boolean get() = tourFocus >= 0
+
+    fun clear() { marks = emptyList(); scanRects = emptyList(); tapped = -1; tourFocus = -1; ticker.cancel(); removeCallbacks(clearer); invalidate() }
+
+    // ---- scanning: the HUD at work while TUC thinks ----------------------------------------------
+
+    private var scanRects: List<Rect> = emptyList()
+    private var scanAt = 0L
+
+    /**
+     * Shown the moment a question is asked, until the answer's marks arrive: a sweep runs down the
+     * screen again and again, and each control lights up as the sweep passes it. [rects] are the
+     * controls in frame pixels. Ends by itself after [SCAN_LIMIT_MS].
+     */
+    fun scan(rects: List<Rect>, map: Mapping) {
+        if (marks.isNotEmpty()) return
+        scanRects = rects.ifEmpty { listOf(Rect(0f, 0f, 1f, 1f)) }
+        mapping = map
+        scanAt = System.currentTimeMillis(); now = scanAt
+        removeCallbacks(clearer)
+        postDelayed(clearer, SCAN_LIMIT_MS)
+        if (!ticker.isStarted) ticker.start()
+    }
+
+    fun stopScan() { if (marks.isEmpty() && scanRects.isNotEmpty()) clear() else scanRects = emptyList() }
+
+    // ---- the user tapped what TUC pointed at ---------------------------------------------------------
+
+    private var tapped = -1
+    private var tappedAt = 0L
+
+    /** Mark [i] was tapped: it flashes a check, everything fades, and the marks are gone. */
+    fun confirmTap(i: Int) {
+        if (i !in marks.indices || tapped >= 0) return
+        tapped = i; tappedAt = System.currentTimeMillis()
+        removeCallbacks(clearer)
+        postDelayed(clearer, TAP_FADE_MS)
+    }
 
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); ticker.cancel() }
 
@@ -102,12 +145,15 @@ class MarkView(context: Context) : View(context) {
     private val fade: Float get() = ((lifetimeMs / 1000f - t) / 0.5f).coerceIn(0f, 1f)
 
     override fun onDraw(canvas: Canvas) {
-        if (marks.isEmpty()) return
         now = System.currentTimeMillis()
+        if (marks.isEmpty()) { if (scanRects.isNotEmpty()) drawScan(canvas); return }
         val screen = Rect(0f, 0f, width.toFloat(), height.toFloat())
         if (tourFocus >= 0) { drawTour(canvas, screen); return }
-        drawSweep(canvas)
         val targets = marks.map { mapping.rect(it.rect) }
+        if (tapped >= 0) { drawTapped(canvas, targets); return }
+        spotlight(canvas, targets)
+        drawSweep(canvas)
+        targets.forEach { converge(canvas, it, screen) }
         // Many things, or two side by side: rings and name panels would pile up, so each gets
         // corner brackets, its number and a small name tag instead.
         if (crowded(targets)) { drawMany(canvas, targets, screen); return }
@@ -228,6 +274,86 @@ class MarkView(context: Context) : View(context) {
     }
 
     // ---- pieces -------------------------------------------------------------------------------------
+
+    /** The rest of the screen dims, the targets stay clear: the eye goes straight to them. */
+    private fun spotlight(canvas: Canvas, targets: List<Rect>) {
+        val a = (105 * lock * fade).toInt()
+        if (a <= 0) return
+        val hole = Path().apply {
+            fillType = Path.FillType.EVEN_ODD
+            addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
+            for (r in targets) {
+                if (isLarge(r)) addRoundRect(RectF(r.x - 10f * d, r.y - 10f * d, r.right + 10f * d, r.bottom + 10f * d), 10f * d, 10f * d, Path.Direction.CW)
+                else addCircle(r.center.x, r.center.y, radiusOf(r) + 6f * d, Path.Direction.CW)
+            }
+        }
+        fill.color = Color.argb(a, 0, 6, 14)
+        canvas.drawPath(hole, fill)
+    }
+
+    /** At lock-on, four corner brackets close in from the edges of the screen onto the target. */
+    private fun converge(canvas: Canvas, r: Rect, screen: Rect) {
+        val p = (t / 0.45f).coerceIn(0f, 1f)
+        if (p >= 1f) return
+        val e = ease(p)
+        fun lerp(a: Float, b: Float) = a + (b - a) * e
+        val pad = 14f * d
+        val box = RectF(lerp(screen.x + pad, r.x - 6f * d), lerp(screen.y + pad, r.y - 6f * d), lerp(screen.right - pad, r.right + 6f * d), lerp(screen.bottom - pad, r.bottom + 6f * d))
+        val len = 26f * d * (1f - 0.4f * e)
+        glow.pathEffect = null; glow.strokeWidth = 2f * d; setGlow(Hud.CYAN, (230 * (1f - p * 0.6f)).toInt())
+        corners(canvas, box, len)
+    }
+
+    private fun corners(canvas: Canvas, b: RectF, len: Float) {
+        canvas.drawLine(b.left, b.top, b.left + len, b.top, glow); canvas.drawLine(b.left, b.top, b.left, b.top + len, glow)
+        canvas.drawLine(b.right, b.top, b.right - len, b.top, glow); canvas.drawLine(b.right, b.top, b.right, b.top + len, glow)
+        canvas.drawLine(b.left, b.bottom, b.left + len, b.bottom, glow); canvas.drawLine(b.left, b.bottom, b.left, b.bottom - len, glow)
+        canvas.drawLine(b.right, b.bottom, b.right - len, b.bottom, glow); canvas.drawLine(b.right, b.bottom, b.right, b.bottom - len, glow)
+    }
+
+    /** While TUC thinks: a repeating sweep, controls lighting up as it passes, and a readout. */
+    private fun drawScan(canvas: Canvas) {
+        val st = (now - scanAt) / 1000f
+        val cycle = 1.5f
+        val p = (st % cycle) / cycle
+        val y = height * p
+        val band = 120f * d
+        sweep.shader = LinearGradient(0f, y - band, 0f, y, Color.TRANSPARENT, Color.argb(55, 0, 229, 255), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, y - band, width.toFloat(), y, sweep)
+        glow.pathEffect = null; glow.strokeWidth = 1.5f * d
+        glow.color = Hud.CYAN; glow.alpha = 190; glow.setShadowLayer(7f * d, 0f, 0f, Hud.CYAN)
+        canvas.drawLine(0f, y, width.toFloat(), y, glow)
+        // Each control glows for a moment after the sweep line has passed over it.
+        var lit = 0
+        for (fr in scanRects) {
+            val r = mapping.rect(fr)
+            val since = (y - r.center.y) / height
+            if (since < 0f || since > 0.25f) continue
+            lit++
+            val a = (200 * (1f - since / 0.25f)).toInt()
+            glow.strokeWidth = 1.3f * d; glow.alpha = a; glow.setShadowLayer(4f * d, 0f, 0f, Hud.CYAN)
+            corners(canvas, RectF(r.x - 3f * d, r.y - 3f * d, r.right + 3f * d, r.bottom + 3f * d), min(12f * d, min(r.w, r.h) / 2f + 3f * d))
+        }
+        // The readout, top left, with a blinking dot.
+        head.color = Hud.CYAN; head.alpha = 230
+        val dot = if (((st * 2).toInt() % 2) == 0) "●" else "○"
+        canvas.drawText("$dot TUC ▸ SCANNING · ${scanRects.size} OBJ · %03d".format(((st * 37) % 1000).toInt()), 16f * d, 34f * d, head)
+    }
+
+    /** The user tapped the target: a check and a widening ring, then everything fades away. */
+    private fun drawTapped(canvas: Canvas, targets: List<Rect>) {
+        val r = targets.getOrNull(tapped) ?: return
+        val p = ((now - tappedAt) / TAP_FADE_MS.toFloat()).coerceIn(0f, 1f)
+        val a = (255 * (1f - p)).toInt()
+        glow.pathEffect = null; glow.strokeWidth = 2.5f * d
+        glow.color = Hud.CYAN; glow.alpha = a; glow.setShadowLayer(9f * d, 0f, 0f, Hud.CYAN)
+        val rad = radiusOf(r) * (1f + p * 1.2f)
+        canvas.drawCircle(r.center.x, r.center.y, rad, glow)
+        val c = r.center; val k = radiusOf(r) * 0.45f
+        val tick = Path().apply { moveTo(c.x - k, c.y); lineTo(c.x - k * 0.25f, c.y + k * 0.7f); lineTo(c.x + k, c.y - k * 0.7f) }
+        glow.strokeWidth = 4f * d
+        canvas.drawPath(tick, glow)
+    }
 
     /** One cyan band sweeping down the screen as the HUD comes up. */
     private fun drawSweep(canvas: Canvas) {
@@ -417,6 +543,8 @@ class MarkView(context: Context) : View(context) {
     private fun ease(x: Float) = 1f - (1f - x) * (1f - x) * (1f - x)
 
     companion object {
+        private const val SCAN_LIMIT_MS = 25_000L
+        private const val TAP_FADE_MS = 650L
         const val TOUR_LIFETIME_MS = 60 * 60_000L
     }
 }

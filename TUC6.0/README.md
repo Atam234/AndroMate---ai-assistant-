@@ -65,6 +65,17 @@ The listener (`wake/WakeEar.kt`) runs inside the accessibility service, so it st
 notification service is optional and never restarted in the background. If TUC ever crashes, the app
 shows the last error under the wake switch.
 
+**Instant commands** (`core/agent/QuickCommand.kt`, `app/agent/QuickHands.kt`, after AndroMate's
+direct actions): a plain order that Android can do in one call never waits for the AI or a screenshot.
+Torch (*"i-on ang flashlight"*), volume up/down/mute/percent, play/pause/next/previous, brightness,
+home/back/recents/notifications/quick settings/screenshot/lock, open an app by name, battery, time and
+date (in Filipino), alarm (*"alarm 6:30"*), timer (*"timer 5 minutes"*), call or text a contact by name
+(*"tawagan si Mama"*: family words match the phone's contacts, 09… numbers are made international for
+WhatsApp), WhatsApp, YouTube and web search, directions (*"directions to SM North"*), and the camera.
+A call is confirmed first; a text or WhatsApp message is filled in and the human presses send; a switch
+without Shizuku goes to the agent. Questions (*paano, saan, ituro*) and orders with a second part go
+on to the pointer or the agent.
+
 **Routing.** The wake name is dropped, then the first telling word decides: *ituro / ipakita / saan /
 ano / paano / where / show...* → point (nothing is tapped); *buksan / i-on / tawagan / open / play...* →
 the agent. An order that ends in "show me" (*"buksan ang Settings at ituro ang Wi-Fi"*) ends with the
@@ -74,8 +85,15 @@ any screenshot or AI call.
 
 **Actions** (`core/agent/AgentAction.kt`): `tap`, `long_press`, `type`, `scroll`, `back`, `home`, `recents`,
 `notifications`, `open_app`, `open_url`, `setting` (wifi, bluetooth, mobile_data, airplane, dnd, rotation,
-location), `brightness`, `volume`, `wait`, `done`, `ask`. One JSON object per model reply, targets by
-element number. Taps and typing go through Accessibility gestures and `ACTION_SET_TEXT`.
+location), `brightness`, `volume`, `wait`, `look`, `done`, `ask`. Targets go by element number. Taps and
+typing go through Accessibility gestures and `ACTION_SET_TEXT`.
+
+**Speed** (`core/agent/AgentLoop.kt`, `Settle.kt`): a model reply may be a short plan, a JSON array of up to
+three actions (*tap the search box, type, press enter*); only the first may aim at an element, and each
+one after it still passes the safety check. A screen full of named controls goes to the model as text
+only, with no screenshot, until the model answers `look` or a step fails or changes nothing. After each
+action TUC does not sleep a fixed time: it watches the accessibility tree (after Nus settle.js) and goes
+on as soon as the new screen holds still, or after half a second when nothing changed.
 
 **Shizuku.** With [Shizuku](https://shizuku.rikka.app/) running and TUC allowed, switches and
 brightness are flipped directly through the ADB shell; without it TUC opens the right settings panel and
@@ -121,6 +139,14 @@ question ──► capture ──► quick point ──► brain (any LLM) ─�
    drawn on a guess.
 7. **Overlay** (`overlay/MarkView.kt`, `core/overlay/ArrowLayout.kt`): click-through window; the sign is
    placed where it fits, the shaft bows away from the edges; every mark removes itself after a few seconds.
+   While the AI thinks, a scan sweeps down the screen and lights each control it passes. The answer's
+   brackets fly in from the screen edges and lock on, and the rest of the screen dims around the target.
+8. **Follow and let go** (`core/snap/Follow.kt`, after bigarrow's Follower and ClickWatcher): each mark is
+   tied to the named control under it. When the page scrolls the mark is found again by name and moves
+   with it (marks on pixels only move with the page). When the target is gone for about 2 s, the marks go.
+   Tapping what TUC points at flashes a check and clears the marks.
+
+<p><img src="docs/hud-scan.png" width="240"> <img src="docs/hud-lock.png" width="240"></p>
 
 Every AI call (`core/llm/Hedge.kt`, after Nus hedge.js) is tried once more on a busy server or a dropped
 connection, and gets a twin when it has not answered in 15 s. A used-up quota (429), a bad key or an
@@ -131,8 +157,8 @@ think (8192 output tokens), and an empty Gemini answer says why instead of passi
 
 | Repository | What TUC6.0 takes |
 |---|---|
-| big-arrow-on-the-screen | Arrow geometry (sign placement over 8 directions × reaches, bowed quadratic shaft, head), click-through overlay that never steals focus, every mark ends by itself |
-| nus-companion | Find-before-asking (find.js: fuzzy word match, a letter off, words needed 1-2 all / more 60%, up to 3 places), hedged and retried calls (hedge.js), mark tags and their rules (a mark must land on what the OS reports, "about here" for guesses, never underline a guess, max marks/area), quick-point thresholds (0.85 / 0.35), irreversible and sensitive word lists, change hash (6 of 256 bits), normalized ↔ pixel mapping |
+| big-arrow-on-the-screen | Arrow geometry (sign placement over 8 directions × reaches, bowed quadratic shaft, head), click-through overlay that never steals focus, every mark ends by itself, following the target as it moves (Follower) and letting go when it is clicked (ClickWatcher) |
+| nus-companion | Find-before-asking (find.js: fuzzy word match, a letter off, words needed 1-2 all / more 60%, up to 3 places), hedged and retried calls (hedge.js), mark tags and their rules (a mark must land on what the OS reports, "about here" for guesses, never underline a guess, max marks/area), quick-point thresholds (0.85 / 0.35), irreversible and sensitive word lists, change hash (6 of 256 bits), normalized ↔ pixel mapping, waiting for the screen to settle after an action instead of a fixed sleep (settle.js) |
 | tutorial_overlay | Lessons: steps with target, *why* and self-completing conditions (tap, change, text); numbered element list for the model (`inspect`); OCR fallback for apps with no labels |
 | UGround | Grounding prompt (verbatim), `(x, y)` in 0–1000, temperature 0, planner + grounder split; vLLM preset |
 | xiaomi-lens-0 | `<bbox>[x1,y1,x2,y2]</bbox>` 0–1000 parsing; boxes inside `<think>` ignored |
@@ -141,7 +167,7 @@ think (8192 output tokens), and an empty Gemini answer says why instead of passi
 | live-multimodal-voice-agent (LiveLens) | Frame budget for live mode: 768 px JPEG, quality 0.6, 1 fps (parameters only, no code; see notices) |
 | vision-demo (LiveKit) | Frame pacing: 1 fps while the user speaks, 0.3 fps otherwise, 1024 px max |
 | DeepCamera | Detect locally, let the LLM name: an on-device COCO detector (EfficientDet-Lite2 on MediaPipe, in DeepCamera's YOLO role) as anchors, AI boxes snapped onto detections, marks tracked across frames, and a tour of the detections alone when there is no AI |
-| AndroMate | Multi-provider OpenAI-compatible brain with presets (OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM), on-device speech-to-text and text-to-speech |
+| AndroMate | Multi-provider OpenAI-compatible brain with presets (OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM), on-device speech-to-text and text-to-speech, the instant phone commands (torch, volume, media keys, alarms, timers, battery, time, calls and texts to contacts by name, WhatsApp, YouTube, web search, directions, camera) |
 
 ## Build
 

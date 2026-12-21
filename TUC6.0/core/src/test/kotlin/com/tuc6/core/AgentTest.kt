@@ -101,7 +101,9 @@ class AgentTest {
 
     private class FakeBrain(private val replies: List<String>) : HttpTransport {
         var i = 0
+        val bodies = mutableListOf<String>()
         override fun post(url: String, headers: Map<String, String>, body: String): String {
+            bodies += body
             val text = replies[minOf(i++, replies.lastIndex)].replace("\"", "\\\"")
             return """{"choices":[{"message":{"content":"$text"}}]}"""
         }
@@ -129,6 +131,45 @@ class AgentTest {
         val shy = ScriptPhone(screen, yes = false)
         val r2 = AgentLoop(client("""{"action":"tap","id":2,"say":"Ipapadala"}"""), shy).run("send it")
         assertFalse(r2.ok); assertEquals(1, shy.asked); assertTrue(shy.done.isEmpty())
+    }
+
+    @Test fun aPlannedRunDoesSeveralActionsForOneAnswer() {
+        val phone = ScriptPhone(screen, yes = true)
+        val brain = FakeBrain(listOf(
+            // The third aims at an element of the old screen, so the run stops before it.
+            """[{"action":"tap","id":1,"say":"Search"},{"action":"type","text":"lofi","enter":true},{"action":"tap","id":2}]""",
+            """{"action":"done","say":"Hinanap ko na"}""",
+        ))
+        val r = AgentLoop(LlmClient(ProviderConfig(ProviderKind.OPENAI_COMPATIBLE, "http://x/v1", "k", "m"), brain), phone).run("hanapin ang lofi")
+        assertTrue(r.ok)
+        assertEquals(listOf(AgentAction.Tap(Target.Element(1)), AgentAction.Type(null, "lofi", true)), phone.done)
+        assertEquals(2, brain.bodies.size)
+    }
+
+    @Test fun aScreenFullOfNamedControlsGoesAsTextUntilTheModelAsksToLook() {
+        val rich = Frame(FrameSource.SCREEN, 1000, 2000, ByteArray(16),
+            (1..10).map { UiElement(it, "Item $it", "Button", Rect(50f, it * 150f, 900f, 100f), clickable = true) }, "com.example")
+        val phone = object : AgentPhone {
+            val done = mutableListOf<AgentAction>()
+            override fun look() = rich
+            override fun glance() = Frame(FrameSource.SCREEN, 1000, 2000, null, rich.elements, "com.example")
+            override fun perform(action: AgentAction, frame: Frame): String { done += action; return "ok" }
+            override fun confirm(step: AgentStep, reason: String) = true
+            override fun report(event: AgentEvent) {}
+            override val abilities = ""
+        }
+        val brain = FakeBrain(listOf(
+            """{"action":"tap","id":3}""",
+            """{"action":"look"}""",
+            """{"action":"done","say":"Tapos"}""",
+        ))
+        val r = AgentLoop(LlmClient(ProviderConfig(ProviderKind.OPENAI_COMPATIBLE, "http://x/v1", "k", "m"), brain), phone).run("buksan ang item 3")
+        assertTrue(r.ok)
+        assertTrue("image_url" in brain.bodies[0], "the first look has the picture")
+        assertFalse("image_url" in brain.bodies[1], "then text only")
+        assertTrue("No screenshot this step" in brain.bodies[1])
+        assertTrue("image_url" in brain.bodies[2], "the model asked to look")
+        assertEquals(listOf<AgentAction>(AgentAction.Tap(Target.Element(3))), phone.done)
     }
 
     @Test fun pointEndsTheOrderWithoutTouching() {
