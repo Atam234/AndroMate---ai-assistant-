@@ -638,7 +638,18 @@ class TucAccessibilityService : AccessibilityService() {
         if (tuc.settings.speak) voice.say("${step.title}. ${step.why}")
     }
 
+    private val keyCatcher = KeyCatcher(this)
+
+    /** "Sign in with Google": the arrow on AI Studio's button TUC could not press itself. */
+    internal fun pointForSignIn(b: ARect, label: String) {
+        showScreen(listOf(PlacedMark(MarkShape.ARROW, Rect(b.left.toFloat(), b.top.toFloat(), b.width().toFloat(), b.height().toFloat()), label, Certainty.CONFIRMED)))
+        status("TUC ▸ SIGN IN", label)
+    }
+
+    internal fun later(ms: Long, block: () -> Unit) { scope.launch { delay(ms); block() } }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        runCatching { keyCatcher.onEvent(event) }
         if (event.packageName?.toString() != packageName) when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> tappedMark(event)
             AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
@@ -829,7 +840,7 @@ class TucAccessibilityService : AccessibilityService() {
     private fun Rect.moved(d: Pair<Float, Float>, k: Float = 1f) = Rect(x + d.first * k, y + d.second * k, w, h)
 
     /** The HUD caption at the bottom of the screen: a readout line and the message. */
-    private fun status(head: String, s: String) {
+    internal fun status(head: String, s: String) {
         if (chat.isOpen) { chat.setStatus(head); return }
         caption.text = "$head\n$s"
         caption.visibility = if (s.isBlank()) View.GONE else View.VISIBLE

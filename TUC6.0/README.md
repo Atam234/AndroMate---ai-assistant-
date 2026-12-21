@@ -49,15 +49,20 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 - **Lessons** — "Teach me step by step": numbered steps with a *why*, each one completes by itself
   when you tap the target, the screen changes, or the expected words appear.
 - **Gemini brain, sign in with Google** (`brain/GoogleLink.kt`, `core/llm/GeminiModels.kt`) — on first
-  run the chat shows one button, **Sign in with Google**: pick the Google account on the phone, Google
-  AI Studio opens as that account, tap *Create API key* and copy it, and come back. TUC takes the key
-  from the clipboard (and clears it), reads the list of models the key can call, picks the newest stable
+  run the chat shows one button, **Sign in with Google**: pick the Google account on the phone and Google
+  AI Studio opens as that account. With TUC on in Accessibility, TUC finishes there by itself
+  (`access/KeyCatcher.kt`, decisions in `core/llm/StudioPage.kt`): it reads a key shown on the screen,
+  or taps a key's copy button and comes back, or with no key yet taps *Create API key* and *Create key*,
+  and points with the HUD arrow at whatever it cannot press. Without Accessibility, copy a key there and
+  come back. TUC takes the key from the clipboard (and clears it), reads the list of models the key can call, picks the newest stable
   Gemini Flash (or Pro, if asked for), tests it, and uses the same key for Live. Every few days it reads
   the list again and moves on when Google retires a model. Gemini 3 and newer are asked with a low
   thinking level and their own temperature, so the arrow comes quickly.
   Why a key and not only the login: Google lets an app call Gemini with a person's Google login (OAuth)
   only when the app's publisher has registered it in a Google Cloud project; TUC has no such
-  publisher, so it uses the free key Google AI Studio makes for the person's own account.
+  publisher, so it uses the free key Google AI Studio makes for the person's own account. Apps that log
+  in "without a key" by borrowing another Google app's OAuth credentials (Gemini CLI, Antigravity) to
+  reach a private Google endpoint are not copied: Google's terms allow it to suspend the account for that.
 - **Other brains** — under ⚙ ▸ Advanced: Claude, OpenAI, OpenRouter, Groq, Ollama/LM Studio on your
   LAN, or vLLM. Optional second model as a **grounder** (UGround) for pixel-precise points.
 

@@ -241,7 +241,7 @@ class MainActivity : AppCompatActivity() {
             c.addView(note("Jarvis thinks with Google Gemini, on your own Google account. Free to start; Google gives each account a daily free amount."))
             googleState = note("").also { c.addView(it) }
             googleButton = hudButton("Sign in with Google", Glyph.PERSON) { save(); link.start() }.also { c.addView(it) }
-            c.addView(note("1  Pick your Google account.\n2  Google AI Studio opens as that account: tap \"Create API key\", then copy it.\n3  Come back to TUC. It takes the key, picks the newest Gemini, tests it and clears the clipboard."))
+            c.addView(note("1  Pick your Google account.\n2  Google AI Studio opens as that account. With TUC on in Accessibility (step 2), TUC copies your key there by itself (or makes one) and comes back. Without it: tap the copy button next to a key, then come back.\n3  TUC picks the newest Gemini, tests it and clears the clipboard. Done."))
             c.addView(hudButton("Paste the key", Glyph.KEY, solid = false) { link.pasteFromClipboard() })
             smartBox = HudKit.check(CheckBox(this)).apply {
                 text = "Smartest Gemini (Pro): points better, but slower and with a smaller free amount"

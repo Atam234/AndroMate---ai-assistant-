@@ -64,8 +64,10 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
 
     private fun openStudio(email: String?) {
         s.googleAccount = email.orEmpty()
+        s.googleCaughtKey = ""
+        s.googleFrom = activity.javaClass.name
         s.googleSignInAt = System.currentTimeMillis()
-        away = true
+        away = false // set when AI Studio covers TUC (onLeave), so a focus change before that is not a "return"
         val url = Uri.parse(STUDIO + (email?.let { "?authuser=" + Uri.encode(it) } ?: ""))
         val colors = CustomTabColorSchemeParams.Builder().setToolbarColor(Hud.GLASS_DEEP).build()
         try {
@@ -73,8 +75,9 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
         } catch (_: ActivityNotFoundException) {
             runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, url)) }
         }
-        Toast.makeText(activity, "Tap \"Create API key\", copy it, and come back to TUC.", Toast.LENGTH_LONG).show()
-        onStatus(Status(null, "⟳ Waiting for Google AI Studio: tap \"Create API key\", copy it, then come back here."))
+        val auto = com.tuc6.app.access.TucAccessibilityService.instance != null
+        Toast.makeText(activity, if (auto) "TUC gets the key for you. Just wait." else "Tap the copy button next to a key (or \"Create API key\"), then come back to TUC.", Toast.LENGTH_LONG).show()
+        onStatus(Status(null, if (auto) "⟳ TUC is getting your Gemini key from Google AI Studio…" else "⟳ Waiting for Google AI Studio: copy a key there, then come back here."))
     }
 
     /** From onStop: TUC went to the background while waiting for the key. */
@@ -84,9 +87,12 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
     fun onFocus() {
         if (!away || !waiting()) return
         away = false
-        val key = clipboardKey()
+        val caught = s.googleCaughtKey.takeIf { it.isNotBlank() }?.also { s.googleCaughtKey = "" }
+        val key = caught ?: clipboardKey()
         if (key == null) {
-            onStatus(Status(false, "No key copied yet. In Google AI Studio tap \"Create API key\", then the copy button, and come back. Or tap \"Paste the key\"."))
+            val auto = com.tuc6.app.access.TucAccessibilityService.instance != null
+            onStatus(Status(false, if (auto) "The key did not come through. Tap \"Sign in with Google\" again and wait on the AI Studio page: TUC copies the key and comes back by itself."
+                else "No key copied yet. In Google AI Studio tap the copy button next to a key (or \"Create API key\" first), then come back. Turn on TUC in Accessibility (step 2) and TUC does this for you."))
             return
         }
         connect(key)

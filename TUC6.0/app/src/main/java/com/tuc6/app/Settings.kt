@@ -41,6 +41,16 @@ class Settings(context: Context) {
         get() = p.getLong("google.signInAt", 0L)
         set(v) = p.edit().putLong("google.signInAt", v).commit().let { }
 
+    /** A key TUC read off AI Studio's screen itself, waiting for the app to take it. */
+    var googleCaughtKey: String
+        get() = p.getString("google.caught", "")!!
+        set(v) = p.edit().putString("google.caught", v).commit().let { }
+
+    /** The screen that started the sign-in, brought back when the key is in hand. */
+    var googleFrom: String
+        get() = p.getString("google.from", "")!!
+        set(v) = p.edit().putString("google.from", v).apply()
+
     /** Gemini is the brain and has a key. */
     val geminiReady: Boolean get() = brain.let { it.kind == ProviderKind.GEMINI && it.apiKey.isNotBlank() }
 

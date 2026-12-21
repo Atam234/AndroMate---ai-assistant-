@@ -103,7 +103,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
         })
         googleNote = Hud.label(HudTextView(context), sizeSp = 12.5f, color = Hud.TEXT_DIM).apply {
-            text = "Pick your account. Google AI Studio opens: tap \"Create API key\" and copy it, then come back. TUC does the rest."
+            text = "Pick your account. Google AI Studio opens and TUC gets your key there by itself, then comes back. (Without TUC on in Accessibility: tap the copy button next to a key, then come back.)"
             setPadding(0, dp(8), 0, dp(4))
         }.also { addView(it) }
         addView(HudKit.chip(context, "Paste the key", Glyph.KEY) { link.pasteFromClipboard() })
