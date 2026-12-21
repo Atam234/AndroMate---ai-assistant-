@@ -1,0 +1,162 @@
+package com.tuc6.app.chat
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The one conversation with Jarvis, whoever adds to it: the chat screen in the app, the wake word
+ * in any other app, the agent's progress. Kept on the phone (the last 300 messages) so it is still
+ * there when the app opens again. Every change is told to the listeners on the main thread.
+ */
+class ChatLog(private val ctx: Context) {
+    enum class Who { USER, TUC, SYSTEM }
+    enum class State { IDLE, LISTENING, THINKING, ACTING, LIVE }
+
+    inner class Msg internal constructor(val id: Long, val who: Who, text: String, val time: Long) {
+        var text: String = text
+            set(v) { field = v; changed(this) }
+        /** Tapping the message points at its marks again (an index into the service's answers). */
+        var replay: Int? = null
+            internal set
+        /** A yes/no question: the screen shows OO / HINDI under it until answered. */
+        var question: ((Boolean) -> Unit)? = null
+            internal set
+        var answered: Boolean? = null
+            internal set
+        fun append(s: String) { text += s }
+    }
+
+    fun interface Listener {
+        /** [m] changed or was added; null: everything changed (cleared, loaded) or only the state did. */
+        fun onChat(m: Msg?)
+    }
+
+    private val list = mutableListOf<Msg>()
+    private val listeners = CopyOnWriteArrayList<Listener>()
+    private val main = Handler(Looper.getMainLooper())
+    private val file = File(ctx.filesDir, "chat.json")
+    private var nextId = 1L
+
+    val messages: List<Msg> get() = synchronized(list) { list.toList() }
+
+    var state = State.IDLE
+        set(v) { if (field != v) { field = v; tell(null) } }
+    var status = ""
+        private set
+    var live = false
+        private set
+
+    init { load() }
+
+    fun listen(l: Listener) { listeners += l }
+    fun unlisten(l: Listener) { listeners -= l }
+
+    fun add(who: Who, text: String): Msg {
+        val m = Msg(nextId++, who, text, System.currentTimeMillis())
+        synchronized(list) { list += m; while (list.size > MAX) list.removeAt(0) }
+        tell(m)
+        return m
+    }
+
+    fun setReplay(m: Msg, index: Int) { m.replay = index; tell(m) }
+
+    /** A question with yes/no buttons; [onAnswer] runs once, on the main thread. */
+    fun ask(text: String, onAnswer: (Boolean) -> Unit): Msg = add(Who.TUC, text).also { it.question = onAnswer; tell(it) }
+
+    fun answer(m: Msg, yes: Boolean) {
+        val cb = m.question ?: return
+        m.question = null; m.answered = yes
+        tell(m)
+        cb(yes)
+    }
+
+    fun setStatus(s: String) { status = s; tell(null) }
+    fun setLive(on: Boolean) { live = on; tell(null) }
+
+    fun clear() {
+        synchronized(list) { list.clear() }
+        tell(null)
+    }
+
+    /** The last turns (question → answer) for a follow-up like "e yung isa pa?". */
+    fun history(max: Int = 6): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        val all = messages
+        for (i in all.indices) if (all[i].who == Who.USER) {
+            val a = all.drop(i + 1).firstOrNull { it.who != Who.SYSTEM } ?: continue
+            if (a.who == Who.TUC && !a.text.startsWith("⟳")) out += all[i].text to a.text
+        }
+        return out.takeLast(max)
+    }
+
+    // ---- the chat screen ---------------------------------------------------------------------------
+
+    @Volatile var visible = false
+        private set
+    private var screen: WeakReference<Activity>? = null
+    /** When the chat last stepped aside for the app behind it (to look at it or act on it). */
+    @Volatile var leftAt = 0L
+        private set
+    /** Text to put in the input box (an example, a follow-up). */
+    var draft: String? = null
+
+    fun attach(a: Activity) { screen = WeakReference(a); visible = true }
+    fun detach(a: Activity) { if (screen?.get() === a) visible = false }
+
+    val isOpen: Boolean get() = visible
+
+    /** Steps aside (the app goes to the background) so TUC can see and point at the app behind. */
+    fun close(): Boolean {
+        val a = screen?.get() ?: return false
+        if (!visible) return false
+        leftAt = SystemClock.uptimeMillis()
+        main.post { a.moveTaskToBack(true) }
+        visible = false
+        return true
+    }
+
+    /** Brings the chat screen up (from anywhere). */
+    fun open() {
+        runCatching {
+            ctx.startActivity(Intent(ctx, ChatActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        }
+    }
+
+    // ---- on the phone ------------------------------------------------------------------------------
+
+    private val saver = Runnable { save() }
+
+    private fun tell(m: Msg?) {
+        if (Looper.myLooper() == Looper.getMainLooper()) listeners.forEach { it.onChat(m) } else main.post { listeners.forEach { it.onChat(m) } }
+        main.removeCallbacks(saver); main.postDelayed(saver, 1500)
+    }
+
+    private fun changed(m: Msg) = tell(m)
+
+    private fun save() {
+        val arr = JSONArray()
+        for (m in messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("w", m.who.name).put("t", m.text).put("at", m.time))
+        Thread { runCatching { file.writeText(arr.toString()) } }.start()
+    }
+
+    private fun load() {
+        val arr = runCatching { JSONArray(file.readText()) }.getOrNull() ?: return
+        synchronized(list) {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at"))
+            }
+        }
+    }
+
+    companion object { private const val MAX = 300 }
+}

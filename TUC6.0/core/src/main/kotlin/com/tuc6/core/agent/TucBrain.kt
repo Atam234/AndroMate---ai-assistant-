@@ -103,6 +103,15 @@ class TucBrain(
         return a.copy(marks = quick, speech = a.speech.ifBlank { "Ito po ang ${quick.first().label}." })
     }
 
+    /**
+     * The chat inside the app: an answer in words, no screen and no marks, like any LLM chat.
+     * [about] tells the model what this phone and TUC can do, so it can say how to ask for it.
+     */
+    fun chat(question: String, history: List<Pair<String, String>> = emptyList(), about: String = ""): String {
+        val reply = brain.ask(VisionRequest(Prompts.chat(language, about), Prompts.chatTurns(question, history), null, 0, 0))
+        return GroundingParser.speakable(reply).ifBlank { reply.trim() }
+    }
+
     /** Checks the key and model with a text-only call; returns the model's short reply. */
     fun ping(): String = brain.ask(VisionRequest("", "Reply with exactly: OK", null, 0, 0)).trim()
 

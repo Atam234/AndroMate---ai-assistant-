@@ -9,8 +9,9 @@ import android.view.View
 import android.view.WindowManager
 import androidx.test.core.app.ApplicationProvider
 import com.tuc6.app.overlay.AgentBar
-import com.tuc6.app.overlay.Bubble
-import com.tuc6.app.overlay.ChatPanel
+import com.tuc6.app.chat.ChatActivity
+import com.tuc6.app.chat.ChatLog
+import org.robolectric.Robolectric
 import com.tuc6.app.overlay.MarkView
 import com.tuc6.core.model.Certainty
 import com.tuc6.core.model.MarkShape
@@ -51,27 +52,34 @@ class HudPreviewTest {
         }
         Thread.sleep(1600)
         render(marks, c, w, h)
-        val bubble = Bubble(ctx, ctx.getSystemService(WindowManager::class.java), {}, {}).apply { unread = true }
-        c.save(); c.translate(w - 132f + 33f, h * 0.42f); render(bubble.preview, c, 132, 132); c.restore()
         save(shot, "hud-marks.png")
     }
 
-    @Test fun chatOpen() {
-        val shot = screen()
-        val c = Canvas(shot)
-        val chat = ChatPanel(ctx, ctx.getSystemService(WindowManager::class.java), object : ChatPanel.Actions {
-            override fun onSend(text: String, teach: Boolean) {}
-            override fun onMic() {}
-            override fun onLive() {}
-            override fun onReplay(index: Int) {}
-            override fun onMinimize() {}
-        })
-        chat.add(ChatPanel.Who.USER, "Saan ko ipe-pair ang earbuds ko?")
-        chat.add(ChatPanel.Who.TUC, "Buksan ang Bluetooth, tapos i-tap ang \"Pair new device\".\n\n↗ i-tap para ituro ulit")
-        chat.add(ChatPanel.Who.SYSTEM, "HAKBANG 1/3 ▸ Buksan ang Bluetooth")
-        val ph = (h * 0.52f).toInt()
-        c.save(); c.translate(0f, (h - ph).toFloat()); render(chat.view, c, w, ph); c.restore()
-        save(shot, "hud-chat.png")
+    /** The chat inside the app: a conversation, and the welcome screen of a new chat. */
+    @Test fun chatInTheApp() {
+        val log = ctx.tuc.chat
+        log.clear()
+        log.add(ChatLog.Who.USER, "Ano ang magandang ulam ngayong gabi?")
+        log.add(ChatLog.Who.TUC, "Subukan mo ang **adobong manok**: madali at kasya sa kanin.\n- Manok, toyo, suka, bawang, paminta\n- Pakuluan nang 30 minuto, saka patuyuin ang sarsa")
+        log.add(ChatLog.Who.USER, "i-on ang dark mode")
+        log.add(ChatLog.Who.TUC, "⚡ Dark mode: naka-on na.")
+        log.add(ChatLog.Who.USER, "isara lahat ng apps")
+        log.add(ChatLog.Who.TUC, "⚡ Isinara ko ang mga app sa background.")
+        log.add(ChatLog.Who.USER, "i-restart ang phone")
+        log.ask("⚠ Talagang i-restart ko ang phone?") {}
+        save(activityShot(), "app-chat.png")
+        log.clear()
+        save(activityShot(), "app-welcome.png")
+    }
+
+    private fun activityShot(): Bitmap {
+        val a = Robolectric.buildActivity(ChatActivity::class.java).setup().get()
+        Thread.sleep(300)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        render(a.window.decorView, Canvas(b), w, h)
+        a.finish()
+        return b
     }
 
     @Test fun agentWorkingAndAsking() {
@@ -86,8 +94,6 @@ class HudPreviewTest {
         render(marks, c, w, h)
         val bar = AgentBar(ctx, wm) {}.apply { step("JARVIS ▸ HAKBANG 3", "Ino-on ang Bluetooth") }
         c.save(); c.translate(0f, 102f); renderWrap(bar.view, c); c.restore()
-        val bubble = Bubble(ctx, wm, {}, {}).apply { state = Bubble.State.ACTING }
-        c.save(); c.translate(w - 132f + 33f, h * 0.42f); render(bubble.preview, c, 132, 132); c.restore()
         save(shot, "hud-agent.png")
 
         val ask = screen()

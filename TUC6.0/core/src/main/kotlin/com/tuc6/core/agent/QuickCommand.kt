@@ -33,6 +33,16 @@ sealed class QuickCommand {
     data class WebSearch(val query: String) : QuickCommand()
     data class Navigate(val place: String) : QuickCommand()
     data object Photo : QuickCommand()
+    /** Closes an app for real (Shizuku or root: force stop). */
+    data class ForceStop(val app: String) : QuickCommand()
+    /** Ends every app in the background (Shizuku or root). */
+    data object CloseAll : QuickCommand()
+    /** Frees the cache space of every app (Shizuku or root). */
+    data object ClearCache : QuickCommand()
+    /** Restarts ([restart]) or turns off the phone; always confirmed first. */
+    data class Power(val restart: Boolean) : QuickCommand()
+    /** Reads the notifications aloud, or clears them ([clear]). */
+    data class Notifications(val clear: Boolean) : QuickCommand()
 
     enum class Change { UP, DOWN, SET, MUTE, UNMUTE }
     enum class MediaKey { PLAY, PAUSE, NEXT, PREVIOUS }
@@ -48,8 +58,8 @@ sealed class QuickCommand {
             info(t)?.let { return it }
             navigate(t)?.let { return it }
             if (isQuestion(t) || hasSecondPart(t)) return null
-            return torch(t) ?: volume(t) ?: media(t) ?: brightness(t) ?: switch(t) ?: global(t) ?: alarm(t)
-                ?: timer(t) ?: call(t) ?: youtube(t) ?: search(t) ?: photo(t) ?: openApp(t)
+            return torch(t) ?: volume(t) ?: media(t) ?: brightness(t) ?: switch(t) ?: power(t) ?: system(t) ?: global(t) ?: alarm(t)
+                ?: timer(t) ?: call(t) ?: youtube(t) ?: search(t) ?: photo(t) ?: forceStop(t) ?: openApp(t)
         }
 
         // ---- the words -------------------------------------------------------------------------
@@ -129,12 +139,39 @@ sealed class QuickCommand {
             Regex("^(do not disturb|dnd|huwag istorbohin)$").matches(o) -> Toggle.DND
             Regex("^(auto-?rotate|rotation|auto rotate|ikot ng screen)$").matches(o) -> Toggle.ROTATION
             Regex("^(location|gps|lokasyon)$").matches(o) -> Toggle.LOCATION
+            Regex("^(dark mode|dark theme|night mode|dark|madilim na tema)$").matches(o) -> Toggle.DARK_MODE
+            Regex("^(battery saver|power saving( mode)?|power saver|low power mode|pang-tipid ng baterya|tipid baterya|battery saving( mode)?)$").matches(o) -> Toggle.BATTERY_SAVER
+            Regex("^(nfc)$").matches(o) -> Toggle.NFC
+            Regex("^(auto-?brightness|auto brightness|adaptive brightness)$").matches(o) -> Toggle.AUTO_BRIGHTNESS
             else -> null
         }
         private fun switch(t: String): QuickCommand? {
             obj(t, ON)?.let { o -> toggleOf(o)?.let { return Switch(it, true) } }
             obj(t, OFF)?.let { o -> toggleOf(o)?.let { return Switch(it, false) } }
             return null
+        }
+
+        private val PHONE = "(phone|cellphone|cp|selpon|telepono|device)"
+        private fun power(t: String): QuickCommand? = when {
+            Regex("^(i-restart|irestart|restart|i-reboot|ireboot|reboot)( mo)?( ang| the| my| yung)? ?$PHONE?$").matches(t) -> Power(true)
+            Regex("^(patayin|i-shutdown|ishutdown|shutdown|shut down|power off|turn off|i-off|off)( mo)?( ang| the| my| yung)? $PHONE$|^(i-shutdown|shutdown|shut down|power off)$").matches(t) -> Power(false)
+            else -> null
+        }
+
+        private fun system(t: String): QuickCommand? = when {
+            Regex("^(isara|sara|close|i-close|patayin|kill|i-kill|force stop|i-force stop)( mo)?( ang)? (lahat ng|all|ang lahat ng|lahat ng mga|all the|all of the|mga) (apps?|application|applications|nakabukas na app|bukas na app)( na nakabukas| sa background| in the background)?$").matches(t) ||
+                Regex("^(linisin|i-clear|clear|i-boost|boost|i-free|free up|palayain)( ang| the| yung)? (ram|memory|memorya)$").matches(t) -> CloseAll
+            Regex("^(linisin|i-clear|clear|burahin|alisin|i-delete|delete)( ang| the| lahat ng| all| yung)? (mga )?(cache|caches|junk|basura)( files?)?( ng phone| ng mga app)?$").matches(t) -> ClearCache
+            else -> null
+        }
+
+        private fun forceStop(t: String): QuickCommand? {
+            val m = Regex("^(force stop|i-force stop|force-stop|force close|isara|sara|close|i-close|patayin|ihinto|kill|i-kill|quit|exit)( mo)?( ang| the| yung| ung)? (.+?)( app)?$").find(t) ?: return null
+            val name = m.groupValues[4].trim()
+            // "patayin ang ilaw sa sala": a place in the sentence means a thing in the house, not an app.
+            if (name.isBlank() || name.split(' ').size > 3 || NOT_APPS.matches(name) || toggleOf(name) != null || TORCH.matches(name) || " $name ".contains(" sa ") ||
+                Regex("^($PHONE|music|musika|kanta|tugtog|video|alarm|timer|ilaw|pinto|bintana|tv|aircon|electric fan|ito|iyan)$").matches(name)) return null
+            return ForceStop(name)
         }
 
         private fun global(t: String): QuickCommand? = when {
@@ -148,7 +185,12 @@ sealed class QuickCommand {
             else -> null
         }
 
+        private val NOTIFS = "(mga )?(notifications?|notifs?|notipikasyon)"
         private fun info(t: String): QuickCommand? = when {
+            Regex("^(basahin|read|i-read|check|tingnan|ano|anong|ano ang|ano yung|ipakita)( mo)?( ang| my| the| yung)? $NOTIFS( ko)?( ngayon)?$").matches(t) ||
+                Regex("^(may|meron|merong|mayroon) ?(ba)? ?(bago|bagong|new)? ?(message|mensahe|text|notification|notif|chat)s?( ba)?( ako)?$").matches(t) ||
+                Regex("^(any )?(new )?(messages|notifications)$").matches(t) -> Notifications(false)
+            Regex("^(linisin|burahin|i-clear|clear|alisin|tanggalin|dismiss)( lahat ng| all| ang lahat ng| ang| the| yung| lahat)? $NOTIFS$").matches(t) -> Notifications(true)
             Regex("\\b(baterya|battery|batt|charge)\\b").containsMatchIn(t) &&
                 Regex("^(ilan|ilang|gaano|ano|anong|how much|what|check|tingnan|battery|baterya|batt)").containsMatchIn(t) &&
                 !Regex("\\b(saver|setting|settings|i-on|i-off|on|off)\\b").containsMatchIn(t) -> Battery

@@ -21,6 +21,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.tuc6.app.access.TucAccessibilityService
+import com.tuc6.app.agent.PowerSetup
+import com.tuc6.app.agent.Privileged
+import com.tuc6.app.agent.RootShell
 import com.tuc6.app.agent.ShizukuShell
 import com.tuc6.app.wake.WakeService
 import com.tuc6.app.camera.CameraActivity
@@ -35,8 +38,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Setup in three steps: pick an AI and paste its key (and test it), turn on TUC over your apps,
- * try it. Everything else hides under "Advanced". Settings save themselves.
+ * Settings, behind ⚙ in the chat: pick an AI and paste its key (and test it), give TUC full control
+ * through Shizuku or root, turn on TUC over your apps, the wake word. Everything else hides under
+ * "Advanced". Settings save themselves.
  */
 class MainActivity : AppCompatActivity() {
     private val s get() = tuc.settings
@@ -70,6 +74,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var batteryButton: TextView
     private val ticker = object : Runnable { override fun run() { refreshStates(); window.decorView.postDelayed(this, 700) } }
     private lateinit var shizukuButton: TextView
+    private lateinit var powerState: TextView
+    private lateinit var powerResult: TextView
+    private lateinit var rootButton: TextView
     private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refreshStates() } }
     private val presetNames = ProviderConfig.PRESETS.keys.toList()
     private val kinds = ProviderKind.entries.map { it.name }
@@ -101,7 +108,7 @@ class MainActivity : AppCompatActivity() {
         val connected = TucAccessibilityService.instance != null
         val on = connected || serviceEnabled()
         serviceState.text = when {
-            connected -> "✓ NAKA-ON — makikita mo ang maliit na TUC sa gilid ng screen."
+            connected -> "✓ NAKA-ON — nakikita at naituturo ni TUC ang screen." + if (PowerSetup.canWriteSecure(this)) " Kusa siyang babalik kapag pinatay ng Android." else ""
             on -> "⟳ NAKA-ON sa settings, kumokonekta pa… Kung matagal, i-off at i-on ulit ang TUC6.0 sa Accessibility."
             else -> "✗ NAKA-OFF — buksan, piliin ang TUC6.0, at i-on."
         }
@@ -134,18 +141,36 @@ class MainActivity : AppCompatActivity() {
         crashState.text = if (s.lastCrash.isBlank()) "" else "Huling error ni TUC: ${s.lastCrash}"
         crashState.visibility = if (s.lastCrash.isBlank()) View.GONE else View.VISIBLE
         shizukuState.text = when {
-            ShizukuShell.ready() -> "✓ Shizuku: KONEKTADO — kaya na niyang i-on/off ang Wi-Fi, Bluetooth, data at iba pa nang direkta."
+            ShizukuShell.ready() -> "✓ Shizuku: KONEKTADO"
             ShizukuShell.running() -> "○ Shizuku: tumatakbo — i-tap sa ibaba para payagan si TUC."
-            else -> "○ Shizuku: wala. Gumagana pa rin ang agent (tap, type, scroll, buksan ang app); bubuksan lang niya ang settings para sa mga switch."
+            s.useRoot -> "○ Shizuku: wala — root ang gamit."
+            else -> "○ Shizuku: wala. I-install at paganahin ito (Wireless debugging), o gamitin ang root."
         }
         shizukuState.setTextColor(if (ShizukuShell.ready()) Hud.CYAN else Hud.TEXT_DIM)
-        shizukuButton.text = if (ShizukuShell.running()) "Payagan si TUC sa Shizuku" else "Paano i-install ang Shizuku ▸"
+        shizukuButton.text = when {
+            ShizukuShell.ready() -> "✓ Pinayagan na si TUC sa Shizuku"
+            ShizukuShell.running() -> "Payagan si TUC sa Shizuku ▸"
+            else -> "Paano i-install ang Shizuku ▸"
+        }
+        rootButton.text = if (Privileged.via() == Privileged.Via.ROOT) "✓ Root: gamit" else if (s.useRoot) "Root: subukan ulit ▸" else "Gamitin ang root (kung rooted ang phone) ▸"
+        fun mark(ok: Boolean, t: String) = (if (ok) "✓ " else "○ ") + t
+        val via = Privileged.via()
+        powerState.text = listOf(
+            if (via != Privileged.Via.NONE) "⚡ LAKAS: ${via.label.uppercase()} — kontrolado ni TUC ang system" else "⚡ LAKAS: wala pang Shizuku o root",
+            mark(PowerSetup.canWriteSecure(this), "Kusang bumabalik si TUC sa Accessibility"),
+            mark(PowerSetup.notificationsAllowed(this), "Nababasa ang notifications"),
+            mark(PowerSetup.batteryFree(this), "Hindi pinapatay ng battery saver"),
+            mark(people, "Contacts at pagtawag"),
+            mark(mic, "Mikropono"),
+            mark(android.provider.Settings.System.canWrite(this), "Liwanag at ikot ng screen"),
+        ).joinToString("\n")
+        powerState.setTextColor(if (via != Privileged.Via.NONE) Hud.CYAN else Hud.AMBER)
         micState.text = if (mic) "✓ Mikropono: pinayagan (para sa boses, opsyonal)" else "○ Mikropono: hindi pa pinapayagan (opsyonal, para sa boses)"
     }
 
     private fun page(): LinearLayout {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(28), dp(16), dp(48)) }
-        col.addView(Hud.label(TextView(this), mono = true, sizeSp = 30f, color = Hud.CYAN).apply { text = "TUC6.0" })
+        col.addView(Hud.label(TextView(this), mono = true, sizeSp = 30f, color = Hud.CYAN).apply { text = "⚙ SETTINGS" })
         col.addView(Hud.label(TextView(this), sizeSp = 15f, color = Hud.TEXT_DIM).apply {
             text = "Ang AI na hindi lang sumasagot — itinuturo nito kung nasaan sa screen o sa camera."
             setPadding(0, dp(4), 0, dp(12))
@@ -158,6 +183,28 @@ class MainActivity : AppCompatActivity() {
             key = field(c, "API key", s.brain.apiKey, secret = true)
             c.addView(hudButton("Subukan ang key") { testKey() })
             keyResult = note("").also { c.addView(it) }
+        })
+
+        // Full control: Shizuku or root.
+        col.addView(card("⚡ BUONG KONTROL: SHIZUKU / ROOT") { c ->
+            c.addView(note("Sa Shizuku (o root), si TUC mismo ang mag-o-on/off ng Wi-Fi, Bluetooth, data, airplane, dark mode, battery saver, NFC, location; magsasara ng app, maglilinis ng RAM at cache, magre-restart; magta-tap at magta-type kahit naka-off ang Accessibility; at kusang ibabalik ang sarili kapag pinatay ng Android."))
+            powerState = note("").also { c.addView(it) }
+            shizukuState = note("").also { c.addView(it) }
+            shizukuButton = hudButton("Shizuku") {
+                if (ShizukuShell.running()) ShizukuShell.requestPermission()
+                else startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/guide/setup/")))
+            }.also { c.addView(it) }
+            rootButton = hudButton("Root", accent = Hud.TEXT_DIM) { useRoot() }.also { c.addView(it) }
+            c.addView(hudButton("⚡ Ibigay kay TUC ang buong kontrol") { giveAll() })
+            powerResult = note("").also { c.addView(it) }
+            c.addView(CheckBox(this).apply {
+                text = "Kusang i-on ulit si TUC kapag pinatay ng Android"
+                isChecked = s.keepOn; setTextColor(Hud.TEXT)
+                setOnCheckedChangeListener { _, on -> s.keepOn = on }
+            })
+            c.addView(hudButton("Payagan ang pagbasa ng notifications ▸", accent = Hud.TEXT_DIM) {
+                startActivity(Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            })
         })
 
         // Step 2: the pointer over other apps.
@@ -177,12 +224,8 @@ class MainActivity : AppCompatActivity() {
 
         // Step 3: use it.
         col.addView(card("3 ▸ SUBUKAN") { c ->
-            c.addView(note("Sa kahit anong app: pindutin ang maliit na TUC para mag-chat, o i-hold para magsalita."))
-            c.addView(hudButton("Buksan ang chat sa ibabaw ng screen") {
-                val svc = TucAccessibilityService.instance ?: return@hudButton toast("I-on muna si TUC (hakbang 2).")
-                save(); moveTaskToBack(true)
-                window.decorView.postDelayed({ svc.openChat() }, 600)
-            })
+            c.addView(note("Ang chat ay ang app mismo. Mula sa kahit anong app: tawagin si \"Jarvis\", o i-swipe pababa ang Quick Settings at idagdag ang tile na \"Jarvis\" para mabuksan ang chat sa isang pindot."))
+            c.addView(hudButton("◀ Bumalik sa chat") { save(); finish() })
             c.addView(hudButton("Camera mode: ituro sa totoong mundo") { save(); startActivity(Intent(this, CameraActivity::class.java)) })
         })
 
@@ -211,16 +254,11 @@ class MainActivity : AppCompatActivity() {
             wakeSwitch = hudButton("▶ Buhayin") { toggleWake() }.also { c.addView(it) }
             wakeState = note("").also { c.addView(it) }
             picoKey = field(c, "Picovoice AccessKey (opsyonal, hindi na kailangan)", s.picovoiceKey, secret = true)
-            c.addView(note("AGAD, WALANG AI: flashlight, volume, music, liwanag, alarm, timer, oras, baterya, screenshot, buksan ang app, YouTube, Google, daan papunta sa isang lugar, \"tawagan si Mama\", \"i-text si Ben: pauwi na ako\". Ang mas mahaba, ang agent ang gagawa."))
+            c.addView(note("AGAD, WALANG AI: flashlight, volume, music, liwanag, alarm, timer, oras, baterya, screenshot, buksan o isara ang app, isara lahat ng app, linisin ang cache, dark mode, battery saver, NFC, restart, basahin ang notifications, YouTube, Google, daan papunta sa isang lugar, \"tawagan si Mama\", \"i-text si Ben: pauwi na ako\". Ang mas mahaba, ang agent ang gagawa."))
             contactsButton = hudButton("Payagan ang contacts at pagtawag ▸", accent = Hud.TEXT_DIM) {
                 requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 4)
             }.also { c.addView(it) }
             crashState = note("").also { it.setTextColor(Hud.AMBER); c.addView(it) }
-            shizukuState = note("").also { c.addView(it) }
-            shizukuButton = hudButton("Shizuku") {
-                if (ShizukuShell.running()) ShizukuShell.requestPermission()
-                else startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/guide/setup/")))
-            }.also { c.addView(it) }
         })
 
         // Advanced: hidden until asked for.
@@ -288,6 +326,29 @@ class MainActivity : AppCompatActivity() {
         s.speak = speak.isChecked
         s.wakeName = wakeName.text.toString().ifBlank { "Jarvis" }
         s.picovoiceKey = picoKey.text.toString()
+    }
+
+    /** Everything through Shizuku or root, in one go. */
+    private fun giveAll() {
+        if (!Privileged.ready()) { powerResult.text = "Ikonekta muna ang Shizuku (o gamitin ang root), saka pindutin ulit."; powerResult.setTextColor(Hud.AMBER); return }
+        powerResult.text = "⟳ Ibinibigay…"; powerResult.setTextColor(Hud.TEXT_DIM)
+        lifecycleScope.launch {
+            val steps = withContext(Dispatchers.IO) { runCatching { PowerSetup.giveAll(this@MainActivity) }.getOrElse { listOf(PowerSetup.Step("Hindi nagawa: ${it.message}", false)) } }
+            powerResult.text = steps.joinToString("\n") { (if (it.ok) "✓ " else "✗ ") + it.name }
+            powerResult.setTextColor(if (steps.all { it.ok }) Hud.CYAN else Hud.AMBER)
+            refreshStates()
+        }
+    }
+
+    private fun useRoot() {
+        powerResult.text = "⟳ Tinatanong ang root… (payagan sa root manager)"; powerResult.setTextColor(Hud.TEXT_DIM)
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) { RootShell.check() }
+            s.useRoot = ok
+            powerResult.text = if (ok) "✓ Root: gumagana. Pindutin ang \"Ibigay ang buong kontrol\"." else "✗ Walang root sa phone na ito (o hindi pinayagan)."
+            powerResult.setTextColor(if (ok) Hud.CYAN else Hud.AMBER)
+            refreshStates()
+        }
     }
 
     private fun heardLine(h: String, at: Long): String {

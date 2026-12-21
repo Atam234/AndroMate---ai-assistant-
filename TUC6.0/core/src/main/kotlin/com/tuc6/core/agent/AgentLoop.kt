@@ -171,7 +171,7 @@ object AgentPrompt {
         """{"action":"back"}  {"action":"home"}  {"action":"recents"}  {"action":"notifications"}""",
         """{"action":"open_app","app":"YouTube","say":"Binubuksan ang YouTube"}   open an installed app by its name; much faster than looking for its icon.""",
         """{"action":"open_url","url":"https://...","say":"..."}""",
-        """{"action":"setting","name":"wifi","on":true,"say":"..."}   names: wifi, bluetooth, mobile_data, airplane, dnd, rotation, location.""",
+        """{"action":"setting","name":"wifi","on":true,"say":"..."}   names: wifi, bluetooth, mobile_data, airplane, dnd, rotation, location, dark_mode, battery_saver, nfc, auto_brightness.""",
         """{"action":"brightness","level":40}  {"action":"volume","level":70}   percent.""",
         """{"action":"wait","seconds":2}   when the screen is still loading.""",
         """{"action":"point","id":12,"say":"Ito ang Play Store."}   show the user where something is with an arrow, WITHOUT tapping it; this ends the order.""",

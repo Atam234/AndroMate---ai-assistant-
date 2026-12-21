@@ -3,7 +3,6 @@ package com.tuc6.app.agent
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect as ARect
 import android.media.AudioManager
@@ -108,7 +107,7 @@ class PhoneHands(private val service: AccessibilityService) {
         if (a.enter) {
             Thread.sleep(150)
             val ime = field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-            if (!ime && ShizukuShell.ready()) ShizukuShell.run(ShellCommands.key(ShellCommands.KEY_ENTER))
+            if (!ime && Privileged.ready()) Privileged.run(ShellCommands.key(ShellCommands.KEY_ENTER))
             else if (!ime) return "typed, but could not press enter; tap the search or send button"
         }
         return "typed"
@@ -133,54 +132,28 @@ class PhoneHands(private val service: AccessibilityService) {
     // ---- apps ---------------------------------------------------------------------------------
 
     private fun openApp(name: String): String {
-        val pm = service.packageManager
-        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.MATCH_ALL)
-            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-        val n = name.lowercase().trim()
-        val hit = apps.firstOrNull { it.first.lowercase() == n || it.second == n }
-            ?: apps.firstOrNull { it.first.lowercase().startsWith(n) }
-            ?: apps.firstOrNull { it.first.lowercase().contains(n) || n.contains(it.first.lowercase()) }
-            ?: return "no installed app is called \"$name\"; installed apps include: " + apps.map { it.first }.sorted().take(60).joinToString(", ")
-        val intent = pm.getLaunchIntentForPackage(hit.second) ?: return "\"${hit.first}\" cannot be opened"
+        val apps = Apps.list(service)
+        val hit = Apps.find(service, name, apps)
+            ?: return "no installed app is called \"$name\"; installed apps include: " + apps.map { it.label }.sorted().take(60).joinToString(", ")
+        val intent = service.packageManager.getLaunchIntentForPackage(hit.pkg) ?: return "\"${hit.label}\" cannot be opened"
         start(intent)
-        return "opened ${hit.first}"
+        return "opened ${hit.label}"
     }
 
     private fun start(i: Intent) = service.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     // ---- switches -----------------------------------------------------------------------------
 
-    private fun setting(t: Toggle, on: Boolean): String {
-        if (ShizukuShell.ready()) {
-            val (code, out) = ShizukuShell.run(ShellCommands.setting(t, on))
-            if (code == 0) return "${t.name.lowercase()} is now ${if (on) "on" else "off"}"
-            // Some switches need more than the shell may do on this phone: fall through to the panel.
-            if (out.isNotBlank()) android.util.Log.w("TUC", "shizuku ${t.name}: $out")
+    private fun setting(t: Toggle, on: Boolean): String = when (val r = Switches.set(service, t, on)) {
+        is Switches.Result.Done -> "${t.name.lowercase()} is now ${if (on) "on" else "off"}"
+        is Switches.Result.Screen -> {
+            start(r.screen)
+            "Shizuku/root is off, so I opened the ${t.name.lowercase()} settings instead; now tap its switch on this screen"
         }
-        if (t == Toggle.ROTATION && Settings.System.canWrite(service)) {
-            Settings.System.putInt(service.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (on) 1 else 0)
-            return "rotation is now ${if (on) "on" else "off"}"
-        }
-        val panel = when (t) {
-            Toggle.WIFI -> Settings.Panel.ACTION_WIFI
-            Toggle.MOBILE_DATA -> Settings.Panel.ACTION_INTERNET_CONNECTIVITY
-            Toggle.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
-            Toggle.AIRPLANE -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
-            Toggle.DND -> "android.settings.ZEN_MODE_SETTINGS"
-            Toggle.ROTATION -> Settings.ACTION_DISPLAY_SETTINGS
-            Toggle.LOCATION -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
-        }
-        start(Intent(panel))
-        return "Shizuku is off, so I opened the ${t.name.lowercase()} settings instead; now tap its switch on this screen"
     }
 
     private fun brightness(percent: Int): String {
-        if (ShizukuShell.ready() && ShizukuShell.run(ShellCommands.brightness(percent)).first == 0) return "brightness set to $percent%"
-        if (Settings.System.canWrite(service)) {
-            Settings.System.putInt(service.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
-            Settings.System.putInt(service.contentResolver, Settings.System.SCREEN_BRIGHTNESS, (percent * 255 + 50) / 100)
-            return "brightness set to $percent%"
-        }
+        if (Switches.brightness(service, percent)) return "brightness set to $percent%"
         start(Intent(Settings.ACTION_DISPLAY_SETTINGS))
         return "opened display settings; drag the brightness slider"
     }

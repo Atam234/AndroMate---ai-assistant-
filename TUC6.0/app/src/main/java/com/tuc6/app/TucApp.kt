@@ -9,9 +9,17 @@ class TucApp : Application() {
     lateinit var settings: Settings
         private set
 
+    /** The one conversation with Jarvis (the chat screen, the wake word, the agent). */
+    val chat by lazy { com.tuc6.app.chat.ChatLog(this) }
+    val jarvis by lazy { com.tuc6.app.chat.Jarvis(this) }
+
     override fun onCreate() {
         super.onCreate()
         settings = Settings(this)
+        com.tuc6.app.agent.Privileged.init(this)
+        // Android turned TUC off in Accessibility (a crash, battery saving, an update): put it back,
+        // if Shizuku or root once allowed TUC to (Settings ▸ "Ibigay ang buong kontrol").
+        if (settings.keepOn) Thread { runCatching { com.tuc6.app.agent.AccessGuard.ensureOn(this) } }.start()
         // If TUC ever crashes, keep the reason so the app can show it (Android turns a crashing
         // accessibility service off, and otherwise nobody would know why).
         val previous = Thread.getDefaultUncaughtExceptionHandler()

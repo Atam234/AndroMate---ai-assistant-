@@ -32,16 +32,30 @@ object ShizukuShell {
 
     /** Runs one shell line as the shell user; returns the exit code and output. */
     fun run(command: String, timeoutMs: Long = 8000): Pair<Int, String> {
-        check(ready()) { "Shizuku is not ready" }
-        // newProcess is private in API 13 but still the simplest way to run one command; the
-        // alternative (a bound UserService) is much more code for the same result.
-        val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
-        m.isAccessible = true
-        val p = m.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
+        val p = process(command)
         val out = StringBuilder()
         val reader = Thread { runCatching { out.append(p.inputStream.bufferedReader().readText()); out.append(p.errorStream.bufferedReader().readText()) } }.apply { start() }
         if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) { p.destroy(); throw IllegalStateException("timed out: $command") }
         reader.join(500)
         return p.exitValue() to out.toString().trim()
+    }
+
+    /** The raw output of one command (a PNG from screencap). */
+    fun bytes(command: String, timeoutMs: Long = 8000): ByteArray {
+        val p = process(command)
+        var data = ByteArray(0)
+        val reader = Thread { runCatching { data = p.inputStream.readBytes() } }.apply { start() }
+        if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) { p.destroy(); throw IllegalStateException("timed out: $command") }
+        reader.join(2000)
+        return data
+    }
+
+    private fun process(command: String): Process {
+        check(ready()) { "Shizuku is not ready" }
+        // newProcess is private in API 13 but still the simplest way to run one command; the
+        // alternative (a bound UserService) is much more code for the same result.
+        val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
+        m.isAccessible = true
+        return m.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
     }
 }

@@ -74,6 +74,22 @@ object Prompts {
     }
 
     /** [history] is the chat so far, oldest first: (user, TUC) pairs. Only the last few go along. */
+    /** The chat inside the app: a helpful assistant that also runs the phone. */
+    fun chat(language: String, about: String): String = buildString {
+        append("You are Jarvis (the app is called TUC6.0), a helpful assistant inside an Android app. ")
+        append("Answer like a good chat assistant: correct, clear and short (a few sentences or a short list), in $language. ")
+        append("You can also run this phone: the user can order things like \"i-on ang Wi-Fi\", \"buksan ang YouTube at hanapin ang lofi\", ")
+        append("\"tawagan si Mama\", or ask \"ituro ang Play Store\" to get an arrow on the screen. ")
+        append("When the user wants something done on the phone, say in one line which order to type, instead of explaining steps. ")
+        append("Never make up what is on their screen: you do not see it in this chat.")
+        if (about.isNotBlank()) append("\n\nThis phone now: ").append(about)
+    }
+
+    fun chatTurns(question: String, history: List<Pair<String, String>>): String = buildString {
+        for ((q, a) in history.takeLast(6)) append("User: ").append(q.take(600)).append("\nYou: ").append(a.take(900)).append("\n\n")
+        append("User: ").append(question)
+    }
+
     fun user(question: String, frame: Frame, coords: CoordSpace, history: List<Pair<String, String>> = emptyList()): String {
         val list = elementList(frame, coords)
         val app = if (frame.appPackage.isNotBlank()) "App in front: ${frame.appPackage}\n" else ""

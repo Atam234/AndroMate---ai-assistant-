@@ -17,14 +17,14 @@ import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
-import com.tuc6.core.agent.AgentAction
+import android.content.ComponentName
+import com.tuc6.app.notify.TucNotifications
+import com.tuc6.core.agent.ShellCommands
 import com.tuc6.core.agent.ContactMatch
 import com.tuc6.core.agent.QuickCommand
 import com.tuc6.core.agent.QuickCommand.Change
 import com.tuc6.core.agent.QuickCommand.GlobalAction
 import com.tuc6.core.agent.QuickCommand.MediaKey
-import com.tuc6.core.model.Frame
-import com.tuc6.core.model.FrameSource
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -34,7 +34,7 @@ import java.util.Locale
  * AndroMate's action runner (termux-torch, termux-volume, termux-media-player, termux-battery-status,
  * termux-telephony-call, termux-sms-send...) as plain Android calls. Call off the main thread.
  */
-class QuickHands(private val service: AccessibilityService, private val hands: PhoneHands) {
+class QuickHands(private val ctx: Context, private val service: () -> AccessibilityService?) {
     sealed class Outcome {
         /** Done; [say] tells the user what happened. */
         data class Done(val say: String) : Outcome()
@@ -44,22 +44,31 @@ class QuickHands(private val service: AccessibilityService, private val hands: P
         data object Agent : Outcome()
     }
 
-    private val ctx: Context get() = service
-    private val none = Frame(FrameSource.SCREEN, 1, 1, null)
+    /** The agent can take over (Accessibility on, or the shell to work through). */
+    private val agentCan: Boolean get() = service() != null || Privileged.ready()
 
     fun run(c: QuickCommand): Outcome = when (c) {
         is QuickCommand.Torch -> Outcome.Done(torch(c.on))
         is QuickCommand.Volume -> Outcome.Done(volume(c))
         is QuickCommand.Media -> Outcome.Done(media(c.key))
         is QuickCommand.Brightness -> Outcome.Done(brightness(c))
-        // Without Shizuku a switch needs its settings screen and a tap: that is the agent's work.
-        is QuickCommand.Switch -> if (!ShizukuShell.ready()) Outcome.Agent else hands.perform(AgentAction.Setting(c.toggle, c.on), none, 1f).let { r ->
-            if (r.contains(" is now ")) Outcome.Done(said(c)) else Outcome.Done("Binuksan ko ang settings nito; pindutin ang switch.")
+        // Shizuku or root flips it at once; otherwise its settings screen needs a tap: the agent's work.
+        is QuickCommand.Switch -> when (val r = Switches.set(ctx, c.toggle, c.on)) {
+            is Switches.Result.Done -> Outcome.Done(r.say)
+            is Switches.Result.Screen -> if (agentCan) Outcome.Agent else Outcome.Done(start(r.screen, "Binuksan ko ang settings ng ${Switches.name(c.toggle)}; pindutin ang switch. (Sa Shizuku, ako na mismo ang magpi-pindot.)"))
         }
         is QuickCommand.Global -> Outcome.Done(global(c.action))
-        is QuickCommand.OpenApp -> hands.perform(AgentAction.OpenApp(c.name), none, 1f).let { r ->
-            if (r.startsWith("opened ")) Outcome.Done("Binuksan ko ang ${r.removePrefix("opened ")}.") else Outcome.Agent
-        }
+        is QuickCommand.OpenApp -> Apps.find(ctx, c.name)?.let { app ->
+            val i = ctx.packageManager.getLaunchIntentForPackage(app.pkg)
+            if (i != null && service() == null && Privileged.tryRun(ShellCommands.launch(app.pkg))) Outcome.Done("Binuksan ko ang ${app.label}.")
+            else if (i != null) Outcome.Done(start(i, "Binuksan ko ang ${app.label}."))
+            else null
+        } ?: if (agentCan) Outcome.Agent else Outcome.Done("Wala akong app na \"${c.name}\" sa phone na ito.")
+        is QuickCommand.ForceStop -> forceStop(c.app)
+        QuickCommand.CloseAll -> closeAll()
+        QuickCommand.ClearCache -> Outcome.Done(clearCache())
+        is QuickCommand.Power -> power(c.restart)
+        is QuickCommand.Notifications -> Outcome.Done(if (c.clear) clearNotifications() else readNotifications())
         QuickCommand.Battery -> Outcome.Done(battery())
         QuickCommand.Time -> Outcome.Done(time())
         QuickCommand.Date -> Outcome.Done("Ngayon ay " + SimpleDateFormat("EEEE, MMMM d, yyyy", Locale("fil", "PH")).format(Calendar.getInstance().time) + ".")
@@ -74,7 +83,68 @@ class QuickHands(private val service: AccessibilityService, private val hands: P
         QuickCommand.Photo -> Outcome.Done(start(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Binuksan ko ang camera."))
     }
 
-    private fun said(c: QuickCommand.Switch) = "${c.toggle.name.lowercase().replace('_', ' ')}: ${if (c.on) "naka-on na" else "naka-off na"}."
+    // ---- the whole system, through Shizuku or root ------------------------------------------------
+
+    private fun forceStop(name: String): Outcome {
+        val app = Apps.find(ctx, name) ?: return if (agentCan) Outcome.Agent else Outcome.Done("Wala akong app na \"$name\".")
+        if (Apps.protectedPkg(ctx, app.pkg)) return Outcome.Done("Hindi ko isasara ang ${app.label}: kailangan ito ng phone.")
+        if (Privileged.tryRun(ShellCommands.forceStop(app.pkg))) return Outcome.Done("Isinara ko ang ${app.label}.")
+        // No shell: the app's info page has the Force stop button.
+        return Outcome.Done(start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.pkg}")),
+            "Binuksan ko ang info ng ${app.label}; pindutin ang Force stop. (Sa Shizuku, isasara ko ito agad.)"))
+    }
+
+    private fun closeAll(): Outcome {
+        if (Privileged.tryRun(ShellCommands.CLOSE_ALL)) return Outcome.Done("Isinara ko ang mga app sa background.")
+        val s = service() ?: return Outcome.Done("Kailangan ng Shizuku o root para isara ang lahat ng app nang sabay.")
+        s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        return Outcome.Done("Ito ang mga bukas na app; pindutin ang \"Clear all\". (Sa Shizuku, isasara ko sila agad.)")
+    }
+
+    private fun clearCache(): String {
+        if (!Privileged.ready()) return start(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS), "Binuksan ko ang storage; doon malilinis ang cache. (Sa Shizuku, lilinisin ko ito agad.)")
+        val before = freeBytes()
+        val ok = runCatching { Privileged.run(ShellCommands.CLEAR_CACHE, 60_000).first == 0 }.getOrDefault(false)
+        if (!ok) return "Hindi pumayag ang phone na linisin ang cache."
+        val gained = (freeBytes() - before).coerceAtLeast(0)
+        return "Nalinis ang cache ng mga app: ${"%.1f".format(gained / 1e9)} GB ang nabawi."
+    }
+
+    private fun freeBytes() = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
+
+    private fun power(restart: Boolean): Outcome {
+        val what = if (restart) "i-restart" else "patayin"
+        return Outcome.Confirm("Talagang ${what} ko ang phone?") {
+            if (Privileged.tryRun(if (restart) ShellCommands.REBOOT else ShellCommands.SHUTDOWN)) "Sige, ${if (restart) "magre-restart" else "mamamatay"} na ang phone."
+            else if (service()?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) == true) "Ito ang power menu; pindutin ang ${if (restart) "Restart" else "Power off"}."
+            else "Kailangan ng Shizuku, root o si TUC sa Accessibility para dito."
+        }
+    }
+
+    private fun notifications(): TucNotifications? {
+        TucNotifications.instance?.let { return it }
+        // Shizuku or root can allow it at once; Android binds the reader a moment later.
+        if (Privileged.tryRun(ShellCommands.allowNotificationListener(ComponentName(ctx, TucNotifications::class.java).flattenToString()))) {
+            repeat(30) { TucNotifications.instance?.let { return it }; Thread.sleep(100) }
+        }
+        return null
+    }
+
+    private fun readNotifications(): String {
+        val n = notifications() ?: return start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+            "Payagan muna si TUC na basahin ang notifications: piliin ang TUC6.0 at i-on. (Sa Shizuku, ako na ang magpapagana nito.)")
+        val list = n.latest(6)
+        if (list.isEmpty()) return "Walang bagong notification."
+        return "May ${list.size} notification:\n" + list.mapIndexed { i, it ->
+            "${i + 1}. ${it.app}: ${it.title}" + if (it.text.isNotBlank() && it.text != it.title) " — ${it.text}" else ""
+        }.joinToString("\n")
+    }
+
+    private fun clearNotifications(): String {
+        val n = notifications() ?: return start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), "Payagan muna si TUC sa notifications: piliin ang TUC6.0 at i-on.")
+        n.clearAll()
+        return "Nilinis ko ang mga notification."
+    }
 
     // ---- the phone's own things ---------------------------------------------------------------
 
@@ -119,8 +189,7 @@ class QuickHands(private val service: AccessibilityService, private val hands: P
     private fun brightness(c: QuickCommand.Brightness): String {
         val now = runCatching { Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS) * 100 / 255 }.getOrDefault(50)
         val pct = when (c.change) { Change.UP -> now + 25; Change.DOWN -> now - 25; else -> c.percent }.coerceIn(3, 100)
-        val r = hands.perform(AgentAction.Brightness(pct), none, 1f)
-        return if (r.startsWith("brightness set")) "Liwanag: $pct%." else "Binuksan ko ang display settings; i-slide ang liwanag doon."
+        return if (Switches.brightness(ctx, pct)) "Liwanag: $pct%." else start(Intent(Settings.ACTION_DISPLAY_SETTINGS), "Binuksan ko ang display settings; i-slide ang liwanag doon.")
     }
 
     private fun global(a: GlobalAction): String {
@@ -133,7 +202,18 @@ class QuickHands(private val service: AccessibilityService, private val hands: P
             GlobalAction.SCREENSHOT -> AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT to "Na-screenshot na."
             GlobalAction.LOCK -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN to "Naka-lock na."
         }
-        return if (service.performGlobalAction(code)) say else "Hindi pumayag ang phone."
+        service()?.let { return if (it.performGlobalAction(code)) say else "Hindi pumayag ang phone." }
+        // No Accessibility: the same keys through the shell.
+        val cmd = when (a) {
+            GlobalAction.HOME -> ShellCommands.key(ShellCommands.KEY_HOME)
+            GlobalAction.BACK -> ShellCommands.key(ShellCommands.KEY_BACK)
+            GlobalAction.RECENTS -> ShellCommands.key(ShellCommands.KEY_RECENTS)
+            GlobalAction.NOTIFICATIONS -> ShellCommands.NOTIFICATIONS
+            GlobalAction.QUICK_SETTINGS -> ShellCommands.QUICK_SETTINGS
+            GlobalAction.SCREENSHOT -> ShellCommands.key(120)
+            GlobalAction.LOCK -> ShellCommands.key(ShellCommands.KEY_SLEEP)
+        }
+        return if (Privileged.tryRun(cmd)) say else "Kailangan si TUC sa Accessibility, o ang Shizuku, para dito."
     }
 
     private fun battery(): String {
@@ -176,7 +256,7 @@ class QuickHands(private val service: AccessibilityService, private val hands: P
         return ContactMatch.best(who, entries)
     }
 
-    private class NeedContacts : RuntimeException("Payagan muna si TUC sa contacts: TUC6.0 app ▸ card 4 ▸ \"Payagan ang contacts at pagtawag\".")
+    private class NeedContacts : RuntimeException("Payagan muna si TUC sa contacts: ⚙ Settings ▸ \"Payagan ang contacts at pagtawag\" (o ang \"Ibigay ang buong kontrol\" sa Shizuku).")
 
     private fun call(who: String): Outcome {
         val c = runCatching { contact(who) }.getOrElse { return Outcome.Done(it.message.orEmpty()) }
@@ -220,7 +300,7 @@ class QuickHands(private val service: AccessibilityService, private val hands: P
     }
 
     private fun start(i: Intent, say: String, fallback: Intent? = null): String = try {
-        service.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); say
+        (service() ?: ctx).startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); say
     } catch (e: ActivityNotFoundException) {
         if (fallback != null) start(fallback, say) else "Walang app sa phone na kayang gawin ito."
     } catch (e: SecurityException) {

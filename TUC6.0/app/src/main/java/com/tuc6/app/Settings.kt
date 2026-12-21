@@ -77,6 +77,16 @@ class Settings(context: Context) {
     fun watch(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) = p.registerOnSharedPreferenceChangeListener(l)
     fun unwatch(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener) = p.unregisterOnSharedPreferenceChangeListener(l)
 
+    /** Use root (su) for the shell when Shizuku is not there. Turned on in the app, after su answered. */
+    var useRoot: Boolean
+        get() = p.getBoolean("power.root", false)
+        set(v) = p.edit().putBoolean("power.root", v).apply()
+
+    /** With the right to write secure settings, turn TUC back on in Accessibility whenever it is found off. */
+    var keepOn: Boolean
+        get() = p.getBoolean("power.keepOn", true)
+        set(v) = p.edit().putBoolean("power.keepOn", v).apply()
+
     /** The last error that crashed or nearly crashed TUC, shown in the app (helps find what turns it off). */
     var lastCrash: String
         get() = p.getString("last.crash", "")!!

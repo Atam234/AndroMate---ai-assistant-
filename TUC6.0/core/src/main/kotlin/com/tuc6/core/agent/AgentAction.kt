@@ -26,7 +26,7 @@ sealed class Target {
 enum class Direction { UP, DOWN, LEFT, RIGHT }
 
 /** Phone switches the agent can flip directly (with Shizuku), instead of finding them in Settings. */
-enum class Toggle { WIFI, BLUETOOTH, MOBILE_DATA, AIRPLANE, DND, ROTATION, LOCATION }
+enum class Toggle { WIFI, BLUETOOTH, MOBILE_DATA, AIRPLANE, DND, ROTATION, LOCATION, DARK_MODE, BATTERY_SAVER, NFC, AUTO_BRIGHTNESS }
 
 /** One thing the agent does. Kept small and typed: the model never gets a free shell. */
 sealed class AgentAction {
@@ -148,6 +148,10 @@ object AgentParser {
         "dnd", "do_not_disturb" -> Toggle.DND
         "rotation", "auto_rotate" -> Toggle.ROTATION
         "location", "gps" -> Toggle.LOCATION
+        "dark_mode", "night_mode", "dark_theme" -> Toggle.DARK_MODE
+        "battery_saver", "power_saving", "power_saver", "low_power" -> Toggle.BATTERY_SAVER
+        "nfc" -> Toggle.NFC
+        "auto_brightness", "adaptive_brightness" -> Toggle.AUTO_BRIGHTNESS
         else -> throw IllegalArgumentException("unknown setting \"$s\"")
     }
 

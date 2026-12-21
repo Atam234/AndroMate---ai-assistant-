@@ -12,12 +12,10 @@ import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.tuc6.app.agent.PhoneHands
-import com.tuc6.app.agent.ShizukuShell
 import com.tuc6.app.live.AudioIO
 import com.tuc6.app.live.GeminiLive
 import com.tuc6.app.overlay.AgentBar
-import com.tuc6.app.overlay.Bubble
-import com.tuc6.app.overlay.ChatPanel
+import com.tuc6.app.chat.ChatLog
 import com.tuc6.app.overlay.Hud
 import com.tuc6.app.overlay.MarkView
 import com.tuc6.app.tuc
@@ -67,12 +65,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.withContext
 
 /**
- * TUC on top of every app: a small orb at the screen edge. Tap it to chat by typing, long-press it
- * to ask by voice, or say the wake word ("Jarvis, ..."). Questions get answers and HUD marks over
- * the app you are in; orders ("buksan ang YouTube...") go to the agent, which does them step by
- * step, asks before anything that sends, pays, deletes or calls, and stops on STOP.
+ * TUC's eyes and hands over every app. The chat lives in the app ([com.tuc6.app.chat.ChatActivity]);
+ * from there, or by the wake word ("Jarvis, ...") in any app, questions get answers and HUD marks
+ * over the app behind, and orders ("buksan ang YouTube...") go to the agent, which does them step
+ * by step, asks before anything that sends, pays, deletes or calls, and stops on STOP.
  */
-class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
+class TucAccessibilityService : AccessibilityService() {
 
     /** A screen look: the frame the model sees, its scale from screen pixels, and the bitmap for hashing. */
     class Captured(val frame: Frame, val k: Float, val bitmap: Bitmap)
@@ -81,7 +79,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private val oops = CoroutineExceptionHandler { _, t ->
         android.util.Log.e("TUC", "uncaught", t)
         tuc.recordError(t)
-        runCatching { bubble.state = Bubble.State.IDLE; agentBar.dismiss(); chat.add(ChatPanel.Who.SYSTEM, "⚠ May error: ${t.message?.take(140)}") }
+        runCatching { chat.state = ChatLog.State.IDLE; agentBar.dismiss(); chat.add(ChatLog.Who.SYSTEM, "⚠ May error: ${t.message?.take(140)}") }
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + oops)
     /** Listens for the wake name while TUC is on (Settings ▸ wake). */
@@ -95,8 +93,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private lateinit var root: FrameLayout
     private lateinit var marks: MarkView
     private lateinit var caption: TextView
-    private lateinit var bubble: Bubble
-    private lateinit var chat: ChatPanel
+    private val chat: ChatLog get() = tuc.chat
     private lateinit var voice: Voice
     private val eyes by lazy { OnDeviceEyes() }
     private var job: Job? = null
@@ -114,12 +111,12 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private var shownK = 1f
     private var lastRefresh = 0L
     private var live: GeminiLive? = null
-    private var liveMsg: TextView? = null
+    private var liveMsg: ChatLog.Msg? = null
     private var audio: AudioIO? = null
     private var liveLoop: Job? = null
     private lateinit var agentBar: AgentBar
     private val hands by lazy { PhoneHands(this) }
-    private val quickHands by lazy { com.tuc6.app.agent.QuickHands(this, hands) }
+    private val quickHands by lazy { com.tuc6.app.agent.QuickHands(this) { this } }
     private var agentCancel: AtomicBoolean? = null
     /** An order the agent paused on to ask the user something; the next chat message answers it. */
     private var pendingGoal: String? = null
@@ -129,10 +126,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         wm = getSystemService(WindowManager::class.java)
         voice = Voice(this)
         addOverlay()
-        chat = ChatPanel(this, wm, this)
-        bubble = Bubble(this, wm, onTap = { if (agentCancel != null) stopAgent() else toggleChat() }, onLongPress = ::askByVoice).also { it.attach() }
         agentBar = AgentBar(this, wm, ::stopAgent)
-        status("TUC ▸ ONLINE", "Pindutin ang maliit na TUC para mag-chat. I-hold para magsalita.")
+        status("TUC ▸ ONLINE", "Buksan ang TUC6.0 para mag-chat, o tawagin si \"${tuc.settings.wakeName}\".")
         ear = WakeEar(this, object : WakeEar.Callbacks {
             override fun onSpotted() = onWakeHeard()
             override fun onLost() = onWakeLost()
@@ -154,7 +149,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         if (::agentBar.isInitialized) agentBar.dismiss()
         scope.cancel()
         voice.release()
-        chat.close(); bubble.detach()
+        chat.state = ChatLog.State.IDLE
         runCatching { wm.removeView(root) }
         super.onDestroy()
     }
@@ -163,50 +158,53 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
     // ---- chat --------------------------------------------------------------------------------------
 
-    private fun toggleChat() {
-        if (chat.isOpen) { chat.close(); return }
-        bubble.unread = false
-        caption.visibility = View.GONE
-        chat.open()
-    }
-
-    override fun onSend(text: String, teach: Boolean) {
+    /**
+     * Typed (or said) in the chat screen. A lesson's "next"/"stop" go to the lesson; the rest is
+     * routed the in-app way: questions are answered in words unless pointing is asked for.
+     */
+    fun fromApp(text: String, spoken: Boolean = false) {
         val word = text.lowercase().trim().trimEnd('.', '!')
-        if (lesson != null && word in SKIP) { chat.add(ChatPanel.Who.USER, text); chat.close(); nextStep(); return }
-        if (lesson != null && word in STOP) { lesson = null; marks.clear(); chat.add(ChatPanel.Who.USER, text); chat.add(ChatPanel.Who.SYSTEM, "ARALIN ▸ TINIGIL"); return }
-        if (teach) { teach(text); return }
-        route(text, spoken = false)
+        if (lesson != null && word in SKIP) { chat.add(ChatLog.Who.USER, text); chat.close(); nextStep(); return }
+        if (lesson != null && word in STOP) { lesson = null; marks.clear(); chat.add(ChatLog.Who.USER, text); chat.add(ChatLog.Who.SYSTEM, "ARALIN ▸ TINIGIL"); return }
+        route(text, spoken, inApp = true)
     }
 
     /** Question → point; order → agent. "Jarvis, ..." is always an order; stop words stop it. */
-    private fun route(text: String, spoken: Boolean) {
+    private fun route(text: String, spoken: Boolean, inApp: Boolean = false) {
         val word = text.lowercase().trim().trimEnd('.', '!')
         if (word in STOP && agentCancel != null) { stopAgent(); return }
         val said = Wake.command(text, tuc.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
-        if (player.running) TourIntent.command(said)?.let { chat.add(ChatPanel.Who.USER, said); player.command(it); return }
+        if (player.running) TourIntent.command(said)?.let { chat.add(ChatLog.Who.USER, said); player.command(it); return }
         // "Isa-isahin mo ang nasa screen": point at everything, one by one (never an order for the agent).
         if (TourIntent.asksForTour(said)) { screenTour(said, spoken); return }
         val pending = pendingGoal
         // Flashlight, volume, alarm, "tawagan si Mama", "buksan ang YouTube": done at once, no AI.
         if (pending == null && agentCancel == null && lesson == null) com.tuc6.core.agent.QuickCommand.parse(said)?.let { quick(it, said, spoken); return }
-        val mode = Router.route(said)
+        val mode = if (inApp) Router.inApp(said, ::onPhone) else Router.route(said)
         when {
             pending != null && mode == Router.Mode.DO -> runAgent(pending, spoken, answer = said)
             mode == Router.Mode.DO -> runAgent(said, spoken)
+            mode == Router.Mode.CHAT -> tuc.jarvis.chat(said, spoken)
+            mode == Router.Mode.TEACH -> teach(said.replace(TEACH_PREFIX, "").trim().ifBlank { said })
             else -> ask(said, spoken)
         }
     }
 
-    /** Opens the chat from the app's own screen. */
-    fun openChat() { if (!chat.isOpen) toggleChat() }
-    override fun onMic() { chat.close(); askByVoice() }
-    override fun onLive() = toggleLive()
-    override fun onMinimize() = chat.close()
+    /** "Saan ang X" typed in the app points only when X is on this phone (an app or a setting). */
+    private fun onPhone(subject: String) = com.tuc6.app.agent.Apps.find(this, subject) != null ||
+        Regex("\\b(wi-?fi|bluetooth|data|hotspot|airplane|display|sound|battery|storage|location|notification|settings?|dark mode|nfc|brightness|volume)\\b").containsMatchIn(subject.lowercase())
 
-    override fun onReplay(index: Int) {
+    /** Waits for the chat screen to finish stepping aside, so TUC sees the app behind it. */
+    private suspend fun afterLeaving() {
+        val since = android.os.SystemClock.uptimeMillis() - chat.leftAt
+        if (since in 0 until LEAVE_MS) delay(LEAVE_MS - since)
+    }
+
+    /** Tapping an answer in the chat: step aside and point at its marks again. */
+    fun replay(index: Int) {
         val (list, cap) = answers.getOrNull(index) ?: return
         chat.close()
-        show(list, cap)
+        scope.launch { afterLeaving(); show(list, cap) }
     }
 
     // ---- asking --------------------------------------------------------------------------------------
@@ -214,11 +212,12 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     /** [spoken]: the question came by voice, so the answer is read aloud too. */
     fun ask(question: String, spoken: Boolean = false) {
         job?.cancel()
-        chat.add(ChatPanel.Who.USER, question)
-        val reply = chat.add(ChatPanel.Who.TUC, "⟳ Sinusuri ang screen…")
+        chat.add(ChatLog.Who.USER, question)
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Sinusuri ang screen…")
         chat.close()
         job = scope.launch {
-            bubble.state = Bubble.State.THINKING
+            chat.state = ChatLog.State.THINKING
+            afterLeaving()
             try {
                 val brain = tuc.brain()
                 val quick = quickFromTree(question, brain)
@@ -253,7 +252,6 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                     reply.text = if (a.marks.isNotEmpty()) "$text${if (legend.isNotEmpty()) "\n\n$legend$more" else ""}\n\n↗ i-tap para ituro ulit" else text
                     if (a.marks.isNotEmpty()) { answers += a.marks to cap; chat.setReplay(reply, answers.lastIndex) }
                     status("TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}", if (legend.isNotEmpty()) "$text\n$legend" else text)
-                    bubble.unread = true
                     if (spoken || tuc.settings.speak) voice.say(text.substringBefore("\n\n"))
                 }.onFailure { e ->
                     val why = LlmErrors.friendly(e, tuc.settings.brain.model)
@@ -269,7 +267,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                 }
             } finally {
                 marks.stopScan()
-                bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
+                chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
             }
         }
     }
@@ -285,11 +283,12 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     private fun screenTour(question: String, spoken: Boolean) {
         job?.cancel()
         player.stop(silent = true)
-        chat.add(ChatPanel.Who.USER, question)
-        val reply = chat.add(ChatPanel.Who.TUC, "⟳ Iisa-isahin ko ang nasa screen…")
+        chat.add(ChatLog.Who.USER, question)
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Iisa-isahin ko ang nasa screen…")
         chat.close()
         job = scope.launch {
-            bubble.state = Bubble.State.THINKING
+            chat.state = ChatLog.State.THINKING
+            afterLeaving()
             try {
                 val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
                 last = cap
@@ -302,7 +301,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                 player.speak = spoken || tuc.settings.speak
                 player.start(Tour(list), "May ${list.size} sa screen.")
             } finally {
-                bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
+                chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
             }
         }
     }
@@ -325,7 +324,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         if (completed) {
             status("ISA-ISA ▸ TAPOS", "${t.size}: ${t.items.joinToString(", ") { it.label }}")
             if (player.speak) voice.say("Iyan ang ${t.size}.")
-        } else chat.add(ChatPanel.Who.SYSTEM, "ISA-ISA ▸ TINIGIL")
+        } else chat.add(ChatLog.Who.SYSTEM, "ISA-ISA ▸ TINIGIL")
     }
 
     /**
@@ -350,25 +349,25 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
             .firstOrNull { com.tuc6.core.snap.TextMatch.score(want, it) >= 0.85f }
     }
 
-    private fun fail(reply: TextView, msg: String) {
+    private fun fail(reply: ChatLog.Msg, msg: String) {
         reply.text = "⚠ $msg"
         status("TUC ▸ ERROR", msg)
-        bubble.unread = true
     }
 
-    fun askByVoice() {
+    /** [inApp]: asked from the chat screen (answered there unless pointing is asked for). */
+    fun askByVoice(inApp: Boolean = chat.isOpen) {
         ear.pause()
-        bubble.state = Bubble.State.LISTENING
+        chat.state = ChatLog.State.LISTENING
         status("TUC ▸ NAKIKINIG", "Magsalita na…")
         voice.listen(
             onPartial = { status("TUC ▸ NAKIKINIG", "… $it") },
             onError = {
-                bubble.state = Bubble.State.IDLE
+                chat.state = ChatLog.State.IDLE
                 // Nothing said after the name (or it woke by mistake): no alarm, just say so quietly.
                 status("TUC ▸ HANDA", "Wala akong narinig. Tawagin ulit: \"${tuc.settings.wakeName}\".")
                 ear.resume()
             },
-        ) { bubble.state = Bubble.State.IDLE; ear.resume(); route(it, spoken = true) }
+        ) { chat.state = ChatLog.State.IDLE; ear.resume(); route(it, spoken = true, inApp = inApp) }
     }
 
     /** Starts, stops or restarts the ear to match the settings (also called when they change). */
@@ -386,21 +385,19 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
     /** The name was caught mid-sentence: light up at once, while the rest of the sentence is heard. */
     fun onWakeHeard() {
-        bubble.awake()
-        if (agentCancel == null) bubble.state = Bubble.State.LISTENING
+        if (agentCancel == null) chat.state = ChatLog.State.LISTENING
         status("${tuc.settings.wakeName.uppercase()} ▸ NAKIKINIG", "…")
     }
 
     /** It was not the name after all. */
-    fun onWakeLost() { if (bubble.state == Bubble.State.LISTENING && agentCancel == null) bubble.state = Bubble.State.IDLE }
+    fun onWakeLost() { if (chat.state == ChatLog.State.LISTENING && agentCancel == null) chat.state = ChatLog.State.IDLE }
 
     /** The wake word was heard. [command] is what followed it; blank means "listen for it now". */
     fun onWake(command: String) {
-        bubble.awake()
         if (command.isNotBlank()) { ear.resume(); route(command, spoken = true); return }
         if (agentCancel != null) { stopAgent(); voice.say("Itinigil ko na."); ear.resume(); return } // the name alone while working = stop
         if (voice.speaking) voice.hush() // called while TUC talks: stop talking and listen
-        bubble.state = Bubble.State.LISTENING
+        chat.state = ChatLog.State.LISTENING
         status("${tuc.settings.wakeName.uppercase()} ▸ NAKIKINIG", "Opo? Ano po iyon?")
         if (tuc.settings.wakeSayReply) { voice.say(REPLIES.random()) { askByVoice() }; return }
         // The quick way: a "ting" and the microphone is already listening for the order.
@@ -412,27 +409,27 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
     private fun quick(cmd: com.tuc6.core.agent.QuickCommand, said: String, spoken: Boolean) {
         job?.cancel()
-        chat.add(ChatPanel.Who.USER, said)
-        chat.close()
+        chat.add(ChatLog.Who.USER, said)
+        // Home, back, a screenshot... act on the app behind the chat, not on the chat itself.
+        if (cmd is com.tuc6.core.agent.QuickCommand.Global) chat.close()
         val name = tuc.settings.wakeName.uppercase()
         job = scope.launch {
-            bubble.state = Bubble.State.THINKING
+            chat.state = ChatLog.State.THINKING
+            afterLeaving()
             val shot = cmd is com.tuc6.core.agent.QuickCommand.Global && cmd.action == com.tuc6.core.agent.QuickCommand.GlobalAction.SCREENSHOT
-            if (shot) { root.visibility = View.INVISIBLE; bubble.hide(); delay(250) } // not in the picture
+            if (shot) { root.visibility = View.INVISIBLE; delay(250) } // not in the picture
             val out = withContext(Dispatchers.IO) {
                 runCatching { quickHands.run(cmd) }.getOrElse { com.tuc6.app.agent.QuickHands.Outcome.Done("Hindi ko nagawa: ${it.message}") }
             }
-            if (shot) { delay(700); root.visibility = View.VISIBLE; bubble.show() }
-            bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
+            if (shot) { delay(700); root.visibility = View.VISIBLE }
+            chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
             when (out) {
                 is com.tuc6.app.agent.QuickHands.Outcome.Done -> quickDone(name, out.say, spoken)
-                is com.tuc6.app.agent.QuickHands.Outcome.Agent -> runAgent(said, spoken)
+                is com.tuc6.app.agent.QuickHands.Outcome.Agent -> runAgent(said, spoken, addUser = false)
                 is com.tuc6.app.agent.QuickHands.Outcome.Confirm -> {
                     if (spoken) voice.say(out.question)
-                    agentBar.show()
-                    agentBar.ask("⚠ KUMPIRMAHIN", out.question) { yes ->
-                        agentBar.dismiss()
-                        if (!yes) { quickDone(name, "Sige, hindi ko itinuloy.", spoken); return@ask }
+                    confirm(out.question) { yes ->
+                        if (!yes) { quickDone(name, "Sige, hindi ko itinuloy.", spoken); return@confirm }
                         scope.launch { quickDone(name, withContext(Dispatchers.IO) { runCatching { out.go() }.getOrElse { "Hindi ko nagawa: ${it.message}" } }, spoken) }
                     }
                 }
@@ -440,8 +437,15 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         }
     }
 
+    /** A yes/no question: in the chat when it is open, else on the HUD strip over the app. */
+    private fun confirm(question: String, onAnswer: (Boolean) -> Unit) {
+        if (chat.isOpen) { chat.ask("⚠ $question", onAnswer); return }
+        agentBar.show()
+        agentBar.ask("⚠ KUMPIRMAHIN", question) { yes -> agentBar.dismiss(); onAnswer(yes) }
+    }
+
     private fun quickDone(name: String, say: String, spoken: Boolean) {
-        chat.add(ChatPanel.Who.TUC, "⚡ $say")
+        chat.add(ChatLog.Who.TUC, "⚡ $say")
         status("$name ▸ ⚡ TAPOS AGAD", say)
         if (spoken || tuc.settings.speak) voice.say(say)
     }
@@ -449,16 +453,16 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
     // ---- the agent: does what you order --------------------------------------------------------------
 
     /** [answer]: the user's reply to the question the agent stopped on. */
-    fun runAgent(goal: String, spoken: Boolean, answer: String? = null) {
+    fun runAgent(goal: String, spoken: Boolean, answer: String? = null, addUser: Boolean = true) {
         job?.cancel(); agentCancel?.set(true)
         pendingGoal = null
         lesson = null; marks.clear()
-        chat.add(ChatPanel.Who.USER, answer ?: goal)
-        val reply = chat.add(ChatPanel.Who.TUC, "⟳ Ginagawa…")
+        if (addUser) chat.add(ChatLog.Who.USER, answer ?: goal)
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Ginagawa…")
         chat.close()
         val cancel = AtomicBoolean(false).also { agentCancel = it }
         val name = tuc.settings.wakeName.uppercase()
-        bubble.state = Bubble.State.ACTING
+        chat.state = ChatLog.State.ACTING
         agentBar.show()
         agentBar.step("$name ▸ AGENT ▸ SIMULA", goal)
         if (spoken) voice.say("Sige.")
@@ -478,19 +482,17 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         }
     }
 
-    private fun finishAgent(goal: String, r: AgentResult, reply: TextView, spoken: Boolean) {
+    private fun finishAgent(goal: String, r: AgentResult, reply: ChatLog.Msg, spoken: Boolean) {
         agentBar.dismiss()
         marks.clear()
-        bubble.state = if (live != null) Bubble.State.LIVE else Bubble.State.IDLE
+        chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
         val icon = when { r.ok -> "✓"; r.needsUser -> "?"; else -> "⚠" }
         reply.text = "$icon ${r.message}" + if (r.needsUser) "\n\n(Sagutin dito; itutuloy ko.)" else ""
         history += goal to r.message
-        if (r.needsUser) { pendingGoal = goal; toggleChatOpen() } else bubble.unread = true
+        if (r.needsUser) { pendingGoal = goal; chat.open() }
         status("${tuc.settings.wakeName.uppercase()} ▸ ${if (r.ok) "TAPOS" else "HUMINTO"}", r.message)
         if (spoken || tuc.settings.speak) voice.say(r.message)
     }
-
-    private fun toggleChatOpen() { if (!chat.isOpen) toggleChat() }
 
     fun stopAgent() {
         if (player.running) { player.stop(); return }
@@ -499,8 +501,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         agentCancel = null
         agentBar.dismiss()
         marks.clear()
-        bubble.state = Bubble.State.IDLE
-        chat.add(ChatPanel.Who.SYSTEM, "AGENT ▸ TINIGIL MO")
+        chat.state = ChatLog.State.IDLE
+        chat.add(ChatLog.Who.SYSTEM, "AGENT ▸ TINIGIL MO")
         status("AGENT ▸ TINIGIL", "Itinigil ko na.")
     }
 
@@ -512,8 +514,8 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         @Volatile private var doing = ""
 
         override val abilities: String
-            get() = if (ShizukuShell.ready()) "Shizuku is ON: setting, brightness and volume act directly."
-            else "Shizuku is OFF: setting opens the right settings screen and you then tap its switch; brightness opens display settings; volume works."
+            get() = if (com.tuc6.app.agent.Privileged.ready()) "${com.tuc6.app.agent.Privileged.via().label} is ON: setting, brightness and volume act directly."
+            else "Shizuku/root is OFF: setting opens the right settings screen and you then tap its switch; brightness opens display settings; volume works."
 
         override fun look(): Frame = runBlocking(Dispatchers.Main) {
             agentBar.hideForAWhile(true)
@@ -531,7 +533,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
             val c = cap ?: error("no screen yet")
             target(action, frame)?.let { r -> onMain { show(listOf(PlacedMark(MarkShape.ARROW, r, doing.take(40), Certainty.CONFIRMED)), c) }; Thread.sleep(260) }
             if (cancel.get()) return "stopped"
-            onMain { agentBar.hideForAWhile(true); bubble.hide(); marks.clear() }
+            onMain { agentBar.hideForAWhile(true); marks.clear() }
             val before = Settle.signature(ScreenEyes.elements(this@TucAccessibilityService).first)
             try {
                 return hands.perform(action, frame, c.k)
@@ -544,7 +546,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                     grab = { Settle.signature(ScreenEyes.elements(this@TucAccessibilityService).first) },
                     capMs = if (opens) 3000 else 1500, giveUpMs = if (opens) 1500 else 500,
                 ).waitAfter(before, stale = { cancel.get() })
-                onMain { agentBar.hideForAWhile(false); bubble.show() }
+                onMain { agentBar.hideForAWhile(false) }
             }
         }
 
@@ -573,9 +575,9 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                 is AgentEvent.Step -> {
                     val line = doing
                     agentBar.step("${tuc.settings.wakeName.uppercase()} ▸ HAKBANG ${event.n}", line)
-                    chat.add(ChatPanel.Who.SYSTEM, "${event.n} ▸ $line")
+                    chat.add(ChatLog.Who.SYSTEM, "${event.n} ▸ $line")
                 }
-                is AgentEvent.Blocked -> chat.add(ChatPanel.Who.SYSTEM, "⛔ ${event.reason}")
+                is AgentEvent.Blocked -> chat.add(ChatLog.Who.SYSTEM, "⛔ ${event.reason}")
                 is AgentEvent.Retry -> Unit
             }
         }
@@ -594,11 +596,11 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
     fun teach(goal: String) {
         job?.cancel()
-        chat.add(ChatPanel.Who.USER, "Turuan mo ako: $goal")
-        val reply = chat.add(ChatPanel.Who.TUC, "⟳ Gumagawa ng aralin…")
+        chat.add(ChatLog.Who.USER, "Turuan mo ako: $goal")
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Gumagawa ng aralin…")
         chat.close()
         job = scope.launch {
-            bubble.state = Bubble.State.THINKING
+            chat.state = ChatLog.State.THINKING
             try {
                 val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "Hindi ko makita ang screen: ${it.message}"); return@launch }
                 last = cap
@@ -609,7 +611,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
                 runner.begin(Images.hash(cap.bitmap))
                 showStep(cap)
             } finally {
-                bubble.state = Bubble.State.IDLE
+                chat.state = ChatLog.State.IDLE
             }
         }
     }
@@ -621,7 +623,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         val step = r.step
         if (step == null) {
             lesson = null; marks.clear()
-            chat.add(ChatPanel.Who.TUC, "✓ Tapos na ang aralin! Kaya mo na ito sa susunod.")
+            chat.add(ChatLog.Who.TUC, "✓ Tapos na ang aralin! Kaya mo na ito sa susunod.")
             status("TUC ▸ TAPOS", "Tapos na ang aralin! Kaya mo na ito sa susunod.")
             if (tuc.settings.speak) voice.say("Tapos na. Kaya mo na ito sa susunod.")
             return
@@ -633,7 +635,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         val why = if (step.why.isNotBlank()) "\nBakit: ${step.why}" else ""
         val missing = if (target == null) "\n(Hindi ko pa makita ang \"${step.target}\". Mag-scroll o bumalik.)" else ""
         status("TUC ▸ $head", "${step.title}$why$missing")
-        chat.add(ChatPanel.Who.SYSTEM, "$head ▸ ${step.title}")
+        chat.add(ChatLog.Who.SYSTEM, "$head ▸ ${step.title}")
         if (tuc.settings.speak) voice.say("${step.title}. ${step.why}")
     }
 
@@ -672,28 +674,28 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
     @SuppressLint("MissingPermission")
     fun toggleLive() {
-        if (live != null) { stopLive(); chat.add(ChatPanel.Who.SYSTEM, "LIVE ▸ OFF"); return }
+        if (live != null) { stopLive(); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ OFF"); return }
         val key = tuc.settings.geminiLiveKey
-        if (key.isBlank()) { chat.add(ChatPanel.Who.SYSTEM, "Ilagay muna ang Gemini API key (Live) sa TUC6.0 app ▸ Advanced."); return }
+        if (key.isBlank()) { chat.add(ChatLog.Who.SYSTEM, "Ilagay muna ang Gemini API key (Live) sa TUC6.0 app ▸ Advanced."); return }
         ear.pause() // Live needs the microphone
         chat.close()
         val io = AudioIO().also { audio = it }
         val session = GeminiLive(key, tuc.settings.geminiLiveModel, LIVE_SYSTEM, object : GeminiLive.Listener {
-            override fun onReady() { scope.launch { status("TUC ▸ LIVE", "Live na. Magsalita ka lang; ituturo ko sa screen."); chat.add(ChatPanel.Who.SYSTEM, "LIVE ▸ ON") } }
+            override fun onReady() { scope.launch { status("TUC ▸ LIVE", "Live na. Magsalita ka lang; ituturo ko sa screen."); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ ON") } }
             override fun onAudio(pcm: ByteArray) = io.play(pcm)
             override fun onInterrupted() { io.flushPlayback(); scope.launch { liveMsg = null } }
             override fun onTranscript(text: String) {
                 scope.launch {
-                    val tv = liveMsg ?: chat.add(ChatPanel.Who.TUC, "").also { liveMsg = it }
+                    val tv = liveMsg ?: chat.add(ChatLog.Who.TUC, "").also { liveMsg = it }
                     tv.append(text)
                     status("TUC ▸ LIVE", tv.text.toString().takeLast(160))
                 }
             }
             override fun onPointAt(description: String, shape: String): String { scope.launch { liveMsg = null }; return pointLive(description, shape) }
-            override fun onClosed(reason: String) { scope.launch { stopLive(); chat.add(ChatPanel.Who.SYSTEM, "LIVE ▸ ENDED: $reason") } }
+            override fun onClosed(reason: String) { scope.launch { stopLive(); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ ENDED: $reason") } }
         })
         live = session
-        bubble.state = Bubble.State.LIVE
+        chat.state = ChatLog.State.LIVE
         chat.setLive(true)
         session.connect()
         io.start { session.sendAudio(it) }
@@ -725,15 +727,17 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
         audio?.stop(); audio = null
         liveMsg = null
         ear.resume()
-        if (::bubble.isInitialized) bubble.state = Bubble.State.IDLE
-        if (::chat.isInitialized) chat.setLive(false)
+        chat.state = ChatLog.State.IDLE
+        chat.setLive(false)
     }
 
     // ---- seeing ------------------------------------------------------------------------------
 
     private suspend fun capture(hide: Boolean, live: Boolean): Captured {
-        if (hide) { chat.close(); root.visibility = View.INVISIBLE; bubble.hide(); delay(120) }
-        val shot = try { ScreenEyes.screenshot(this) } finally { root.visibility = View.VISIBLE; bubble.show() }
+        chat.close() // never our own chat in the picture
+        afterLeaving()
+        if (hide) { root.visibility = View.INVISIBLE; delay(120) }
+        val shot = try { ScreenEyes.screenshot(this) } finally { root.visibility = View.VISIBLE }
         val (nodes, pkg) = ScreenEyes.elements(this)
         return withContext(Dispatchers.Default) {
             val (fw, fh) = ImageBudget.sizeFor(tuc.settings.brain.kind, shot.width, shot.height, live)
@@ -827,7 +831,7 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
     /** The HUD caption at the bottom of the screen: a readout line and the message. */
     private fun status(head: String, s: String) {
-        if (::chat.isInitialized && chat.isOpen) { chat.setStatus(head); return }
+        if (chat.isOpen) { chat.setStatus(head); return }
         caption.text = "$head\n$s"
         caption.visibility = if (s.isBlank()) View.GONE else View.VISIBLE
         caption.removeCallbacks(hideCaption)
@@ -874,6 +878,9 @@ class TucAccessibilityService : AccessibilityService(), ChatPanel.Actions {
 
         private val SKIP = setOf("next", "susunod", "laktaw", "skip", "sunod")
         private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na")
+        private val TEACH_PREFIX = Regex("^(turuan mo ako|turuan mo ko|turuan ako|teach me|ituro mo sa akin kung paano|ituro mo kung paano|ipakita mo kung paano|show me how)\\s*(kung paano |paano |how to |to |mag-?)?", RegexOption.IGNORE_CASE)
+        /** How long the chat screen takes to step aside for the app behind it. */
+        private const val LEAVE_MS = 650L
 
         /** How often the follower may look again while the screen moves, and how long a gone target is waited for. */
         private const val FOLLOW_MS = 250L

@@ -83,7 +83,7 @@ class QuickCommandTest {
         assertNull(q("i-play ang lofi")) // which app? the agent decides
         assertNull(q("buksan ang link"))
         assertNull(q("anong oras ang meeting ko bukas"))
-        assertNull(q("i-on ang battery saver"))
+        assertEquals(QuickCommand.Switch(Toggle.BATTERY_SAVER, true), q("i-on ang battery saver"))
         assertNull(q(""))
     }
 }

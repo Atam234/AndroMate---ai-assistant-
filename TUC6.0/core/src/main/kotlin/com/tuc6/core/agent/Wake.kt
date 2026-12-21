@@ -37,7 +37,8 @@ object Wake {
  * ang Wi-Fi") makes it an order; the agent then ends by pointing instead of tapping.
  */
 object Router {
-    enum class Mode { POINT, DO }
+    /** POINT: an arrow on the screen. DO: the agent. CHAT: an answer in words (the chat in the app). TEACH: a lesson on the screen. */
+    enum class Mode { POINT, DO, CHAT, TEACH }
 
     /** Words that ask to be shown. Matched as whole words in the first few words. */
     private val SHOW = setOf(
@@ -62,6 +63,35 @@ object Router {
         var s = w.lowercase().trim('-', '\'', ',', '.', '?', '!')
         for (p in listOf("paki-", "paki", "mag-", "i-")) if (s.startsWith(p) && s.length > p.length + 1) { s = s.removePrefix(p); break }
         return s
+    }
+
+    /** Pointing words that leave no doubt: the arrow is wanted, not words. */
+    private val POINT_ONLY = setOf("ituro", "turo", "ituturo", "pakituro", "ipakita", "pakita", "ipapakita", "pakipakita", "show", "point", "locate")
+    private val WHERE = setOf("saan", "nasaan", "asan", "nasan", "where", "wheres")
+    /** "Ano ito?", "what is this button", "dito sa screen": about what is on the screen. */
+    private val DEICTIC = Regex("\\b(ito|iyan|yan|dito|diyan|this|that|here|screen|nakikita mo|see)\\b")
+    private val TEACH = Regex("^(turuan mo ako|turuan mo ko|turuan ako|teach me|ituro mo sa akin kung paano|ituro mo kung paano|ipakita mo kung paano|show me how)\\b")
+
+    /**
+     * The chat inside the app has nothing of its own on screen to point at, so most questions are just
+     * answered in words. Pointing (leave the app, arrow on what is behind it) only when asked for
+     * plainly, when the question is about what is on the screen, or when "where is X" names something
+     * on this phone ([onPhone]: an installed app or a setting). Orders go to the agent as everywhere.
+     */
+    fun inApp(text: String, onPhone: (String) -> Boolean = { false }): Mode {
+        val t = text.trim().lowercase()
+        if (TEACH.containsMatchIn(t)) return Mode.TEACH
+        val words = t.split(Regex("[\\s,?!.]+")).filter { it.isNotBlank() }
+        val head = words.take(4)
+        if (head.any { it in POINT_ONLY || stem(it) in POINT_ONLY }) return Mode.POINT
+        if (head.any { it in WHERE }) {
+            val subject = com.tuc6.core.snap.FastPointer.subject(text)
+            return if (subject != null && onPhone(subject)) Mode.POINT else Mode.CHAT
+        }
+        if (head.any { it in SHOW } && DEICTIC.containsMatchIn(t)) return Mode.POINT
+        val first = words.firstOrNull() ?: return Mode.CHAT
+        if (first in DO || stem(first) in DO || (first in setOf("pa", "paki", "please") && words.getOrNull(1)?.let { stem(it) in DO } == true)) return Mode.DO
+        return Mode.CHAT
     }
 
     fun route(text: String): Mode {

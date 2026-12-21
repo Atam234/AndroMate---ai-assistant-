@@ -5,20 +5,23 @@ TUC6.0 is an Android app that uses any LLM API as its brain and adds the eyes an
 *"Saan ang Wi-Fi?"*, *"Nasaan ang susi ko?"* or *"How do I turn on dark mode?"* and it draws a big
 arrow, ring or box over the app you are in or over the live camera picture, and answers in chat.
 
-- **Screen mode** — a small (44 dp) holographic **TUC** orb over every app. Drag it; it snaps to the edge
-  and half-hides. **Tap: chat** (type, no voice needed). **Long-press: ask by voice.**
-- **Chat** — a floating HUD panel: type *"Saan ang Bluetooth?"*, the panel steps aside and TUC points.
-  Tap any answer to point again. Quick chips: *Saan ang…*, *Ano ito?*, *Turuan ako* (step-by-step),
-  *Live*. In a lesson type `next`/`susunod` to skip a step and `stop`/`tama na` to end it. The last four
-  turns go to the brain, so follow-ups like *"at yung isa pa?"* work.
+- **The chat is the app** (`chat/ChatActivity.kt`) — open TUC6.0 and talk to Jarvis like any LLM chat:
+  type or tap 🎙, answers in words (with **bold** and lists), the conversation kept on the phone. No
+  floating orb. Orders are done on the phone (*"i-on ang dark mode"*, *"buksan ang YouTube at hanapin
+  ang lofi"*). Pointing (*"ituro ang Play Store"*, *"ano ito sa screen?"*, *"saan ang Bluetooth?"*) makes
+  the chat step aside and draws on the app behind it; the answer waits in the chat, and
+  *↗ ituro ulit* points again. Questions that are not about the phone are just answered
+  (`Router.inApp`). Yes/no questions (a call, a restart) get **OO, GAWIN / HINDI** buttons. From any other
+  app: say *"Jarvis"*, or add the **Jarvis** Quick Settings tile. Settings are behind ⚙.
+- **Full control with Shizuku or root** — see [Full control](#full-control-shizuku-or-root).
 - **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
   brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
   a bracket frame; guesses are dashed and read `≈ APPROX`.
 - **Jarvis agent** — say *"Jarvis"*, and after the ting *"buksan ang YouTube at hanapin ang lofi"*, or type an order in the chat
   (*"i-on ang Bluetooth"*, *"Jarvis, i-message si Mama: pauwi na ako"*). Questions are pointed at; orders
   are done: the agent looks, picks one typed action (tap, type, scroll, back, open an app, a switch...),
-  does it, looks again. A STOP strip stays at the top while it works; tapping the orb or saying
-  *"Jarvis"* also stops it. See [The agent](#the-agent).
+  does it, looks again. A STOP strip stays at the top while it works; saying *"Jarvis"* or typing
+  *"stop"* also stops it. See [The agent](#the-agent).
 - **Camera mode** — point at the real world. The phone itself names 80 kinds of things (cup, bottle,
   phone, laptop, chair, book, clock, person, car, dog...), so *"nasaan ang tasa?"* gets its arrow before
   the AI answers, and marks follow their things as the camera moves.
@@ -44,7 +47,34 @@ TUC only acts when you give it an order, and asks before anything that sends, pa
 Screenshots and screen text go only to the providers you set, only while answering you. Password fields
 are never sent as text and never typed into.
 
-<p><img src="docs/hud-marks.png" width="240"> <img src="docs/hud-chat.png" width="240"> <img src="docs/hud-agent.png" width="240"> <img src="docs/hud-agent-confirm.png" width="240"></p>
+<p><img src="docs/app-chat.png" width="240"> <img src="docs/app-welcome.png" width="240"> <img src="docs/hud-marks.png" width="240"> <img src="docs/hud-agent-confirm.png" width="240"></p>
+
+## Full control: Shizuku or root
+
+With [Shizuku](https://shizuku.rikka.app/) (ADB rights, no root) or root (Magisk, KernelSU), TUC runs
+the whole system through one shell (`agent/Privileged.kt`, `ShizukuShell.kt`, `RootShell.kt`). It runs
+only fixed templates with TUC's own names or numbers filled in (`core/agent/ShellCommands.kt`). The
+model never writes shell text, and typed text is ASCII-only and quoted.
+
+- **Instant, no AI:** Wi-Fi, Bluetooth, mobile data, airplane mode, do not disturb, rotation, location,
+  dark mode, battery saver, NFC, auto-brightness, brightness, force-stop an app (*"isara ang Facebook"*),
+  end every background app (*"isara lahat ng apps"*, *"linisin ang RAM"*), clear app caches (*"linisin
+  ang cache"*, reports the space won back), restart and power off (always confirmed), home, back,
+  recents, quick settings, screenshot and lock without Accessibility, and reading or clearing
+  notifications (*"basahin ang mga notification ko"*, `notify/TucNotifications.kt`).
+- **One tap, "Ibigay ang buong kontrol"** (`agent/PowerSetup.kt`): grants TUC the right to write secure
+  settings, the microphone, camera, contacts, calls and notifications, lifts Android 13+'s restricted
+  setting, lets TUC change system settings, puts it on the battery whitelist, allows the notification
+  reader and turns TUC on in Accessibility.
+- **TUC keeps itself on** (`AccessGuard`): with that right, whenever Android has turned the service off
+  (a crash, battery saving, an update), TUC writes itself back into Accessibility when the app starts,
+  when the chat opens, and before a request that needs the screen.
+- **The agent without Accessibility** (`agent/ShellPhone.kt`): `screencap` for the picture,
+  `uiautomator dump` for the named controls (`core/agent/UiDump.kt`), and `input` for taps, swipes, keys
+  and text. While it works a notification shows the step and has STOP. A question for you brings the
+  chat up with yes/no buttons.
+- **Without Shizuku or root** everything else still works. A switch opens its settings screen and the
+  agent taps it, and force-stop opens the app's info page.
 
 ## The agent
 
@@ -177,18 +207,21 @@ Requirements: Android Studio (Ladybug or newer) or the Android SDK with platform
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew -p core test              # the brain alone, no Android SDK needed
 HUD_PREVIEW_DIR=/tmp/hud ./gradlew :app:testDebugUnitTest --tests '*HudPreview*'
-                                    # renders the HUD marks and chat panel to PNG (Robolectric)
+                                    # renders the HUD marks and the chat screen to PNG (Robolectric)
 ```
 
-Install, open **TUC6.0**, follow the three cards: pick a brain, paste its API key and tap
-**Subukan ang key**; turn TUC on in Accessibility; tap **Buksan ang chat**. Android 11 (API 30) or newer.
+Install and open **TUC6.0**: the chat opens. Tap ⚙: pick a brain, paste its API key and tap
+**Subukan ang key**; with Shizuku running, tap **Payagan si TUC sa Shizuku** and then **Ibigay kay TUC
+ang buong kontrol** (this also turns TUC on in Accessibility); without it, turn TUC on in
+Accessibility yourself. Android 11 (API 30) or newer.
 
 ## Layout
 
 ```
 core/   pure Kotlin, tested on the JVM: parser, prompts, snapper, quick pointer, arrow layout,
         frame hash and pacer, image budget, providers (Claude / Gemini / OpenAI-compatible), lessons
-app/    Android: accessibility service + bubble + overlay, camera mode (CameraX, ML Kit OCR,
+app/    Android: the chat screen and Jarvis (chat/), accessibility service + HUD overlay, Shizuku/root
+        shell and self-setup (agent/), notification reader, camera mode (CameraX, ML Kit OCR,
         MediaPipe object detector, isa-isahin tours),
         Gemini Live (OkHttp WebSocket + AudioRecord/AudioTrack), voice, settings
 ```
