@@ -26,8 +26,8 @@ data class ProviderConfig(
 ) {
     companion object {
         val PRESETS: Map<String, ProviderConfig> = linkedMapOf(
+            "Gemini (Google)" to ProviderConfig(ProviderKind.GEMINI, GeminiModels.BASE_URL, "", GeminiModels.FAST_ALIAS),
             "Claude (Anthropic)" to ProviderConfig(ProviderKind.ANTHROPIC, "https://api.anthropic.com", "", "claude-opus-5-5"),
-            "Gemini (Google)" to ProviderConfig(ProviderKind.GEMINI, "https://generativelanguage.googleapis.com", "", "gemini-2.5-flash"),
             "OpenAI" to ProviderConfig(ProviderKind.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "", "gpt-4o"),
             "OpenRouter" to ProviderConfig(ProviderKind.OPENAI_COMPATIBLE, "https://openrouter.ai/api/v1", "", "qwen/qwen2.5-vl-72b-instruct"),
             "Groq" to ProviderConfig(ProviderKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "", "meta-llama/llama-4-scout-17b-16e-instruct"),
@@ -66,9 +66,10 @@ object Wire {
      */
     const val GEMINI_MIN_OUTPUT = 8192
 
-    fun build(cfg: ProviderConfig, req: VisionRequest): WireRequest = when (cfg.kind) {
+    /** [thinking] false leaves Gemini's thinking level out (for a model that does not take one). */
+    fun build(cfg: ProviderConfig, req: VisionRequest, thinking: Boolean = true): WireRequest = when (cfg.kind) {
         ProviderKind.OPENAI_COMPATIBLE -> openAi(cfg, req)
-        ProviderKind.GEMINI -> gemini(cfg, req)
+        ProviderKind.GEMINI -> gemini(cfg, req, thinking)
         ProviderKind.ANTHROPIC -> anthropic(cfg, req)
     }
 
@@ -100,7 +101,11 @@ object Wire {
         },
     )
 
-    private fun gemini(cfg: ProviderConfig, req: VisionRequest) = WireRequest(
+    /**
+     * Gemini 3 and newer: default temperature (Google warns that 0 can make them loop) and a low
+     * thinking level, so the arrow comes quickly. Older models: temperature 0.
+     */
+    private fun gemini(cfg: ProviderConfig, req: VisionRequest, thinking: Boolean) = WireRequest(
         cfg.baseUrl.trimEnd('/') + "/v1beta/models/${cfg.model}:generateContent",
         mapOf("x-goog-api-key" to cfg.apiKey, "Content-Type" to "application/json"),
         buildJsonObject {
@@ -116,7 +121,11 @@ object Wire {
                     }
                 }
             }
-            putJsonObject("generationConfig") { put("temperature", 0); put("maxOutputTokens", maxOf(cfg.maxTokens, GEMINI_MIN_OUTPUT)) }
+            putJsonObject("generationConfig") {
+                put("maxOutputTokens", maxOf(cfg.maxTokens, GEMINI_MIN_OUTPUT))
+                if (!GeminiModels.modern(cfg.model)) put("temperature", 0)
+                else if (thinking) putJsonObject("thinkingConfig") { put("thinkingLevel", "low") }
+            }
         },
     )
 
@@ -188,8 +197,19 @@ object Wire {
  */
 class LlmClient(private val cfg: ProviderConfig, private val http: HttpTransport, private val hedge: Hedge = Hedge()) {
     val config: ProviderConfig get() = cfg
-    fun ask(req: VisionRequest): String {
-        val w = Wire.build(cfg, req)
+    private var thinking = true
+
+    fun ask(req: VisionRequest): String = try {
+        send(req)
+    } catch (e: LlmException) {
+        // A Gemini model that does not take a thinking level says so once; ask again without it.
+        if (cfg.kind != ProviderKind.GEMINI || e.status != 400 || !thinking || "thinking" !in e.message.orEmpty().lowercase()) throw e
+        thinking = false
+        send(req)
+    }
+
+    private fun send(req: VisionRequest): String {
+        val w = Wire.build(cfg, req, thinking)
         val body = w.body.toString()
         return hedge.run { Wire.text(cfg, http.post(w.url, w.headers, body)) }
     }

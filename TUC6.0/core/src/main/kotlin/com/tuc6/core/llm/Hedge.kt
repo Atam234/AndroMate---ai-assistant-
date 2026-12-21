@@ -74,9 +74,9 @@ object LlmErrors {
             status == 429 || "resource_exhausted" in low || "quota" in low || "rate limit" in low ->
                 "Your AI key is out of quota, or too many questions came too fast. Free Gemini has a limit per minute and per day. Wait a little, or use another key or model."
             status == 401 || status == 403 || "api key not valid" in low || "invalid api key" in low || "permission" in low ->
-                "The API key is wrong or not active. Open TUC6.0 ⚙ and tap \"Test the key\"."
+                "TUC is not signed in to its AI, or the key stopped working. In TUC6.0 ⚙ tap \"Sign in with Google\"."
             status == 404 || ("not found" in low && "model" in low) ->
-                "The model${if (model.isNotBlank()) " \"$model\"" else ""} is not known. Change it in TUC6.0 ⚙ → ADVANCED."
+                "The model${if (model.isNotBlank()) " \"$model\"" else ""} is gone or not known. In TUC6.0 ⚙ tap \"Sign in with Google\" again to get the newest Gemini, or change it under Advanced."
             status in RETRY_CODES || "overloaded" in low -> "The AI server is busy right now. Try again in a few seconds."
             e is java.net.UnknownHostException || e is java.net.ConnectException -> "No internet, or the AI server cannot be reached."
             e is java.net.SocketTimeoutException || "timed out" in low || "timeout" in low -> "The AI took too long to answer. Try again, or pick a faster model."

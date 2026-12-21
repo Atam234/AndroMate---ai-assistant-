@@ -1,0 +1,83 @@
+package com.tuc6.core.llm
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * Gemini as TUC's own brain, set up from the user's Google account. Google renames and retires
+ * Gemini models every few months, so TUC never relies on one fixed name: it reads the list of
+ * models the user's key can call and picks the newest one that fits.
+ */
+object GeminiModels {
+    const val BASE_URL = "https://generativelanguage.googleapis.com"
+    const val LIST_URL = "$BASE_URL/v1beta/models?pageSize=1000"
+
+    /** Google's moving aliases: always a current model, used until the list has been read. */
+    const val FAST_ALIAS = "gemini-flash-latest"
+    const val SMART_ALIAS = "gemini-pro-latest"
+
+    /** FAST: Flash (quick, generous free limit). SMART: Pro (points better, slower, small free limit). */
+    enum class Tier { FAST, SMART }
+
+    data class Model(val id: String, val methods: Set<String>)
+
+    /** A Gemini API key as Google AI Studio shows it. */
+    private val KEY = Regex("AIza[0-9A-Za-z_\\-]{35}")
+
+    private val BRAIN = Regex("^gemini-(\\d+(?:\\.\\d+)?)-(flash|pro)(?:-(.+))?$")
+    private val VERSION = Regex("^gemini-(?:live-)?(\\d+(?:\\.\\d+)?)")
+
+    /** Variants that are not a general brain: images, speech, embeddings, small or special models. */
+    private val NOT_A_BRAIN = listOf("lite", "image", "tts", "audio", "live", "embedding", "exp", "robotics", "computer", "dialog", "search", "nano")
+
+    /** The key in [text] (a copied AI Studio key, maybe with spaces or a label around it), if any. */
+    fun findKey(text: String?): String? = text?.let { KEY.find(it)?.value }
+
+    fun parse(json: String): List<Model> {
+        val root = JsonTools.json.parseToJsonElement(json) as? JsonObject ?: return emptyList()
+        val models = root["models"] as? JsonArray ?: return emptyList()
+        return models.mapNotNull { m ->
+            val o = m as? JsonObject ?: return@mapNotNull null
+            val name = o["name"]?.jsonPrimitive?.content?.removePrefix("models/") ?: return@mapNotNull null
+            val methods = (o["supportedGenerationMethods"] as? JsonArray)?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
+            Model(name, methods)
+        }
+    }
+
+    /** "gemini-3.8-flash" → 3.8; aliases ("…-latest") count as newest. Null when there is no number. */
+    fun version(id: String): Double? =
+        if (id.endsWith("-latest")) 99.0 else VERSION.find(id)?.groupValues?.get(1)?.toDoubleOrNull()
+
+    /** Gemini 3 and newer think by level and want their default temperature. */
+    fun modern(id: String): Boolean = (version(id) ?: 0.0) >= 3.0
+
+    /** The newest stable model of the tier (a preview only when no stable one is there). */
+    fun pickBrain(models: List<Model>, tier: Tier): String? {
+        val usable = models.filter { "generateContent" in it.methods }
+        fun best(family: String): String? = usable.mapNotNull { m ->
+            val g = BRAIN.find(m.id) ?: return@mapNotNull null
+            val suffix = g.groupValues[3]
+            if (g.groupValues[2] != family || NOT_A_BRAIN.any { it in suffix }) return@mapNotNull null
+            Triple(m.id, g.groupValues[1].toDouble(), "preview" !in suffix)
+        }.sortedWith(compareByDescending<Triple<String, Double, Boolean>> { it.third }.thenByDescending { it.second }.thenBy { it.first.length })
+            .firstOrNull()?.first
+        val ids = usable.map { it.id }.toSet()
+        return when (tier) {
+            Tier.FAST -> best("flash") ?: FAST_ALIAS.takeIf { it in ids }
+            Tier.SMART -> best("pro") ?: SMART_ALIAS.takeIf { it in ids } ?: best("flash") ?: FAST_ALIAS.takeIf { it in ids }
+        }
+    }
+
+    /** The newest model that talks live (bidiGenerateContent), Flash first. */
+    fun pickLive(models: List<Model>): String? = models.filter { "bidiGenerateContent" in it.methods && it.id.startsWith("gemini") }
+        .sortedWith(
+            compareByDescending<Model> { "flash" in it.id }
+                .thenByDescending { version(it.id) ?: 0.0 }
+                .thenByDescending { "preview" !in it.id }
+                .thenBy { it.id.length },
+        ).firstOrNull()?.id
+
+    /** "gemini-3.8-flash" → "Gemini 3.8 Flash", for the screen. */
+    fun pretty(id: String): String = id.split('-').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+}

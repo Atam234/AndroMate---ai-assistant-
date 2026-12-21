@@ -93,7 +93,7 @@ class VisionTest {
         val e = assertFailsWith<LlmException> { LlmClient(cfg, quota, Hedge(retryPauseMs = 1)).ask(VisionRequest("", "q", null, 0, 0)) }
         assertEquals(1, quotaCalls.get())
         assertTrue("quota" in LlmErrors.friendly(e))
-        assertTrue("API key" in LlmErrors.friendly(LlmException("HTTP 400: API key not valid", 400)))
+        assertTrue("Sign in with Google" in LlmErrors.friendly(LlmException("HTTP 400: API key not valid", 400)))
         assertTrue("gemini-9" in LlmErrors.friendly(LlmException("HTTP 404: models/gemini-9 is not found", 404), "gemini-9"))
     }
 

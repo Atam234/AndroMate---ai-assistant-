@@ -60,6 +60,8 @@ class HudPreviewTest {
     /** The chat inside the app: a conversation, and the welcome screen of a new chat. */
     @Test fun chatInTheApp() {
         val log = ctx.tuc.chat
+        val signedIn = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
+        ctx.tuc.settings.brain = signedIn
         log.clear()
         log.add(ChatLog.Who.USER, "What should I cook for dinner tonight?")
         log.add(ChatLog.Who.TUC, "Try **chicken adobo**: easy, and great with rice.\n- Chicken, soy sauce, vinegar, garlic, pepper\n- Simmer for 30 minutes, then reduce the sauce")
@@ -71,6 +73,7 @@ class HudPreviewTest {
         log.ask("⚠ Really restart the phone?") {}
         save(activityShot(), "app-chat.png")
         log.clear()
+        ctx.tuc.settings.brain = signedIn.copy(apiKey = "") // a first run: one button signs in
         save(activityShot(), "app-welcome.png")
     }
 

@@ -29,6 +29,8 @@ import com.tuc6.app.agent.AccessGuard
 import com.tuc6.app.agent.Privileged
 import com.tuc6.app.camera.CameraActivity
 import com.tuc6.app.overlay.Glyph
+import com.tuc6.app.brain.GeminiSetup
+import com.tuc6.app.brain.GoogleLink
 import com.tuc6.app.overlay.Hud
 import com.tuc6.app.overlay.HudDial
 import com.tuc6.app.overlay.HudKit
@@ -55,6 +57,8 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private var shown = -1
     private val voice by lazy { Voice(this) }
     private val ticker = object : Runnable { override fun run() { refreshPower(); window.decorView.postDelayed(this, 1500) } }
+    private val link = GoogleLink(this) { st -> onGoogle(st) }
+    private var googleNote: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,6 +75,38 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         window.decorView.post(ticker)
         // TUC was turned off (crash, battery saver, update): put it back on if Shizuku/root allowed it once.
         Thread { AccessGuard.heal(this, 0) }.start()
+        Thread { GeminiSetup.refreshIfStale(tuc.settings) }.start() // Google retires models: move to the newest
+    }
+
+    override fun onStop() { link.onLeave(); super.onStop() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) link.onFocus() }
+
+    private fun onGoogle(st: GoogleLink.Status) {
+        if (st.ok == true) { toast(st.text.removePrefix("✓ ")); shown = -1; render(); refreshPower(); return }
+        val note = googleNote ?: return toast(st.text)
+        note.text = st.text
+        note.setTextColor(if (st.ok == false) Hud.AMBER else Hud.TEXT_DIM)
+    }
+
+    /** First run: one button gives Jarvis a brain (Gemini on the user's Google account). */
+    private fun signInPanel() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = Hud.PanelDrawable(context)
+        setPadding(dp(18), dp(16), dp(18), dp(16))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
+        addView(Hud.label(HudTextView(context), mono = true, sizeSp = 12f, color = Hud.CYAN).apply { text = "◎ GIVE JARVIS A BRAIN" })
+        addView(Hud.label(HudTextView(context), sizeSp = 14f, color = Hud.TEXT).apply {
+            text = "Sign in with your Google account. Jarvis thinks with Google Gemini: free to start, no card needed."
+            setPadding(0, dp(6), 0, dp(4))
+        })
+        addView(HudKit.button(context, "Sign in with Google", Glyph.PERSON) { link.start() }.apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+        })
+        googleNote = Hud.label(HudTextView(context), sizeSp = 12.5f, color = Hud.TEXT_DIM).apply {
+            text = "Pick your account. Google AI Studio opens: tap \"Create API key\" and copy it, then come back. TUC does the rest."
+            setPadding(0, dp(8), 0, dp(4))
+        }.also { addView(it) }
+        addView(HudKit.chip(context, "Paste the key", Glyph.KEY) { link.pasteFromClipboard() })
     }
 
     override fun onPause() {
@@ -161,6 +197,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         val msgs = log.messages
         if (msgs.size == shown && msgs.all { views.containsKey(it.id) }) { msgs.forEach { m -> views[m.id]?.let { bind(it, m) } }; return }
         list.removeAllViews(); views.clear()
+        googleNote = null
         if (msgs.isEmpty()) list.addView(welcome())
         for (m in msgs) { val v = bubble(m); views[m.id] = v; list.addView(v) }
         shown = msgs.size
@@ -213,6 +250,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun welcome() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(8), dp(40), dp(8), dp(8))
+        if (tuc.settings.brain.apiKey.isBlank()) addView(signInPanel())
         addView(Hud.label(HudTextView(context), sizeSp = 26f).apply { text = "How can I help?" })
         addView(Hud.label(HudTextView(context), sizeSp = 14f, color = Hud.TEXT_DIM).apply {
             text = "Ask me anything, or give me an order: I can do things on your phone and point at them."
@@ -286,12 +324,15 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         val acc = TucAccessibilityService.instance != null
         val via = Privileged.via().label
         val wake = tuc.settings.wakeOn
+        val brain = tuc.settings.brain
+        val thinks = brain.apiKey.isNotBlank()
         powerLine.text = listOf(
+            if (tuc.settings.geminiReady) "✓ GEMINI" else if (thinks) "✓ AI" else "✗ SIGN IN",
             if (acc) "✓ ACCESSIBILITY" else "✗ ACCESSIBILITY",
             if (via.isNotBlank()) "✓ ${via.uppercase()}" else "✗ SHIZUKU",
             if (wake && acc) "🎙 \"${tuc.settings.wakeName.uppercase()}\"" else "○ WAKE",
-        ).joinToString("  ·  ") + if (!acc || via.isBlank()) "   ▸ fix" else ""
-        powerLine.setTextColor(if (acc && via.isNotBlank()) Hud.TEXT_DIM else Hud.AMBER)
+        ).joinToString("  ·  ") + if (!acc || via.isBlank() || !thinks) "   ▸ fix" else ""
+        powerLine.setTextColor(if (acc && via.isNotBlank() && thinks) Hud.TEXT_DIM else Hud.AMBER)
         refreshState()
     }
 

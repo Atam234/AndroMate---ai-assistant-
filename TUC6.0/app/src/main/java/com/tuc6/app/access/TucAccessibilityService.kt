@@ -674,8 +674,8 @@ class TucAccessibilityService : AccessibilityService() {
     @SuppressLint("MissingPermission")
     fun toggleLive() {
         if (live != null) { stopLive(); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ OFF"); return }
-        val key = tuc.settings.geminiLiveKey
-        if (key.isBlank()) { chat.add(ChatLog.Who.SYSTEM, "Add the Gemini API key (Live) first: ⚙ Settings ▸ Advanced."); return }
+        val key = tuc.settings.liveKeyOrBrain
+        if (key.isBlank()) { chat.add(ChatLog.Who.SYSTEM, "Sign in with Google first (⚙ Settings ▸ 1): Live talks with Gemini."); return }
         ear.pause() // Live needs the microphone
         chat.close()
         val io = AudioIO().also { audio = it }

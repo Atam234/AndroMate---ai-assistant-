@@ -333,8 +333,8 @@ class CameraActivity : AppCompatActivity() {
     private fun toggleLive() {
         if (live != null) { stopLive(); return }
         player.stop(silent = true); tourItems = emptyList(); hideTourBar()
-        val key = tuc.settings.geminiLiveKey
-        if (key.isBlank()) { caption.text = "Add the Gemini API key for Live first."; return }
+        val key = tuc.settings.liveKeyOrBrain
+        if (key.isBlank()) { caption.text = "Sign in with Google first (⚙ Settings ▸ 1): Live talks with Gemini."; return }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2); return
         }

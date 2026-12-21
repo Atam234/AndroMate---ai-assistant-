@@ -1,6 +1,7 @@
 package com.tuc6.app
 
 import android.content.Context
+import com.tuc6.core.llm.GeminiModels
 import com.tuc6.core.llm.ProviderConfig
 import com.tuc6.core.llm.ProviderKind
 
@@ -12,8 +13,40 @@ class Settings(context: Context) {
     private val p = context.getSharedPreferences("tuc6", Context.MODE_PRIVATE)
 
     var brain: ProviderConfig
-        get() = read("brain") ?: ProviderConfig.PRESETS.getValue("Claude (Anthropic)")
+        get() = read("brain") ?: ProviderConfig.PRESETS.getValue("Gemini (Google)")
         set(v) = write("brain", v)
+
+    /** The Google account Gemini was set up with ("" = not signed in with Google). */
+    var googleAccount: String
+        get() = p.getString("google.account", "")!!
+        set(v) = p.edit().putString("google.account", v).apply()
+
+    /** Flash (fast) or Pro (smartest) when TUC picks the Gemini model itself. */
+    var geminiTier: GeminiModels.Tier
+        get() = runCatching { GeminiModels.Tier.valueOf(p.getString("gemini.tier", "FAST")!!) }.getOrDefault(GeminiModels.Tier.FAST)
+        set(v) = p.edit().putString("gemini.tier", v.name).apply()
+
+    /** TUC picks the newest Gemini itself (false once the model was typed in by hand). */
+    var geminiAuto: Boolean
+        get() = p.getBoolean("gemini.auto", true)
+        set(v) = p.edit().putBoolean("gemini.auto", v).apply()
+
+    /** When the model list was last read (Google retires models; TUC moves on by itself). */
+    var geminiCheckedAt: Long
+        get() = p.getLong("gemini.checked", 0L)
+        set(v) = p.edit().putLong("gemini.checked", v).apply()
+
+    /** When "Sign in with Google" sent the user to AI Studio (0 = not waiting for a key). */
+    var googleSignInAt: Long
+        get() = p.getLong("google.signInAt", 0L)
+        set(v) = p.edit().putLong("google.signInAt", v).commit().let { }
+
+    /** Gemini is the brain and has a key. */
+    val geminiReady: Boolean get() = brain.let { it.kind == ProviderKind.GEMINI && it.apiKey.isNotBlank() }
+
+    /** The key for Gemini Live: its own, or the brain's when the brain is Gemini. */
+    val liveKeyOrBrain: String
+        get() = geminiLiveKey.ifBlank { brain.takeIf { it.kind == ProviderKind.GEMINI }?.apiKey.orEmpty() }
 
     /** Optional UGround-style grounding model; null means the brain grounds its own [FIND:...] marks. */
     var grounder: ProviderConfig?
@@ -112,6 +145,7 @@ class Settings(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_LIVE_MODEL = "gemini-live-2.5-flash-preview"
+        /** Until the model list has been read; then the newest live model the key can use. */
+        const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-09-2025"
     }
 }

@@ -32,6 +32,8 @@ import com.tuc6.app.overlay.HudKit
 import com.tuc6.app.overlay.HudTextView
 import com.tuc6.core.agent.TucBrain
 import com.tuc6.core.llm.LlmClient
+import com.tuc6.app.brain.GoogleLink
+import com.tuc6.core.llm.GeminiModels
 import com.tuc6.core.llm.ProviderConfig
 import com.tuc6.core.llm.ProviderKind
 import com.tuc6.core.llm.UrlConnectionTransport
@@ -81,6 +83,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootButton: HudButton
     private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refreshStates() } }
     private val presetNames = ProviderConfig.PRESETS.keys.toList()
+    private lateinit var googleState: TextView
+    private lateinit var googleButton: HudButton
+    private lateinit var googleMore: LinearLayout
+    private lateinit var smartBox: CheckBox
+    private val link = GoogleLink(this) { st -> onGoogle(st) }
+    /** What the brain fields were filled from: save() writes them back only when the user changed them. */
+    private var shownBrain: ProviderConfig? = null
+    private var shownLive: Pair<String, String>? = null
+    private var skipPreset = false
     private val kinds = ProviderKind.entries.map { it.name }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,6 +106,46 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() { super.onResume(); window.decorView.post(ticker) }
     override fun onPause() { super.onPause(); window.decorView.removeCallbacks(ticker); save() }
+    override fun onStop() { link.onLeave(); super.onStop() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) link.onFocus() }
+
+    private fun onGoogle(st: GoogleLink.Status) {
+        if (st.ok == true) fillBrain()
+        refreshGoogle(st)
+    }
+
+    /** The brain card: who is signed in and which Gemini thinks, or how to sign in. */
+    private fun refreshGoogle(st: GoogleLink.Status? = null) {
+        val b = s.brain
+        val signedIn = s.geminiReady
+        googleButton.text = if (signedIn) "Sign in with another Google account" else "Sign in with Google"
+        googleButton.glyph = Glyph.PERSON
+        googleButton.setTextColor(if (signedIn) Hud.TEXT_DIM else Hud.CYAN)
+        googleMore.visibility = if (signedIn) View.VISIBLE else View.GONE
+        val now = when {
+            signedIn -> "✓ GEMINI: ${GeminiModels.pretty(b.model).uppercase()}" + s.googleAccount.takeIf { it.isNotBlank() }?.let { "\n✓ GOOGLE: $it" }.orEmpty()
+            b.apiKey.isNotBlank() -> "○ Now thinking with ${b.model} (another AI). Sign in with Google to use Gemini."
+            else -> "✗ No brain yet. Sign in with Google: it is free to start, no card needed."
+        }
+        googleState.text = listOfNotNull(st?.text, now.takeUnless { st?.ok == true }).joinToString("\n")
+        googleState.setTextColor(when {
+            st?.ok == false -> Hud.AMBER
+            st != null && st.ok == null -> Hud.TEXT_DIM
+            signedIn -> Hud.CYAN
+            else -> Hud.AMBER
+        })
+    }
+
+    /** Puts the saved brain back into the advanced fields (after signing in, they would be stale). */
+    private fun fillBrain() {
+        if (!::model.isInitialized) return
+        val b = s.brain
+        val i = presetNames.indexOfFirst { ProviderConfig.PRESETS[it]?.baseUrl == b.baseUrl }.coerceAtLeast(0)
+        if (preset.selectedItemPosition != i) { skipPreset = true; preset.setSelection(i) }
+        kind.setSelection(kinds.indexOf(b.kind.name)); base.setText(b.baseUrl); key.setText(b.apiKey); model.setText(b.model)
+        liveKey.setText(s.geminiLiveKey); liveModel.setText(s.geminiLiveModel)
+        shownBrain = brainConfig(); shownLive = s.geminiLiveKey to s.geminiLiveModel
+    }
 
     /** On in Accessibility settings, even before (or between) its connections. */
     private fun serviceEnabled(): Boolean {
@@ -185,13 +236,23 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(12))
         })
 
-        // Step 1: the brain.
-        col.addView(card("1 ▸ CHOOSE AN AI", Glyph.TARGET) { c ->
-            c.addView(note("Where TUC gets its brain. You need an API key from the provider you pick."))
-            preset = spinner(presetNames).also { c.addView(it) }
-            key = field(c, "API key", s.brain.apiKey, secret = true)
-            c.addView(hudButton("Test the key", Glyph.KEY) { testKey() })
-            keyResult = note("").also { c.addView(it) }
+        // Step 1: the brain, Gemini on the user's own Google account.
+        col.addView(card("1 ▸ GEMINI BRAIN: YOUR GOOGLE ACCOUNT", Glyph.TARGET) { c ->
+            c.addView(note("Jarvis thinks with Google Gemini, on your own Google account. Free to start; Google gives each account a daily free amount."))
+            googleState = note("").also { c.addView(it) }
+            googleButton = hudButton("Sign in with Google", Glyph.PERSON) { save(); link.start() }.also { c.addView(it) }
+            c.addView(note("1  Pick your Google account.\n2  Google AI Studio opens as that account: tap \"Create API key\", then copy it.\n3  Come back to TUC. It takes the key, picks the newest Gemini, tests it and clears the clipboard."))
+            c.addView(hudButton("Paste the key", Glyph.KEY, solid = false) { link.pasteFromClipboard() })
+            smartBox = HudKit.check(CheckBox(this)).apply {
+                text = "Smartest Gemini (Pro): points better, but slower and with a smaller free amount"
+                isChecked = s.geminiTier == GeminiModels.Tier.SMART; setTextColor(Hud.TEXT)
+                setOnCheckedChangeListener { _, on ->
+                    s.geminiTier = if (on) GeminiModels.Tier.SMART else GeminiModels.Tier.FAST
+                    if (s.geminiReady) link.connect(s.brain.apiKey)
+                }
+            }.also { c.addView(it) }
+            googleMore = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also { c.addView(it) }
+            googleMore.addView(hudButton("Sign out", Glyph.CROSS, solid = false) { link.signOut(); fillBrain() })
         })
 
         // Full control: Shizuku or root.
@@ -281,7 +342,12 @@ class MainActivity : AppCompatActivity() {
             toggle.text = if (show) "ADVANCED ▴" else "ADVANCED ▾"
         }
         col.addView(toggle)
-        advanced.addView(card("MODEL", Glyph.GEAR) { c ->
+        advanced.addView(card("ANOTHER AI INSTEAD OF GEMINI", Glyph.GEAR) { c ->
+            c.addView(note("Only if you want another provider (Claude, OpenAI, a model on your own network), with its own API key. Signing in with Google sets all of this for you."))
+            preset = spinner(presetNames).also { c.addView(it) }
+            key = field(c, "API key", s.brain.apiKey, secret = true)
+            c.addView(hudButton("Test the key", Glyph.KEY) { testKey() })
+            keyResult = note("").also { c.addView(it) }
             kind = spinner(kinds).also { it.setSelection(kinds.indexOf(s.brain.kind.name)); c.addView(it) }
             base = field(c, "Base URL", s.brain.baseUrl)
             model = field(c, "Model", s.brain.model)
@@ -309,10 +375,13 @@ class MainActivity : AppCompatActivity() {
         // Picking a preset fills the advanced fields; the current settings pick the initial preset.
         val current = presetNames.indexOfFirst { ProviderConfig.PRESETS[it]?.baseUrl == s.brain.baseUrl }.coerceAtLeast(0)
         preset.setSelection(current)
+        shownBrain = brainConfig(); shownLive = s.geminiLiveKey to s.geminiLiveModel
+        refreshGoogle(if (s.googleSignInAt != 0L) GoogleLink.Status(null, "⟳ Waiting for the key from Google AI Studio…") else null)
         var first = true
         preset.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 if (first) { first = false; return }
+                if (skipPreset) { skipPreset = false; return }
                 val p = ProviderConfig.PRESETS.getValue(presetNames[pos])
                 kind.setSelection(kinds.indexOf(p.kind.name)); base.setText(p.baseUrl); model.setText(p.model)
                 keyResult.text = ""
@@ -326,10 +395,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun save() {
         if (!::speak.isInitialized) return
-        s.brain = brainConfig()
+        val typed = brainConfig()
+        if (typed != shownBrain) { // the user changed the brain by hand (not a sign-in behind the fields' back)
+            if (typed.kind == ProviderKind.GEMINI && typed.model != shownBrain?.model) s.geminiAuto = false
+            s.brain = typed; shownBrain = typed
+        }
         s.grounder = if (useGrounder.isChecked) ProviderConfig(ProviderKind.OPENAI_COMPATIBLE, gBase.text.toString().trim(), gKey.text.toString().trim(), gModel.text.toString().trim()) else null
-        s.geminiLiveKey = liveKey.text.toString().trim()
-        s.geminiLiveModel = liveModel.text.toString().trim().ifBlank { Settings.DEFAULT_LIVE_MODEL }
+        val live = liveKey.text.toString().trim() to liveModel.text.toString().trim().ifBlank { Settings.DEFAULT_LIVE_MODEL }
+        if (live != shownLive) { s.geminiLiveKey = live.first; s.geminiLiveModel = live.second; shownLive = live }
         s.language = language.text.toString().trim().ifBlank { s.language }
         s.markSeconds = seconds.text.toString().toIntOrNull() ?: 12
         s.speak = speak.isChecked

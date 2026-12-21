@@ -1,7 +1,7 @@
 # TUC6.0 — the AI that points
 
 Most LLMs are good at answering but cannot **point** at where something is on your screen.
-TUC6.0 is an Android app that uses any LLM API as its brain and adds the eyes and the finger: ask
+TUC6.0 is an Android app that uses Google Gemini (or any LLM API) as its brain and adds the eyes and the finger: ask
 *"Where is Wi-Fi?"*, *"Where are my keys?"* or *"How do I turn on dark mode?"* and it draws a big
 arrow, ring or box over the app you are in or over the live camera picture, and answers in chat.
 
@@ -48,8 +48,18 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   live model shows where while it talks.
 - **Lessons** — "Teach me step by step": numbered steps with a *why*, each one completes by itself
   when you tap the target, the screen changes, or the expected words appear.
-- **Any brain** — Claude, Gemini, OpenAI, OpenRouter, Groq, Ollama/LM Studio on your LAN, or vLLM.
-  Optional second model as a **grounder** (UGround) for pixel-precise points.
+- **Gemini brain, sign in with Google** (`brain/GoogleLink.kt`, `core/llm/GeminiModels.kt`) — on first
+  run the chat shows one button, **Sign in with Google**: pick the Google account on the phone, Google
+  AI Studio opens as that account, tap *Create API key* and copy it, and come back. TUC takes the key
+  from the clipboard (and clears it), reads the list of models the key can call, picks the newest stable
+  Gemini Flash (or Pro, if asked for), tests it, and uses the same key for Live. Every few days it reads
+  the list again and moves on when Google retires a model. Gemini 3 and newer are asked with a low
+  thinking level and their own temperature, so the arrow comes quickly.
+  Why a key and not only the login: Google lets an app call Gemini with a person's Google login (OAuth)
+  only when the app's publisher has registered it in a Google Cloud project; TUC has no such
+  publisher, so it uses the free key Google AI Studio makes for the person's own account.
+- **Other brains** — under ⚙ ▸ Advanced: Claude, OpenAI, OpenRouter, Groq, Ollama/LM Studio on your
+  LAN, or vLLM. Optional second model as a **grounder** (UGround) for pixel-precise points.
 
 TUC only acts when you give it an order, and asks before anything that sends, pays, deletes or calls.
 Screenshots and screen text go only to the providers you set, only while answering you. Password fields
@@ -218,8 +228,8 @@ HUD_PREVIEW_DIR=/tmp/hud ./gradlew :app:testDebugUnitTest --tests '*HudPreview*'
                                     # renders the HUD marks and the chat screen to PNG (Robolectric)
 ```
 
-Install and open **TUC6.0**: the chat opens. Tap ⚙: pick a brain, paste its API key and tap
-**Test the key**; with Shizuku running, tap **Allow TUC in Shizuku** and then **Give TUC full
+Install and open **TUC6.0**: the chat opens. Tap **Sign in with Google** and follow the three
+steps (pick the account, *Create API key* and copy it in AI Studio, come back); with Shizuku running, tap **Allow TUC in Shizuku** and then **Give TUC full
 control** (this also turns TUC on in Accessibility); without it, turn TUC on in
 Accessibility yourself. Android 11 (API 30) or newer.
 
