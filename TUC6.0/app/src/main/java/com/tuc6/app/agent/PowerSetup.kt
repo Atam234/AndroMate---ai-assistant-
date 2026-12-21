@@ -34,16 +34,16 @@ object PowerSetup {
         val pkg = ctx.packageName
         val steps = mutableListOf<Step>()
         fun step(name: String, cmd: String) { steps += Step(name, runCatching { Privileged.run(cmd).first == 0 }.getOrDefault(false)) }
-        step("Sumulat sa secure settings (para kusang bumalik si TUC)", ShellCommands.grant(pkg, Manifest.permission.WRITE_SECURE_SETTINGS))
+        step("Write secure settings (so TUC turns itself back on)", ShellCommands.grant(pkg, Manifest.permission.WRITE_SECURE_SETTINGS))
         // Android 13+ hides Accessibility from apps installed outside a store until this is allowed.
         if (Build.VERSION.SDK_INT >= 33) runCatching { Privileged.run("appops set $pkg ACCESS_RESTRICTED_SETTINGS allow") }
         val perms = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
         if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
-        steps += Step("Mikropono, camera, contacts, pagtawag", perms.all { p -> runCatching { Privileged.run(ShellCommands.grant(pkg, p)).first == 0 }.getOrDefault(false) })
-        step("Baguhin ang system settings (liwanag, ikot)", ShellCommands.allowWriteSettings(pkg))
-        step("Hindi papatayin ng battery saver", ShellCommands.keepAwake(pkg))
-        step("Basahin ang notifications", ShellCommands.allowNotificationListener(ComponentName(ctx, TucNotifications::class.java).flattenToString()))
-        steps += Step("I-on si TUC sa Accessibility", AccessGuard.ensureOn(ctx))
+        steps += Step("Microphone, camera, contacts, calls", perms.all { p -> runCatching { Privileged.run(ShellCommands.grant(pkg, p)).first == 0 }.getOrDefault(false) })
+        step("Change system settings (brightness, rotation)", ShellCommands.allowWriteSettings(pkg))
+        step("Battery saver will not stop TUC", ShellCommands.keepAwake(pkg))
+        step("Read notifications", ShellCommands.allowNotificationListener(ComponentName(ctx, TucNotifications::class.java).flattenToString()))
+        steps += Step("Turn on TUC in Accessibility", AccessGuard.ensureOn(ctx))
         return steps
     }
 }

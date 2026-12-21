@@ -52,7 +52,7 @@ class Hedge(
     }
 }
 
-/** What went wrong with the AI, in words the user can act on (Tagalog, like the rest of TUC). */
+/** What went wrong with the AI, in words the user can act on (English, like the rest of TUC). */
 object LlmErrors {
     private val RETRY_CODES = setOf(408, 425, 500, 502, 503, 504, 529)
 
@@ -72,17 +72,17 @@ object LlmErrors {
         val status = (e as? LlmException)?.status ?: 0
         return when {
             status == 429 || "resource_exhausted" in low || "quota" in low || "rate limit" in low ->
-                "Ubos na ang quota ng AI key mo, o sunod-sunod ang tanong. Ang libreng Gemini ay may limit kada minuto at kada araw. Maghintay nang kaunti, o gumamit ng ibang key o model."
+                "Your AI key is out of quota, or too many questions came too fast. Free Gemini has a limit per minute and per day. Wait a little, or use another key or model."
             status == 401 || status == 403 || "api key not valid" in low || "invalid api key" in low || "permission" in low ->
-                "Mali o hindi aktibo ang API key. Buksan ang TUC6.0 at pindutin ang \"Subukan ang key\"."
+                "The API key is wrong or not active. Open TUC6.0 ⚙ and tap \"Test the key\"."
             status == 404 || ("not found" in low && "model" in low) ->
-                "Hindi kilala ang model${if (model.isNotBlank()) " na \"$model\"" else ""}. Palitan ito sa TUC6.0 → ADVANCED."
-            status in RETRY_CODES || "overloaded" in low -> "Abala ang AI server ngayon. Subukan ulit pagkalipas ng ilang segundo."
-            e is java.net.UnknownHostException || e is java.net.ConnectException -> "Walang internet, o hindi maabot ang AI server."
-            e is java.net.SocketTimeoutException || "timed out" in low || "timeout" in low -> "Masyadong matagal sumagot ang AI. Subukan ulit, o pumili ng mas mabilis na model."
-            "declined" in low || "blocked" in low || "safety" in low -> "Tumanggi ang AI sa tanong na ito. Subukang iba ang pagkakatanong."
-            "finishreason" in low -> "Walang naibigay na sagot ang AI ($m). Subukan ulit."
-            else -> "May problema sa AI: ${m.take(160)}"
+                "The model${if (model.isNotBlank()) " \"$model\"" else ""} is not known. Change it in TUC6.0 ⚙ → ADVANCED."
+            status in RETRY_CODES || "overloaded" in low -> "The AI server is busy right now. Try again in a few seconds."
+            e is java.net.UnknownHostException || e is java.net.ConnectException -> "No internet, or the AI server cannot be reached."
+            e is java.net.SocketTimeoutException || "timed out" in low || "timeout" in low -> "The AI took too long to answer. Try again, or pick a faster model."
+            "declined" in low || "blocked" in low || "safety" in low -> "The AI declined this question. Try asking it another way."
+            "finishreason" in low -> "The AI gave no answer ($m). Try again."
+            else -> "Something went wrong with the AI: ${m.take(160)}"
         }
     }
 }

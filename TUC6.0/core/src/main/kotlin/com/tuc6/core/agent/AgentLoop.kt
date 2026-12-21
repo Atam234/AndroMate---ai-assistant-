@@ -53,52 +53,52 @@ class AgentLoop(
         var needPicture = true
         var lastScreen = ""
         for (n in 1..maxSteps) {
-            if (cancelled()) return AgentResult(false, "Itinigil.", n - 1)
+            if (cancelled()) return AgentResult(false, "Stopped.", n - 1)
             var frame = if (needPicture) phone.look() else phone.glance()
             if (frame.jpeg == null && !TextOnly.enough(frame)) frame = phone.look()
             val screen = screenKey(frame)
             val space = Wire.coordSpace(client.config, frame.width, frame.height)
             val reply = client.ask(VisionRequest(AgentPrompt.system(language), AgentPrompt.user(goal, frame, space, log, n, maxSteps, phone.abilities), frame.jpeg, frame.width, frame.height))
-            if (cancelled()) return AgentResult(false, "Itinigil.", n - 1)
+            if (cancelled()) return AgentResult(false, "Stopped.", n - 1)
             val parsed = runCatching { AgentParser.parseMany(reply, space, frame) }
             val steps = parsed.getOrNull()
             if (steps != null && steps.first().action == AgentAction.Look) {
-                if (frame.jpeg != null) { if (++errors >= 3) return AgentResult(false, "Hindi ko maintindihan ang sagot ng AI.", n); log += "$n. (you already have the screenshot; choose an action)" }
+                if (frame.jpeg != null) { if (++errors >= 3) return AgentResult(false, "I could not understand the AI's reply.", n); log += "$n. (you already have the screenshot; choose an action)" }
                 needPicture = true
                 continue
             }
             val step = steps?.first()
             if (step == null) {
                 val why = parsed.exceptionOrNull()?.message.orEmpty()
-                if (++errors >= 3) return AgentResult(false, "Hindi ko maintindihan ang sagot ng AI: $why", n)
+                if (++errors >= 3) return AgentResult(false, "I could not understand the AI's reply: $why", n)
                 log += "$n. (invalid reply: $why; answer with ONE JSON object)"
                 phone.report(AgentEvent.Retry(why))
                 continue
             }
             when (step.action) {
-                AgentAction.Done -> return AgentResult(true, step.say.ifBlank { "Tapos na." }, n)
+                AgentAction.Done -> return AgentResult(true, step.say.ifBlank { "Done." }, n)
                 is AgentAction.Point -> {
                     val a = step.action as AgentAction.Point
                     val rect = when (val t = a.target) {
                         is Target.Element -> frame.elements.firstOrNull { it.id == t.id }?.bounds
                         is Target.Point -> com.tuc6.core.model.Rect(t.x - 30f, t.y - 30f, 60f, 60f)
                     }
-                    return AgentResult(true, step.say.ifBlank { "Ito po." }, n, pointAt = rect)
+                    return AgentResult(true, step.say.ifBlank { "Here it is." }, n, pointAt = rect)
                 }
-                AgentAction.Ask -> return AgentResult(false, step.say.ifBlank { "Kailangan kita rito." }, n, needsUser = true)
+                AgentAction.Ask -> return AgentResult(false, step.say.ifBlank { "I need you here." }, n, needsUser = true)
                 else -> Unit
             }
             // Same action on the same screen three times: it is not working.
             val key = describe(step.action, frame) + "|" + screenKey(frame)
-            if ((seen.merge(key, 1, Int::plus) ?: 0) >= 3) return AgentResult(false, "Paulit-ulit lang ako sa \"${step.say.ifBlank { step.action.verb }}\"; ikaw na po muna rito.", n, needsUser = true)
+            if ((seen.merge(key, 1, Int::plus) ?: 0) >= 3) return AgentResult(false, "I keep repeating \"${step.say.ifBlank { step.action.verb }}\"; please take over here.", n, needsUser = true)
             when (val v = RiskPolicy.check(step, frame)) {
                 is RiskPolicy.Verdict.Block -> {
                     phone.report(AgentEvent.Blocked(v.reason))
-                    if (++blocks >= 2) return AgentResult(false, "Hindi ko gagawin ito: ${v.reason}.", n, needsUser = true)
+                    if (++blocks >= 2) return AgentResult(false, "I will not do this: ${v.reason}.", n, needsUser = true)
                     log += "$n. ${describe(step.action, frame)} -> REFUSED by the phone: ${v.reason}. Do not try that again; let the user do it (ask) or choose another way."
                     continue
                 }
-                is RiskPolicy.Verdict.Confirm -> if (!phone.confirm(step, v.reason)) return AgentResult(false, "Sige, hindi ko itinuloy.", n)
+                is RiskPolicy.Verdict.Confirm -> if (!phone.confirm(step, v.reason)) return AgentResult(false, "OK, I did not do it.", n)
                 RiskPolicy.Verdict.Allow -> Unit
             }
             phone.report(AgentEvent.Step(n, step, frame))
@@ -109,12 +109,12 @@ class AgentLoop(
             lastScreen = screen
             // The rest of a planned run ("tap the search box, type, enter"), each checked again on a fresh glance.
             for (next in steps.orEmpty().drop(1)) {
-                if (cancelled()) return AgentResult(false, "Itinigil.", n)
+                if (cancelled()) return AgentResult(false, "Stopped.", n)
                 if (result.startsWith("FAILED")) break
                 val now = phone.glance()
                 when (val v = RiskPolicy.check(next, now)) {
                     is RiskPolicy.Verdict.Block -> { log += "$n+. ${describe(next.action, now)} -> REFUSED: ${v.reason}"; needPicture = true; break }
-                    is RiskPolicy.Verdict.Confirm -> if (!phone.confirm(next, v.reason)) return AgentResult(false, "Sige, hindi ko itinuloy.", n)
+                    is RiskPolicy.Verdict.Confirm -> if (!phone.confirm(next, v.reason)) return AgentResult(false, "OK, I did not do it.", n)
                     RiskPolicy.Verdict.Allow -> Unit
                 }
                 phone.report(AgentEvent.Step(n, next, now))
@@ -123,7 +123,7 @@ class AgentLoop(
                 if (r.startsWith("FAILED")) { needPicture = true; break }
             }
         }
-        return AgentResult(false, "Umabot na ako sa $maxSteps hakbang at hindi pa tapos. Sabihin mo kung itutuloy ko.", maxSteps, needsUser = true)
+        return AgentResult(false, "I reached $maxSteps steps and it is not done yet. Tell me if I should carry on.", maxSteps, needsUser = true)
     }
 
     private fun screenKey(frame: Frame) = frame.elements.take(40).joinToString("|") { it.text }.hashCode().toString()
@@ -164,19 +164,19 @@ object AgentPrompt {
         "You are TUC, an assistant that operates the user's Android phone for them, one action at a time. You see a screenshot and the numbered elements on screen.",
         "Reply with ONE JSON object (or a short JSON array, see below) and nothing else. Fields: \"action\", its arguments, \"say\" (a very short line for the user about this step, in $language), and \"risky\": true when the step sends, pays, buys, deletes, calls, posts, shares or installs something.",
         "Actions, each as an example:",
-        """{"action":"tap","id":12,"say":"Binubuksan ang Wi-Fi"}   tap a numbered element (best). Without a number: {"action":"tap","x":540,"y":1200,"say":"..."} using the same coordinates as the element boxes.""",
+        """{"action":"tap","id":12,"say":"Opening Wi-Fi"}   tap a numbered element (best). Without a number: {"action":"tap","x":540,"y":1200,"say":"..."} using the same coordinates as the element boxes.""",
         """{"action":"long_press","id":7,"say":"..."}""",
-        """{"action":"type","id":5,"text":"lofi music","enter":true,"say":"Hinahanap ang lofi music"}   types into a field (id optional: the focused field); enter presses search/send on the keyboard.""",
+        """{"action":"type","id":5,"text":"lofi music","enter":true,"say":"Searching for lofi music"}   types into a field (id optional: the focused field); enter presses search/send on the keyboard.""",
         """{"action":"scroll","direction":"down","say":"..."}   down shows what is further down; also up, left, right.""",
         """{"action":"back"}  {"action":"home"}  {"action":"recents"}  {"action":"notifications"}""",
-        """{"action":"open_app","app":"YouTube","say":"Binubuksan ang YouTube"}   open an installed app by its name; much faster than looking for its icon.""",
+        """{"action":"open_app","app":"YouTube","say":"Opening YouTube"}   open an installed app by its name; much faster than looking for its icon.""",
         """{"action":"open_url","url":"https://...","say":"..."}""",
         """{"action":"setting","name":"wifi","on":true,"say":"..."}   names: wifi, bluetooth, mobile_data, airplane, dnd, rotation, location, dark_mode, battery_saver, nfc, auto_brightness.""",
         """{"action":"brightness","level":40}  {"action":"volume","level":70}   percent.""",
         """{"action":"wait","seconds":2}   when the screen is still loading.""",
-        """{"action":"point","id":12,"say":"Ito ang Play Store."}   show the user where something is with an arrow, WITHOUT tapping it; this ends the order.""",
-        """{"action":"done","say":"Tapos na: naka-on na ang Bluetooth."}   when the goal is reached; also to answer a question about the screen, or when it cannot be done (say why).""",
-        """{"action":"ask","say":"Alin sa dalawang Juan ang tatawagan ko?"}   when you need the user: a choice only they can make, a login, a password, a CAPTCHA, a payment.""",
+        """{"action":"point","id":12,"say":"Here is the Play Store."}   show the user where something is with an arrow, WITHOUT tapping it; this ends the order.""",
+        """{"action":"done","say":"Done: Bluetooth is on."}   when the goal is reached; also to answer a question about the screen, or when it cannot be done (say why).""",
+        """{"action":"ask","say":"Which of the two Juans should I call?"}   when you need the user: a choice only they can make, a login, a password, a CAPTCHA, a payment.""",
         """{"action":"look"}   when this step came without a screenshot and you must see the screen to decide.""",
         "Faster: when the next two or three actions are certain and the later ones need no element number (for example tap the search box, then type with enter), reply with a JSON array of up to 3 action objects instead of one; they run in order and each is checked. Later actions may be: type (no id), scroll, back, home, wait, open_app, setting, brightness, volume.",
         "Rules:",

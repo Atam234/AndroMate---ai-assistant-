@@ -44,8 +44,8 @@ class HudPreviewTest {
             lifetimeMs = 60_000
             show(
                 listOf(
-                    PlacedMark(MarkShape.ARROW, Rect(920f, 2510f, 180f, 70f), "I-on ang Bluetooth dito", Certainty.CONFIRMED),
-                    PlacedMark(MarkShape.BOX, Rect(40f, 645f, 1150f, 200f), "Connected devices: dito ipe-pair ang earbuds", Certainty.CONFIRMED),
+                    PlacedMark(MarkShape.ARROW, Rect(920f, 2510f, 180f, 70f), "Turn on Bluetooth here", Certainty.CONFIRMED),
+                    PlacedMark(MarkShape.BOX, Rect(40f, 645f, 1150f, 200f), "Connected devices: pair your earbuds here", Certainty.CONFIRMED),
                     PlacedMark(MarkShape.CIRCLE, Rect(1080f, 205f, 90f, 90f), "Search settings", Certainty.APPROXIMATE),
                 ),
             )
@@ -59,21 +59,26 @@ class HudPreviewTest {
     @Test fun chatInTheApp() {
         val log = ctx.tuc.chat
         log.clear()
-        log.add(ChatLog.Who.USER, "Ano ang magandang ulam ngayong gabi?")
-        log.add(ChatLog.Who.TUC, "Subukan mo ang **adobong manok**: madali at kasya sa kanin.\n- Manok, toyo, suka, bawang, paminta\n- Pakuluan nang 30 minuto, saka patuyuin ang sarsa")
-        log.add(ChatLog.Who.USER, "i-on ang dark mode")
-        log.add(ChatLog.Who.TUC, "⚡ Dark mode: naka-on na.")
-        log.add(ChatLog.Who.USER, "isara lahat ng apps")
-        log.add(ChatLog.Who.TUC, "⚡ Isinara ko ang mga app sa background.")
-        log.add(ChatLog.Who.USER, "i-restart ang phone")
-        log.ask("⚠ Talagang i-restart ko ang phone?") {}
+        log.add(ChatLog.Who.USER, "What should I cook for dinner tonight?")
+        log.add(ChatLog.Who.TUC, "Try **chicken adobo**: easy, and great with rice.\n- Chicken, soy sauce, vinegar, garlic, pepper\n- Simmer for 30 minutes, then reduce the sauce")
+        log.add(ChatLog.Who.USER, "Turn on dark mode")
+        log.add(ChatLog.Who.TUC, "⚡ Dark mode: on.")
+        log.add(ChatLog.Who.USER, "Close all apps")
+        log.add(ChatLog.Who.TUC, "⚡ Closed the background apps.")
+        log.add(ChatLog.Who.USER, "Restart the phone")
+        log.ask("⚠ Really restart the phone?") {}
         save(activityShot(), "app-chat.png")
         log.clear()
         save(activityShot(), "app-welcome.png")
     }
 
-    private fun activityShot(): Bitmap {
-        val a = Robolectric.buildActivity(ChatActivity::class.java).setup().get()
+    /** The settings screen, top part: the AI, full control and the accessibility card. */
+    @Test fun settingsScreen() {
+        save(activityShot(MainActivity::class.java), "app-settings.png")
+    }
+
+    private fun activityShot(type: Class<out android.app.Activity> = ChatActivity::class.java): Bitmap {
+        val a = Robolectric.buildActivity(type).setup().get()
         Thread.sleep(300)
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -92,27 +97,27 @@ class HudPreviewTest {
         }
         Thread.sleep(1600)
         render(marks, c, w, h)
-        val bar = AgentBar(ctx, wm) {}.apply { step("JARVIS ▸ HAKBANG 3", "Ino-on ang Bluetooth") }
+        val bar = AgentBar(ctx, wm) {}.apply { step("JARVIS ▸ STEP 3", "Turning on Bluetooth") }
         c.save(); c.translate(0f, 102f); renderWrap(bar.view, c); c.restore()
         save(shot, "hud-agent.png")
 
         val ask = screen()
         val c2 = Canvas(ask)
-        val bar2 = AgentBar(ctx, wm) {}.apply { ask("⚠ KUMPIRMAHIN", "Gagawin ko: i-tap ang \"Send\"\nIpapadala ang \"Pauwi na ako\" kay Mama") {} }
+        val bar2 = AgentBar(ctx, wm) {}.apply { ask("⚠ CONFIRM", "I am about to: tap \"Send\"\nSends \"On my way home\" to Mom") {} }
         c2.save(); c2.translate(0f, 102f); renderWrap(bar2.view, c2); c2.restore()
         save(ask, "hud-agent-confirm.png")
     }
 
-    /** Camera ISA-ISA: every thing numbered, the second one locked on, with the caption and the tour bar. */
+    /** Camera ONE BY ONE: every thing numbered, the second one locked on, with the caption and the tour bar. */
     @Test fun cameraTour() {
         val shot = desk()
         val c = Canvas(shot)
         val items = listOf(
-            PlacedMark(MarkShape.ARROW, Rect(930f, 330f, 220f, 220f), "orasan", Certainty.CONFIRMED),
-            PlacedMark(MarkShape.ARROW, Rect(150f, 1180f, 260f, 330f), "tasa", Certainty.CONFIRMED),
+            PlacedMark(MarkShape.ARROW, Rect(930f, 330f, 220f, 220f), "clock", Certainty.CONFIRMED),
+            PlacedMark(MarkShape.ARROW, Rect(150f, 1180f, 260f, 330f), "cup", Certainty.CONFIRMED),
             PlacedMark(MarkShape.ARROW, Rect(470f, 900f, 640f, 520f), "laptop", Certainty.CONFIRMED),
-            PlacedMark(MarkShape.ARROW, Rect(120f, 1720f, 520f, 330f), "kuwaderno", Certainty.APPROXIMATE),
-            PlacedMark(MarkShape.ARROW, Rect(820f, 1660f, 300f, 420f), "halaman sa paso", Certainty.CONFIRMED),
+            PlacedMark(MarkShape.ARROW, Rect(120f, 1720f, 520f, 330f), "notebook", Certainty.APPROXIMATE),
+            PlacedMark(MarkShape.ARROW, Rect(820f, 1660f, 300f, 420f), "potted plant", Certainty.CONFIRMED),
         )
         val marks = MarkView(ctx).apply { showTour(items, 1, MarkView.Mapping.IDENTITY) }
         Thread.sleep(1600)
@@ -121,13 +126,13 @@ class HudPreviewTest {
         val caption = com.tuc6.app.overlay.Hud.label(android.widget.TextView(ctx), sizeSp = 15f).apply {
             setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
             background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
-            text = "ISA-ISA ▸ 2/5\nTASA\nPuting tasa na may kape pa; mainit pa siguro, ingat sa paghawak."
+            text = "ONE BY ONE ▸ 2/5\nCUP\nA white cup with coffee still in it; probably hot, so hold it carefully."
         }
         c.save(); c.translate(36f, 108f); render(caption, c, w - 72, (110 * d).toInt()); c.restore()
         val bar = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER
             background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
-            for (t in listOf("◀ BALIK", "❚❚", "SUSUNOD ▶", "♪ ON", "■ TIGIL")) addView(android.widget.Button(ctx).apply {
+            for (t in listOf("◀ BACK", "❚❚", "NEXT ▶", "♪ ON", "■ STOP")) addView(android.widget.Button(ctx).apply {
                 text = t; isAllCaps = false; typeface = com.tuc6.app.overlay.Hud.MONO; setTextColor(com.tuc6.app.overlay.Hud.CYAN); textSize = 14f; background = null; minWidth = 0; minimumWidth = 0; setPadding(22, 0, 22, 0)
             })
         }
@@ -136,7 +141,7 @@ class HudPreviewTest {
         save(shot, "hud-tour.png")
     }
 
-    /** "Ituro mo lahat ng AI app": five icons side by side, each numbered and named, nothing piled up. */
+    /** "Show me all the AI apps": five icons side by side, each numbered and named, nothing piled up. */
     @Test fun manyMarksOnHome() {
         val shot = home()
         val c = Canvas(shot)
@@ -151,7 +156,7 @@ class HudPreviewTest {
         val caption = com.tuc6.app.overlay.Hud.label(android.widget.TextView(ctx), sizeSp = 15f).apply {
             setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
             background = com.tuc6.app.overlay.Hud.PanelDrawable(ctx)
-            text = "TUC ▸ 5 TARGET\nNarito silang lahat: si Claude, si ChatGPT, at si Gemini. Kasama rin ang Wikipedia at ang ElevenReader.\n1 Claude · 2 ChatGPT · 3 Gemini · 4 Wikipedia · 5 ElevenReader"
+            text = "TUC ▸ 5 TARGET\nHere they all are: Claude, ChatGPT and Gemini, plus Wikipedia and ElevenReader.\n1 Claude · 2 ChatGPT · 3 Gemini · 4 Wikipedia · 5 ElevenReader"
         }
         c.save(); c.translate(36f, h - 620f); render(caption, c, w - 72, (150 * d).toInt()); c.restore()
         save(shot, "hud-many.png")
@@ -206,7 +211,7 @@ class HudPreviewTest {
         val lockShot = screen()
         val marks = MarkView(ctx).apply {
             lifetimeMs = 60_000
-            show(listOf(PlacedMark(MarkShape.ARROW, Rect(920f, 2510f, 180f, 70f), "Bluetooth: i-tap para i-on", Certainty.CONFIRMED)))
+            show(listOf(PlacedMark(MarkShape.ARROW, Rect(920f, 2510f, 180f, 70f), "Bluetooth: tap to turn on", Certainty.CONFIRMED)))
         }
         Thread.sleep(1600)
         render(marks, Canvas(lockShot), w, h)

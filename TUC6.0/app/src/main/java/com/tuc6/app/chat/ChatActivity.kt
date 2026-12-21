@@ -108,7 +108,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(Hud.label(TextView(context), mono = true, sizeSp = 22f, color = Hud.CYAN).apply { text = "JARVIS" }, LinearLayout.LayoutParams(-2, -2))
         top.addView(Hud.label(TextView(context), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "  TUC6.0" }, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(icon("＋", "Bagong chat") { newChat() })
+        top.addView(icon("＋", "New chat") { newChat() })
         top.addView(icon("⚙", "Settings") { startActivity(Intent(this@ChatActivity, MainActivity::class.java)) })
         addView(top)
         stateLine = Hud.label(TextView(context), mono = true, sizeSp = 11f, color = Hud.CYAN).also { addView(it) }
@@ -120,9 +120,9 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun tools() = HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(6), dp(10), dp(2)) }
-        row.addView(chip("◎ Ituro sa screen") { prefill("ituro ang ") })
-        row.addView(chip("☰ Isa-isahin ang screen") { tuc.jarvis.send("isa-isahin mo ang nasa screen") })
-        row.addView(chip("🎓 Turuan ako") { prefill("turuan mo ako ") })
+        row.addView(chip("◎ Point on screen") { prefill("show me the ") })
+        row.addView(chip("☰ Go through the screen") { tuc.jarvis.send("go through the screen one by one") })
+        row.addView(chip("🎓 Teach me") { prefill("teach me how to ") })
         row.addView(chip("📷 Camera") { startActivity(Intent(this@ChatActivity, CameraActivity::class.java)) })
         row.addView(chip("≋ Live") { live() })
         stopChip = chip("■ STOP", Hud.AMBER) { tuc.jarvis.stop() }.also { row.addView(it) }
@@ -135,7 +135,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         setPadding(dp(10), dp(6), dp(10), dp(10))
         input = EditText(context).apply {
             Hud.label(this, sizeSp = 16f)
-            hint = "Mag-type kay Jarvis…"
+            hint = "Message Jarvis…"
             setHintTextColor(Hud.TEXT_DIM)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             maxLines = 5
@@ -145,8 +145,8 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             setPadding(dp(16), dp(11), dp(16), dp(11))
         }
         addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(round("🎙", "Magsalita") { mic() })
-        addView(round("➤", "Ipadala") { send() })
+        addView(round("🎙", "Speak") { mic() })
+        addView(round("➤", "Send") { send() })
     }
 
     // ---- messages --------------------------------------------------------------------------------------
@@ -195,13 +195,13 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         val extra = box.findViewWithTag<LinearLayout>("extra")
         extra.removeAllViews()
         m.question?.let {
-            extra.addView(chip("OO, GAWIN", Hud.CYAN) { log.answer(m, true) })
-            extra.addView(chip("HINDI", Hud.AMBER) { log.answer(m, false) })
+            extra.addView(chip("YES, DO IT", Hud.CYAN) { log.answer(m, true) })
+            extra.addView(chip("NO", Hud.AMBER) { log.answer(m, false) })
         }
-        m.answered?.let { extra.addView(Hud.label(TextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it) "✓ Oo" else "✗ Hindi"; setPadding(0, dp(6), 0, 0) }) }
+        m.answered?.let { extra.addView(Hud.label(TextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it) "✓ Yes" else "✗ No"; setPadding(0, dp(6), 0, 0) }) }
         m.replay?.let { i ->
             extra.addView(Hud.label(TextView(this), mono = true, sizeSp = 11.5f, color = Hud.CYAN).apply {
-                text = "↗ ITURO ULIT SA SCREEN"; setPadding(0, dp(8), 0, 0)
+                text = "↗ POINT AGAIN ON SCREEN"; setPadding(0, dp(8), 0, 0)
                 setOnClickListener { TucAccessibilityService.instance?.replay(i) }
             })
         }
@@ -210,9 +210,9 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun welcome() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(8), dp(40), dp(8), dp(8))
-        addView(Hud.label(TextView(context), sizeSp = 26f).apply { text = "Ano ang maitutulong ko?" })
+        addView(Hud.label(TextView(context), sizeSp = 26f).apply { text = "How can I help?" })
         addView(Hud.label(TextView(context), sizeSp = 14f, color = Hud.TEXT_DIM).apply {
-            text = "Magtanong ng kahit ano, o utusan ako: kaya kong gawin at ituro ang mga bagay sa phone mo."
+            text = "Ask me anything, or give me an order: I can do things on your phone and point at them."
             setPadding(0, dp(6), 0, dp(18))
         })
         for (row in EXAMPLES.chunked(2)) addView(LinearLayout(context).apply {
@@ -252,7 +252,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     }
 
     private fun live() {
-        val svc = TucAccessibilityService.instance ?: return toast("Kailangan si TUC sa Accessibility para sa Live.")
+        val svc = TucAccessibilityService.instance ?: return toast("Live needs TUC on in Accessibility.")
         svc.toggleLive()
     }
 
@@ -261,10 +261,10 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun refreshState() {
         if (!::stateLine.isInitialized) return
         stateLine.text = when (log.state) {
-            ChatLog.State.IDLE -> "● HANDA" + if (log.status.isNotBlank()) " · ${log.status.take(60)}" else ""
-            ChatLog.State.LISTENING -> "🎙 NAKIKINIG…" + if (log.status.isNotBlank()) " ${log.status.take(60)}" else ""
-            ChatLog.State.THINKING -> "⟳ NAG-IISIP…"
-            ChatLog.State.ACTING -> "⚙ GINAGAWA… (STOP para itigil)"
+            ChatLog.State.IDLE -> "● READY" + if (log.status.isNotBlank()) " · ${log.status.take(60)}" else ""
+            ChatLog.State.LISTENING -> "🎙 LISTENING…" + if (log.status.isNotBlank()) " ${log.status.take(60)}" else ""
+            ChatLog.State.THINKING -> "⟳ THINKING…"
+            ChatLog.State.ACTING -> "⚙ WORKING… (STOP to end it)"
             ChatLog.State.LIVE -> "≋ LIVE"
         }
         stateLine.setTextColor(if (log.state == ChatLog.State.IDLE) Hud.CYAN else Hud.AMBER)
@@ -279,7 +279,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             if (acc) "ACCESSIBILITY ✓" else "ACCESSIBILITY ✗",
             if (via.isNotBlank()) "${via.uppercase()} ✓" else "SHIZUKU ✗",
             if (wake && acc) "\"${tuc.settings.wakeName.uppercase()}\" 🎙" else "WAKE ○",
-        ).joinToString("  ·  ") + if (!acc || via.isBlank()) "   ▸ ayusin" else ""
+        ).joinToString("  ·  ") + if (!acc || via.isBlank()) "   ▸ fix" else ""
         powerLine.setTextColor(if (acc && via.isNotBlank()) Hud.TEXT_DIM else Hud.AMBER)
         refreshState()
     }
@@ -313,10 +313,10 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     companion object {
         private val BG = Color.rgb(3, 9, 18)
         private val EXAMPLES = listOf(
-            "i-on ang flashlight", "buksan ang YouTube at hanapin ang lofi",
-            "ituro ang Play Store", "basahin ang mga notification ko",
-            "i-on ang dark mode", "isara lahat ng apps",
-            "tawagan si Mama", "ano ang magandang ulam ngayong gabi?",
+            "Turn on the flashlight", "Open YouTube and search lofi",
+            "Show me the Play Store", "Read my notifications",
+            "Turn on dark mode", "Close all apps",
+            "Call Mom", "What should I cook for dinner tonight?",
         )
     }
 }

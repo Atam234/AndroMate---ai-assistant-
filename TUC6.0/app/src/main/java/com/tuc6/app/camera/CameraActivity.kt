@@ -111,7 +111,7 @@ class CameraActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
-        else caption.text = "Kailangan ng camera permission."
+        else caption.text = "Camera permission is needed."
     }
 
     override fun onPause() {
@@ -219,12 +219,12 @@ class CameraActivity : AppCompatActivity() {
         player.stop(silent = true); tourItems = emptyList(); hideTourBar()
         asking?.cancel()
         asking = lifecycleScope.launch {
-            caption.text = "TUC ▸ HINAHANAP\n\"$q\""
-            val (f, k) = frame(forLive = false) ?: run { caption.text = "Wala pang larawan mula sa camera."; return@launch }
+            caption.text = "TUC ▸ SEARCHING\n\"$q\""
+            val (f, k) = frame(forLive = false) ?: run { caption.text = "No picture from the camera yet."; return@launch }
             val brain = tuc.brain()
             // The phone may know already: "nasaan ang tasa" with a cup in view gets its arrow now.
             val quick = brain.quickPoint(q, f)
-            if (quick != null) { showMarks(quick.marks, k); caption.text = "TUC ▸ ${quick.marks.first().label.uppercase()}\nNakita ko. Tinatanong ko pa ang AI…" }
+            if (quick != null) { showMarks(quick.marks, k); caption.text = "TUC ▸ ${quick.marks.first().label.uppercase()}\nFound it. Still asking the AI…" }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val a = brain.ask(q, f)
@@ -237,15 +237,15 @@ class CameraActivity : AppCompatActivity() {
             result.onSuccess { a0 ->
                 val a = brain.preferSure(a0, quick?.marks)
                 if (a.marks.isNotEmpty()) showMarks(a.marks, k)
-                val text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Ito po." else "Hindi ko ito makita sa kuha. Itutok ang camera nang mas malapit, o sabihin kung ano ang itsura nito." }
+                val text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Here it is." else "I cannot see it in this view. Bring the camera closer, or tell me what it looks like." }
                 val approx = a.marks.any { it.certainty == Certainty.APPROXIMATE }
                 val legend = com.tuc6.core.snap.Mentions.legend(a.marks)
-                caption.text = "TUC ▸ ${if (a.marks.isEmpty()) "SAGOT" else "${a.marks.size} TARGET"}${if (approx) " ≈" else ""}\n$text" +
+                caption.text = "TUC ▸ ${if (a.marks.isEmpty()) "ANSWER" else "${a.marks.size} TARGET"}${if (approx) " ≈" else ""}\n$text" +
                     if (legend.isNotEmpty()) "\n$legend" else ""
                 if (spoken || tuc.settings.speak) voice.say(text)
             }.onFailure { e ->
                 val why = LlmErrors.friendly(e, tuc.settings.brain.model)
-                caption.text = if (quick != null) "TUC ▸ ${quick.marks.first().label.uppercase()}\nIto po. (Hindi sumagot ang AI: $why)"
+                caption.text = if (quick != null) "TUC ▸ ${quick.marks.first().label.uppercase()}\nHere it is. (The AI did not answer: $why)"
                 else "TUC ▸ ERROR\n$why"
             }
         }
@@ -272,24 +272,24 @@ class CameraActivity : AppCompatActivity() {
         asking?.cancel()
         tracked = emptyList()
         asking = lifecycleScope.launch {
-            caption.text = "ISA-ISA ▸ SINUSURI\nTinitingnan ko ang lahat ng nasa harap…"
-            val (f, k) = frame(forLive = false) ?: run { caption.text = "Wala pang larawan mula sa camera."; return@launch }
+            caption.text = "ONE BY ONE ▸ SCANNING\nLooking at everything in front of you…"
+            val (f, k) = frame(forLive = false) ?: run { caption.text = "No picture from the camera yet."; return@launch }
             val bmp = latest ?: return@launch
             val local = Inventory.order(Inventory.fromDetections(f))
             if (local.isNotEmpty()) marks.showTour(local.map { it.toMark(k) }, local.size, mapping(bmp.width, bmp.height))
             val fromAi = withContext(Dispatchers.IO) { runCatching { tuc.brain().inventory(f, tourLanguage()) } }
             val list = fromAi.getOrNull()?.takeIf { it.isNotEmpty() } ?: local
-            val note = fromAi.exceptionOrNull()?.let { "Hindi sumagot ang AI (${LlmErrors.friendly(it, tuc.settings.brain.model)}). Ang nakilala lang ng phone ang ituturo ko." }
+            val note = fromAi.exceptionOrNull()?.let { "The AI did not answer (${LlmErrors.friendly(it, tuc.settings.brain.model)}). I only point at what the phone recognised itself." }
             if (list.isEmpty()) {
                 marks.clear()
-                caption.text = "ISA-ISA ▸ WALA\n" + (note ?: "Wala akong makilalang bagay. Ilapit o liwanagan ang kuha, saka subukan ulit.")
+                caption.text = "ONE BY ONE ▸ NOTHING\n" + (note ?: "I recognise nothing here. Move closer or add light, then try again.")
                 return@launch
             }
             val tour = Tour(list.map { it.copy(rect = it.rect.scale(1f / k)) })
             tourItems = tour.items
             tourBar.visibility = View.VISIBLE
             pauseButton.text = "❚❚"
-            val intro = (if (note != null) "Offline muna. " else "") + "May ${list.size} akong nakita."
+            val intro = (if (note != null) "Offline for now. " else "") + "I see ${list.size}."
             player.speak = muteButton.tag != true
             player.start(tour, intro)
             note?.let { caption.append("\n$it") }
@@ -297,8 +297,7 @@ class CameraActivity : AppCompatActivity() {
     }
 
     private fun tourLanguage(): String {
-        val l = tuc.settings.language
-        return if (l.startsWith("the language of the question")) "Filipino (Tagalog)" else l
+        return tuc.settings.language
     }
 
     private fun renderTour(t: Tour) {
@@ -314,10 +313,10 @@ class CameraActivity : AppCompatActivity() {
         marks.clear()
         if (completed) {
             val names = t.items.joinToString(", ") { it.label }
-            caption.text = "ISA-ISA ▸ TAPOS\n${t.size}: $names\nItanong ang alinman para ituro ulit."
-            if (player.speak) voice.say("Iyan ang ${t.size} na nakita ko.")
+            caption.text = "ONE BY ONE ▸ DONE\n${t.size}: $names\nAsk about any of them to point again."
+            if (player.speak) voice.say("That is all ${t.size} I saw.")
         } else {
-            caption.text = "ISA-ISA ▸ HINTO\nPindutin ang ISA-ISA para magsimula ulit."
+            caption.text = "ONE BY ONE ▸ STOPPED\nTap ONE BY ONE to start again."
         }
     }
 
@@ -332,14 +331,14 @@ class CameraActivity : AppCompatActivity() {
         if (live != null) { stopLive(); return }
         player.stop(silent = true); tourItems = emptyList(); hideTourBar()
         val key = tuc.settings.geminiLiveKey
-        if (key.isBlank()) { caption.text = "Ilagay muna ang Gemini API key para sa Live."; return }
+        if (key.isBlank()) { caption.text = "Add the Gemini API key for Live first."; return }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2); return
         }
         val io = AudioIO().also { audio = it }
         var lastFrame: Pair<Frame, Float>? = null
         val session = GeminiLive(key, tuc.settings.geminiLiveModel, SYSTEM, object : GeminiLive.Listener {
-            override fun onReady() { runOnUiThread { caption.text = "Live na. Itutok ang camera at magtanong." } }
+            override fun onReady() { runOnUiThread { caption.text = "Live. Point the camera and ask." } }
             override fun onAudio(pcm: ByteArray) = io.play(pcm)
             override fun onInterrupted() = io.flushPlayback()
             override fun onTranscript(text: String) { runOnUiThread { caption.append(text) } }
@@ -390,7 +389,7 @@ class CameraActivity : AppCompatActivity() {
         caption = Hud.label(TextView(this), sizeSp = 15f).apply {
             setPadding((16 * d).toInt(), (12 * d).toInt(), (16 * d).toInt(), (12 * d).toInt())
             background = Hud.PanelDrawable(this@CameraActivity)
-            text = "TUC ▸ CAMERA\nItanong: \"Nasaan ang…?\" o pindutin ang ISA-ISA para ituro ko ang lahat, isa-isa."; maxLines = 6
+            text = "TUC ▸ CAMERA\nAsk: \"Where is the…?\" or tap ONE BY ONE and I point at everything in turn."; maxLines = 6
         }
         root.addView(caption, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins((12 * d).toInt(), (36 * d).toInt(), (12 * d).toInt(), 0) })
 
@@ -401,10 +400,10 @@ class CameraActivity : AppCompatActivity() {
             background = Hud.PanelDrawable(this@CameraActivity)
             visibility = View.GONE
         }
-        tourBar.addView(hudButton("◀ BALIK") { player.previous() })
+        tourBar.addView(hudButton("◀ BACK") { player.previous() })
         pauseButton = hudButton("❚❚") { pauseButton.text = if (player.togglePause()) "❚❚" else "▶" }
         tourBar.addView(pauseButton)
-        tourBar.addView(hudButton("SUSUNOD ▶") { player.next() })
+        tourBar.addView(hudButton("NEXT ▶") { player.next() })
         muteButton = hudButton("♪ ON") {
             val muted = muteButton.tag != true
             muteButton.tag = muted; muteButton.text = if (muted) "♪ OFF" else "♪ ON"
@@ -412,7 +411,7 @@ class CameraActivity : AppCompatActivity() {
             if (muted) voice.stop()
         }
         tourBar.addView(muteButton)
-        tourBar.addView(hudButton("■ TIGIL") { player.stop() })
+        tourBar.addView(hudButton("■ STOP") { player.stop() })
         bottom.addView(tourBar, LinearLayout.LayoutParams(-1, -2))
 
         val bar = LinearLayout(this).apply {
@@ -422,7 +421,7 @@ class CameraActivity : AppCompatActivity() {
         }
         input = EditText(this).apply {
             Hud.label(this, sizeSp = 15f)
-            hint = "Saan ang…? / Isa-isahin"; setHintTextColor(Hud.TEXT_DIM); imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true
+            hint = "Where is the…? / One by one"; setHintTextColor(Hud.TEXT_DIM); imeOptions = EditorInfo.IME_ACTION_SEND; isSingleLine = true
             background = GradientDrawable().apply { setColor(Color.argb(120, 0, 20, 32)); setStroke((1 * d).toInt(), Hud.CYAN_SOFT); cornerRadius = 22 * d }
             setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
             setOnEditorActionListener { v, _, _ -> ask(v.text.toString()); v.text = ""; true }
@@ -430,7 +429,7 @@ class CameraActivity : AppCompatActivity() {
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
         bar.addView(hudButton("MIC") { voice.listen(onError = { caption.text = it }) { ask(it, spoken = true) } })
         bar.addView(hudButton("➤") { ask(input.text.toString()); input.setText("") })
-        bar.addView(hudButton("ISA-ISA") { startTour() })
+        bar.addView(hudButton("ONE BY ONE") { startTour() })
         liveButton = hudButton("LIVE") { toggleLive() }
         bar.addView(liveButton)
         bottom.addView(bar, LinearLayout.LayoutParams(-1, -2))
@@ -448,7 +447,7 @@ class CameraActivity : AppCompatActivity() {
 
     companion object {
         private const val SYSTEM = "You are TUC, a friendly guide who sees through the user's phone camera and points at things. " +
-            "Speak briefly in the user's language (often Filipino/Tagalog or Taglish). Whenever you say where something is, " +
+            "Speak briefly, in English unless the user asks for another language. Whenever you say where something is, " +
             "call point_at with a clear description so an arrow appears on their camera view."
     }
 }

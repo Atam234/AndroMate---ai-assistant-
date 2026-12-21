@@ -53,10 +53,10 @@ class WakeService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, WakeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle("TUC ▸ nakikinig para sa \"${tuc.settings.wakeName}\"")
-            .setContentText("Sabihin: \"${tuc.settings.wakeName}\", hintayin ang ting, saka ang utos")
+            .setContentTitle("TUC ▸ listening for \"${tuc.settings.wakeName}\"")
+            .setContentText("Say \"${tuc.settings.wakeName}\", wait for the chime, then the order")
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Patayin", stop).build())
+            .addAction(Notification.Action.Builder(null, "Turn off", stop).build())
             .setOngoing(true)
             .build()
     }

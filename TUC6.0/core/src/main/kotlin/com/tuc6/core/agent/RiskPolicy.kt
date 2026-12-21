@@ -27,15 +27,15 @@ object RiskPolicy {
         val a = step.action
         val el = elementOf(a, frame)
         if (a is AgentAction.Type) {
-            if (el != null && (el.password || Guard.sensitive(el.text))) return Verdict.Block("password, PIN o OTP ang field na ito; ikaw na ang mag-type")
-            if (Guard.sensitive(a.text) || CARD.containsMatchIn(a.text)) return Verdict.Block("mukhang password o numero ng card ito; ikaw na ang mag-type")
+            if (el != null && (el.password || Guard.sensitive(el.text))) return Verdict.Block("this field is for a password, PIN or one-time code; please type it yourself")
+            if (Guard.sensitive(a.text) || CARD.containsMatchIn(a.text)) return Verdict.Block("this looks like a password or a card number; please type it yourself")
         }
         val label = el?.text.orEmpty()
         return when {
-            (a is AgentAction.Tap || a is AgentAction.LongPress) && Guard.irreversible(label) -> Verdict.Confirm("i-tap ang \"$label\"")
-            (a is AgentAction.Tap || a is AgentAction.LongPress) && CALL.containsMatchIn(label) -> Verdict.Confirm("tumawag (\"$label\")")
-            a is AgentAction.Setting && cutsNetwork(a) -> Verdict.Confirm("${a.toggle.name.lowercase()} ${if (a.on) "ON" else "OFF"}: puwedeng mawalan ng internet si TUC")
-            a is AgentAction.OpenUrl && !a.url.startsWith("https://") -> Verdict.Confirm("buksan ang ${a.url}")
+            (a is AgentAction.Tap || a is AgentAction.LongPress) && Guard.irreversible(label) -> Verdict.Confirm("tap \"$label\"")
+            (a is AgentAction.Tap || a is AgentAction.LongPress) && CALL.containsMatchIn(label) -> Verdict.Confirm("make a call (\"$label\")")
+            a is AgentAction.Setting && cutsNetwork(a) -> Verdict.Confirm("${a.toggle.name.lowercase()} ${if (a.on) "ON" else "OFF"}: TUC may lose its internet")
+            a is AgentAction.OpenUrl && !a.url.startsWith("https://") -> Verdict.Confirm("open ${a.url}")
             step.risky -> Verdict.Confirm(step.say.ifBlank { a.verb })
             else -> Verdict.Allow
         }

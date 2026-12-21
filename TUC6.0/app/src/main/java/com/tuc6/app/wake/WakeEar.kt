@@ -49,9 +49,9 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
     val lastError: String get() = ownError.ifBlank { if (usingKws) kws.lastError.ifBlank { kws.note } else "" }
     val running: Boolean get() = on
     val engine: String get() = when {
-        porcupine != null -> "Porcupine (may key)"
-        usingKws -> "on-device na tainga ng TUC (walang key, offline)"
-        else -> "speech recognizer ng phone (kailangan ng internet)"
+        porcupine != null -> "Porcupine (with key)"
+        usingKws -> "TUC's on-device ear (no key, offline)"
+        else -> "the phone's speech recognizer (needs internet)"
     }
     /** How loud the microphone hears you, 0..1, or -1 when this ear cannot tell. */
     val level: Float get() = if (usingKws && kws.running) kws.level else -1f
@@ -99,7 +99,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
 
     private fun kwsFailed(why: String) {
         kwsBroken = why
-        ownError = "$why; speech recognizer muna"
+        ownError = "$why; using the speech recognizer for now"
         if (on && !paused && porcupine == null) recognize()
     }
 
@@ -109,7 +109,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         if (!on || paused) return
         val keyword = builtIn(name)
         if (accessKey.isBlank() || keyword == null) {
-            ownError = kwsBroken?.let { "$it; speech recognizer muna" }.orEmpty()
+            ownError = kwsBroken?.let { "$it; using the speech recognizer for now" }.orEmpty()
             if (kwsBroken == null) kws.start(name, sensitivity) else recognize()
             return
         }
@@ -136,7 +136,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
                     Log.w(TAG, "porcupine", built.exceptionOrNull())
                     accessKey = "" // do not retry a bad key on every resume
                     listen() // TUC's own ear instead
-                    ownError = "Picovoice key: ${built.exceptionOrNull()?.message?.take(120)} (ang sariling tainga ng TUC muna)"
+                    ownError = "Picovoice key: ${built.exceptionOrNull()?.message?.take(120)} (using TUC's own ear for now)"
                 } else if (!on || key != accessKey) runCatching { m.delete() }
                 else { porcupine = m; listen() }
             }
@@ -147,7 +147,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
 
     private fun recognize() {
         if (!on || paused) return
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { ownError = "walang speech recognizer sa phone na ito"; return }
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { ownError = "this phone has no speech recognizer"; return }
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(ctx).also { recognizer = it; it.setRecognitionListener(ear) }
         partialText = ""; flagged = false
         runCatching {
@@ -199,9 +199,9 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
             if (normal) { errorsInARow = 0; again(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 300 else 40); return@safe }
             errorsInARow++
             ownError = "speech recognizer error $error" + when (error) {
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> " (walang pahintulot sa mikropono)"
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> " (walang internet)"
-                12, 13 -> " (hindi suportado ang wika; English na lang)"
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> " (no microphone permission)"
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> " (no internet)"
+                12, 13 -> " (language not supported; using English only)"
                 else -> ""
             }
             if (error == 12 || error == 13) englishOnly = true

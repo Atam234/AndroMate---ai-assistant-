@@ -51,6 +51,25 @@ class SystemTest {
         assertEquals(Router.Mode.TEACH, Router.inApp("turuan mo ako mag-screenshot", onPhone))
     }
 
+    /** The English examples and buttons in the chat do what they say. */
+    @Test fun theChatsEnglishExamplesWork() {
+        assertEquals(QuickCommand.Torch(true), QuickCommand.parse("Turn on the flashlight"))
+        assertEquals(Notifications(false), QuickCommand.parse("Read my notifications"))
+        assertEquals(QuickCommand.Switch(Toggle.DARK_MODE, true), QuickCommand.parse("Turn on dark mode"))
+        assertEquals(QuickCommand.CloseAll, QuickCommand.parse("Close all apps"))
+        assertEquals(QuickCommand.Call("mom"), QuickCommand.parse("Call Mom")) // contacts match without case
+        val yt = QuickCommand.parse("Open YouTube and search lofi")
+        assert(yt == QuickCommand.YouTube("lofi") || (yt == null && Router.inApp("Open YouTube and search lofi") { false } == Router.Mode.DO)) { "$yt" }
+        assertNull(QuickCommand.parse("Show me the Play Store"))
+        assertEquals(Router.Mode.POINT, Router.inApp("Show me the Play Store") { true })
+        assertNull(QuickCommand.parse("What should I cook for dinner tonight?"))
+        assertEquals(Router.Mode.CHAT, Router.inApp("What should I cook for dinner tonight?") { false })
+        assertEquals(Router.Mode.TEACH, Router.inApp("teach me how to turn on hotspot") { true })
+        assert(com.tuc6.core.tour.TourIntent.asksForTour("go through the screen one by one"))
+        assertEquals(com.tuc6.core.tour.TourIntent.Command.PREVIOUS, com.tuc6.core.tour.TourIntent.command("back"))
+        assertEquals(com.tuc6.core.tour.TourIntent.Command.REPEAT, com.tuc6.core.tour.TourIntent.command("again"))
+    }
+
     @Test fun typingThroughTheShellIsQuotedAndAsciiOnly() {
         assertEquals("input text 'lofi%ship%shop'", ShellCommands.text("lofi hip hop"))
         assertEquals("input text 'it'\\''s%s\$HOME;%srm'", ShellCommands.text("it's \$HOME; rm"))

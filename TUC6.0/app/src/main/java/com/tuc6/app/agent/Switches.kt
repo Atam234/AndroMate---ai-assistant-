@@ -54,7 +54,7 @@ object Switches {
         Toggle.BATTERY_SAVER -> "Battery saver"; Toggle.NFC -> "NFC"; Toggle.AUTO_BRIGHTNESS -> "Auto-brightness"
     }
 
-    fun said(t: Toggle, on: Boolean) = "${name(t)}: ${if (on) "naka-on na" else "naka-off na"}."
+    fun said(t: Toggle, on: Boolean) = "${name(t)}: ${if (on) "on" else "off"}."
 
     /** Brightness 0..100: the shell, else the app's own settings right; false when neither is there. */
     fun brightness(ctx: Context, percent: Int): Boolean {

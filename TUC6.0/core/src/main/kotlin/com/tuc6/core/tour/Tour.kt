@@ -6,7 +6,6 @@ import com.tuc6.core.model.Certainty
 import com.tuc6.core.model.Frame
 import com.tuc6.core.model.Rect
 import com.tuc6.core.model.UiElement
-import com.tuc6.core.snap.Lexicon
 import com.tuc6.core.snap.TextMatch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -68,10 +67,10 @@ object Inventory {
         return TourItem(Rect.around(com.tuc6.core.model.Pt(x / sx * frame.width, y / sy * frame.height), half).clampTo(frame.bounds), label, info, Certainty.APPROXIMATE)
     }
 
-    /** What the phone's detector found, as a tour of its own (Tagalog names, no AI). */
+    /** What the phone's detector found, as a tour of its own (no AI). */
     fun fromDetections(frame: Frame, minConfidence: Float = 0.4f): List<TourItem> =
         frame.elements.filter { it.kind == UiElement.Kind.OBJECT && it.confidence >= minConfidence }
-            .map { TourItem(it.bounds, Lexicon.tagalog(it.text), "", Certainty.CONFIRMED, it.text) }
+            .map { TourItem(it.bounds, it.text, "", Certainty.CONFIRMED, it.text) }
 
     /**
      * The AI's things, each moved onto the detection under it (the same thing seen by the phone),
@@ -97,7 +96,7 @@ object Inventory {
         val extra = detections.filter { d ->
             d.id !in taken && d.confidence >= 0.55f &&
                 placed.none { it.rect.iou(d.bounds) > 0.2f || it.rect.contains(d.bounds.center) }
-        }.map { TourItem(it.bounds, Lexicon.tagalog(it.text), "", Certainty.CONFIRMED, it.text) }
+        }.map { TourItem(it.bounds, it.text, "", Certainty.CONFIRMED, it.text) }
         return order(dedupe(placed + extra)).take(max)
     }
 
@@ -136,7 +135,7 @@ class Tour(items: List<TourItem>) {
     /** The items moved by tracking; the order and the current item stay. */
     fun move(moved: List<TourItem>) { if (moved.size == items.size) items = moved }
 
-    /** What TUC says for the current item: "Dalawa: tasa. Lalagyan ng kape." */
+    /** What TUC says for the current item: "Two: cup. Holds coffee." */
     fun speech(): String {
         val it = current ?: return ""
         val n = NUMBERS.getOrNull(index) ?: "${index + 1}"
@@ -144,7 +143,7 @@ class Tour(items: List<TourItem>) {
     }
 
     companion object {
-        val NUMBERS = listOf("Isa", "Dalawa", "Tatlo", "Apat", "Lima", "Anim", "Pito", "Walo", "Siyam", "Sampu", "Labing-isa", "Labindalawa", "Labintatlo", "Labing-apat", "Labinlima")
+        val NUMBERS = listOf("One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen")
     }
 }
 

@@ -61,7 +61,7 @@ class KwsEar(
     fun start(name: String, sensitivity: WakeSensitivity) {
         if (running) return
         if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            lastError = "walang pahintulot sa mikropono"; return
+            lastError = "no microphone permission"; return
         }
         go = true
         val mine = ++generation
@@ -85,7 +85,7 @@ class KwsEar(
             // Also catches UnsatisfiedLinkError on a phone the native library does not support.
             Log.e(TAG, "load", t)
             if (generation == mine) go = false
-            val why = "hindi ma-load ang on-device na pakikinig (${t.message ?: t.javaClass.simpleName})"
+            val why = "could not load on-device listening (${t.message ?: t.javaClass.simpleName})"
             lastError = why
             main.post { onBroken(why) }
             return
@@ -93,7 +93,7 @@ class KwsEar(
         var stream = spot.createStream(keywordsFor(name))
         if (stream.ptr == 0L) {
             // The spotter refused the name's pieces: keep listening for "Jarvis" alone.
-            note = "\"$name\": hindi ko ito kayang pakinggan sa phone; \"Jarvis\" ang gamitin."
+            note = "\"$name\": I cannot listen for this name on the phone; use \"Jarvis\"."
             stream = spot.createStream("")
         }
         try {
@@ -102,7 +102,7 @@ class KwsEar(
             }
         } catch (t: Throwable) {
             Log.e(TAG, "listen", t)
-            lastError = "pakikinig: ${t.message ?: t.javaClass.simpleName}"
+            lastError = "listening: ${t.message ?: t.javaClass.simpleName}"
         } finally {
             stream.release()
             level = 0f
@@ -117,7 +117,7 @@ class KwsEar(
         note = ""
         if (WakeWords.normalize(name) == "JARVIS") return ""
         val lines = WakeWords.lines(name, vocab)
-        if (lines.isEmpty()) { note = "\"$name\": hindi ko ito kayang pakinggan sa phone; \"Jarvis\" ang gamitin."; return "" }
+        if (lines.isEmpty()) { note = "\"$name\": I cannot listen for this name on the phone; use \"Jarvis\"."; return "" }
         return lines.joinToString("/")
     }
 
@@ -152,11 +152,11 @@ class KwsEar(
             AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, CHUNK * 2 * 4))
         }.getOrNull()
         if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
-            rec?.release(); lastError = "hindi mabuksan ang mikropono (baka gamit ng ibang app)"; return false
+            rec?.release(); lastError = "cannot open the microphone (another app may be using it)"; return false
         }
         try {
             rec.startRecording()
-            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) { lastError = "ginagamit ng ibang app ang mikropono"; return false }
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) { lastError = "another app is using the microphone"; return false }
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             lastError = ""
             hear(spot, stream, rec, mine)
@@ -173,7 +173,7 @@ class KwsEar(
         var silentSince = SystemClock.elapsedRealtime()
         while (current(mine)) {
             val n = rec.read(pcm, 0, CHUNK)
-            if (n < 0) { lastError = "nawala ang mikropono (code $n)"; return }
+            if (n < 0) { lastError = "lost the microphone (code $n)"; return }
             if (n == 0) continue
             val x = FloatArray(n)
             var peak = 0f
@@ -182,7 +182,7 @@ class KwsEar(
             // Exact zeros for seconds: Android is giving the microphone to someone else (a call, a recording).
             val now = SystemClock.elapsedRealtime()
             if (peak > 0f) { silentSince = now; if (lastError.startsWith(MUTED)) lastError = "" }
-            else if (now - silentSince > 3000) lastError = "$MUTED (tawag, recording o ibang app)"
+            else if (now - silentSince > 3000) lastError = "$MUTED (a call, a recording or another app)"
             agc.process(x, n)
             stream.acceptWaveform(x, RATE)
             while (current(mine) && spot.isReady(stream)) {
@@ -203,7 +203,7 @@ class KwsEar(
         private const val RETRY_MS = 2000L
         /** One "Jarvis" is one call, even if the model hears it twice. */
         private const val REPEAT_MS = 1500L
-        private const val MUTED = "walang naririnig ang mikropono"
+        private const val MUTED = "the microphone hears nothing"
         private val FILES = listOf("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt", "keywords.txt")
     }
 }

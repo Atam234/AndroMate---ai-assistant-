@@ -26,7 +26,7 @@ object ShizukuShell {
 
     fun status(): String = when {
         ready() -> "Shizuku: ON"
-        running() -> "Shizuku: tumatakbo pero hindi pa pinapayagan si TUC"
+        running() -> "Shizuku: running, but TUC is not allowed yet"
         else -> "Shizuku: OFF"
     }
 

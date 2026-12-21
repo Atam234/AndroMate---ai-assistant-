@@ -108,26 +108,26 @@ class MainActivity : AppCompatActivity() {
         val connected = TucAccessibilityService.instance != null
         val on = connected || serviceEnabled()
         serviceState.text = when {
-            connected -> "✓ NAKA-ON — nakikita at naituturo ni TUC ang screen." + if (PowerSetup.canWriteSecure(this)) " Kusa siyang babalik kapag pinatay ng Android." else ""
-            on -> "⟳ NAKA-ON sa settings, kumokonekta pa… Kung matagal, i-off at i-on ulit ang TUC6.0 sa Accessibility."
-            else -> "✗ NAKA-OFF — buksan, piliin ang TUC6.0, at i-on."
+            connected -> "✓ ON: TUC can see the screen and point at it." + if (PowerSetup.canWriteSecure(this)) " It turns itself back on if Android turns it off." else ""
+            on -> "⟳ ON in settings, still connecting… If it takes long, turn TUC6.0 off and on again in Accessibility."
+            else -> "✗ OFF: open Accessibility, pick TUC6.0 and turn it on."
         }
         serviceState.setTextColor(if (on) Hud.CYAN else Hud.AMBER)
-        serviceButton.text = if (on) "Buksan ang Accessibility settings" else "I-on ang TUC ▸"
+        serviceButton.text = if (on) "Open Accessibility settings" else "Turn on TUC ▸"
         val free = getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        batteryButton.text = if (free) "✓ Hindi papatayin ng battery saver" else "Huwag patayin ng battery saver ▸"
+        batteryButton.text = if (free) "✓ Battery saver will not stop TUC" else "Don't let battery saver stop TUC ▸"
         batteryButton.setTextColor(if (free) Hud.TEXT_DIM else Hud.AMBER)
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val ear = TucAccessibilityService.instance?.ear
         val wake = s.wakeOn
-        wakeSwitch.text = if (wake) "■ Patayin ang \"${s.wakeName}\"" else "▶ Buhayin ang \"${s.wakeName}\""
+        wakeSwitch.text = if (wake) "■ Turn off \"${s.wakeName}\"" else "▶ Turn on \"${s.wakeName}\""
         wakeSwitch.setTextColor(if (wake) Hud.AMBER else Hud.CYAN)
         val err = ear?.lastError.orEmpty()
         wakeState.text = when {
-            !wake -> "○ Hindi nakikinig. I-tap ang Buhayin, saka sabihin: \"${s.wakeName}\"."
-            ear == null -> "⚠ Naka-off si TUC sa Accessibility (hakbang 2), kaya walang nakikinig."
-            err.isNotBlank() -> "⚠ $err\nTainga: ${ear.engine}" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
-            else -> "✓ Nakikinig gamit ang ${ear.engine}. Sabihin: \"${s.wakeName}\"" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
+            !wake -> "○ Not listening. Tap Turn on, then say: \"${s.wakeName}\"."
+            ear == null -> "⚠ TUC is off in Accessibility (step 2), so nothing is listening."
+            err.isNotBlank() -> "⚠ $err\nEar: ${ear.engine}" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
+            else -> "✓ Listening with ${ear.engine}. Say: \"${s.wakeName}\"" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
         }
         for ((level, b) in sensitivityButtons) {
             val chosen = level == s.wakeSensitivity
@@ -136,58 +136,58 @@ class MainActivity : AppCompatActivity() {
         }
         wakeState.setTextColor(if (wake && ear != null && err.isBlank()) Hud.CYAN else if (wake) Hud.AMBER else Hud.TEXT_DIM)
         val people = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        contactsButton.text = if (people) "✓ Puwede na ang \"tawagan si…\" at \"i-text si…\"" else "Payagan ang contacts at pagtawag ▸"
+        contactsButton.text = if (people) "✓ \"Call…\" and \"Text…\" work now" else "Allow contacts and calls ▸"
         contactsButton.setTextColor(if (people) Hud.TEXT_DIM else Hud.AMBER)
-        crashState.text = if (s.lastCrash.isBlank()) "" else "Huling error ni TUC: ${s.lastCrash}"
+        crashState.text = if (s.lastCrash.isBlank()) "" else "TUC's last error: ${s.lastCrash}"
         crashState.visibility = if (s.lastCrash.isBlank()) View.GONE else View.VISIBLE
         shizukuState.text = when {
-            ShizukuShell.ready() -> "✓ Shizuku: KONEKTADO"
-            ShizukuShell.running() -> "○ Shizuku: tumatakbo — i-tap sa ibaba para payagan si TUC."
-            s.useRoot -> "○ Shizuku: wala — root ang gamit."
-            else -> "○ Shizuku: wala. I-install at paganahin ito (Wireless debugging), o gamitin ang root."
+            ShizukuShell.ready() -> "✓ Shizuku: CONNECTED"
+            ShizukuShell.running() -> "○ Shizuku: running. Tap below to allow TUC."
+            s.useRoot -> "○ Shizuku: not used, root is."
+            else -> "○ Shizuku: not found. Install it and start it (Wireless debugging), or use root."
         }
         shizukuState.setTextColor(if (ShizukuShell.ready()) Hud.CYAN else Hud.TEXT_DIM)
         shizukuButton.text = when {
-            ShizukuShell.ready() -> "✓ Pinayagan na si TUC sa Shizuku"
-            ShizukuShell.running() -> "Payagan si TUC sa Shizuku ▸"
-            else -> "Paano i-install ang Shizuku ▸"
+            ShizukuShell.ready() -> "✓ TUC is allowed in Shizuku"
+            ShizukuShell.running() -> "Allow TUC in Shizuku ▸"
+            else -> "How to install Shizuku ▸"
         }
-        rootButton.text = if (Privileged.via() == Privileged.Via.ROOT) "✓ Root: gamit" else if (s.useRoot) "Root: subukan ulit ▸" else "Gamitin ang root (kung rooted ang phone) ▸"
+        rootButton.text = if (Privileged.via() == Privileged.Via.ROOT) "✓ Root: in use" else if (s.useRoot) "Root: try again ▸" else "Use root (if the phone is rooted) ▸"
         fun mark(ok: Boolean, t: String) = (if (ok) "✓ " else "○ ") + t
         val via = Privileged.via()
         powerState.text = listOf(
-            if (via != Privileged.Via.NONE) "⚡ LAKAS: ${via.label.uppercase()} — kontrolado ni TUC ang system" else "⚡ LAKAS: wala pang Shizuku o root",
-            mark(PowerSetup.canWriteSecure(this), "Kusang bumabalik si TUC sa Accessibility"),
-            mark(PowerSetup.notificationsAllowed(this), "Nababasa ang notifications"),
-            mark(PowerSetup.batteryFree(this), "Hindi pinapatay ng battery saver"),
-            mark(people, "Contacts at pagtawag"),
-            mark(mic, "Mikropono"),
-            mark(android.provider.Settings.System.canWrite(this), "Liwanag at ikot ng screen"),
+            if (via != Privileged.Via.NONE) "⚡ POWER: ${via.label.uppercase()}, TUC controls the system" else "⚡ POWER: no Shizuku or root yet",
+            mark(PowerSetup.canWriteSecure(this), "TUC turns itself back on in Accessibility"),
+            mark(PowerSetup.notificationsAllowed(this), "Can read notifications"),
+            mark(PowerSetup.batteryFree(this), "Battery saver does not stop it"),
+            mark(people, "Contacts and calls"),
+            mark(mic, "Microphone"),
+            mark(android.provider.Settings.System.canWrite(this), "Screen brightness and rotation"),
         ).joinToString("\n")
         powerState.setTextColor(if (via != Privileged.Via.NONE) Hud.CYAN else Hud.AMBER)
-        micState.text = if (mic) "✓ Mikropono: pinayagan (para sa boses, opsyonal)" else "○ Mikropono: hindi pa pinapayagan (opsyonal, para sa boses)"
+        micState.text = if (mic) "✓ Microphone: allowed (for voice, optional)" else "○ Microphone: not allowed yet (optional, for voice)"
     }
 
     private fun page(): LinearLayout {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(28), dp(16), dp(48)) }
         col.addView(Hud.label(TextView(this), mono = true, sizeSp = 30f, color = Hud.CYAN).apply { text = "⚙ SETTINGS" })
         col.addView(Hud.label(TextView(this), sizeSp = 15f, color = Hud.TEXT_DIM).apply {
-            text = "Ang AI na hindi lang sumasagot — itinuturo nito kung nasaan sa screen o sa camera."
+            text = "The AI that does more than answer: it points at where things are on the screen or in the camera."
             setPadding(0, dp(4), 0, dp(12))
         })
 
         // Step 1: the brain.
-        col.addView(card("1 ▸ PUMILI NG AI") { c ->
-            c.addView(note("Saan kukuha ng talino si TUC. Kailangan ng API key mula sa napiling provider."))
+        col.addView(card("1 ▸ CHOOSE AN AI") { c ->
+            c.addView(note("Where TUC gets its brain. You need an API key from the provider you pick."))
             preset = spinner(presetNames).also { c.addView(it) }
             key = field(c, "API key", s.brain.apiKey, secret = true)
-            c.addView(hudButton("Subukan ang key") { testKey() })
+            c.addView(hudButton("Test the key") { testKey() })
             keyResult = note("").also { c.addView(it) }
         })
 
         // Full control: Shizuku or root.
-        col.addView(card("⚡ BUONG KONTROL: SHIZUKU / ROOT") { c ->
-            c.addView(note("Sa Shizuku (o root), si TUC mismo ang mag-o-on/off ng Wi-Fi, Bluetooth, data, airplane, dark mode, battery saver, NFC, location; magsasara ng app, maglilinis ng RAM at cache, magre-restart; magta-tap at magta-type kahit naka-off ang Accessibility; at kusang ibabalik ang sarili kapag pinatay ng Android."))
+        col.addView(card("⚡ FULL CONTROL: SHIZUKU / ROOT") { c ->
+            c.addView(note("With Shizuku (or root), TUC itself turns Wi-Fi, Bluetooth, mobile data, airplane mode, dark mode, battery saver, NFC and location on and off; closes apps, frees RAM and clears caches, restarts the phone; taps and types even when Accessibility is off; and turns itself back on when Android turns it off."))
             powerState = note("").also { c.addView(it) }
             shizukuState = note("").also { c.addView(it) }
             shizukuButton = hudButton("Shizuku") {
@@ -195,46 +195,46 @@ class MainActivity : AppCompatActivity() {
                 else startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/guide/setup/")))
             }.also { c.addView(it) }
             rootButton = hudButton("Root", accent = Hud.TEXT_DIM) { useRoot() }.also { c.addView(it) }
-            c.addView(hudButton("⚡ Ibigay kay TUC ang buong kontrol") { giveAll() })
+            c.addView(hudButton("⚡ Give TUC full control") { giveAll() })
             powerResult = note("").also { c.addView(it) }
             c.addView(CheckBox(this).apply {
-                text = "Kusang i-on ulit si TUC kapag pinatay ng Android"
+                text = "Turn TUC back on when Android turns it off"
                 isChecked = s.keepOn; setTextColor(Hud.TEXT)
                 setOnCheckedChangeListener { _, on -> s.keepOn = on }
             })
-            c.addView(hudButton("Payagan ang pagbasa ng notifications ▸", accent = Hud.TEXT_DIM) {
+            c.addView(hudButton("Allow reading notifications ▸", accent = Hud.TEXT_DIM) {
                 startActivity(Intent(SystemSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             })
         })
 
         // Step 2: the pointer over other apps.
-        col.addView(card("2 ▸ I-ON SI TUC SA SCREEN") { c ->
-            c.addView(note("Para makita ni TUC ang screen, makaguhit ng marka sa ibabaw ng ibang app, at (kapag inutusan mo) makapag-tap para sa iyo."))
+        col.addView(card("2 ▸ TURN ON TUC OVER YOUR APPS") { c ->
+            c.addView(note("So TUC can see the screen, draw marks over other apps and, when you tell it to, tap for you."))
             serviceState = note("").also { c.addView(it) }
-            serviceButton = hudButton("I-on ang TUC ▸") { startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }.also { c.addView(it) }
-            batteryButton = hudButton("Huwag patayin ng battery saver ▸") {
+            serviceButton = hudButton("Turn on TUC ▸") { startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }.also { c.addView(it) }
+            batteryButton = hudButton("Don't let battery saver stop TUC ▸") {
                 runCatching { startActivity(Intent(SystemSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
                     .onFailure { startActivity(Intent(SystemSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             }.also { c.addView(it) }
             micState = note("").also { c.addView(it) }
-            c.addView(hudButton("Payagan ang mikropono at camera", accent = Hud.TEXT_DIM) {
+            c.addView(hudButton("Allow microphone and camera", accent = Hud.TEXT_DIM) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA), 1)
             })
         })
 
         // Step 3: use it.
-        col.addView(card("3 ▸ SUBUKAN") { c ->
-            c.addView(note("Ang chat ay ang app mismo. Mula sa kahit anong app: tawagin si \"Jarvis\", o i-swipe pababa ang Quick Settings at idagdag ang tile na \"Jarvis\" para mabuksan ang chat sa isang pindot."))
-            c.addView(hudButton("◀ Bumalik sa chat") { save(); finish() })
-            c.addView(hudButton("Camera mode: ituro sa totoong mundo") { save(); startActivity(Intent(this, CameraActivity::class.java)) })
+        col.addView(card("3 ▸ TRY IT") { c ->
+            c.addView(note("The chat is the app itself. From any other app: say \"Jarvis\", or swipe down Quick Settings and add the \"Jarvis\" tile to open the chat in one tap."))
+            c.addView(hudButton("◀ Back to the chat") { save(); finish() })
+            c.addView(hudButton("Camera mode: point at the real world") { save(); startActivity(Intent(this, CameraActivity::class.java)) })
         })
 
         // Step 4: the agent that does things.
-        col.addView(card("4 ▸ JARVIS AGENT: GAGAWIN PARA SA IYO") { c ->
-            c.addView(note("Sabihin ang \"Jarvis\" o i-type ang utos sa chat: \"Jarvis, buksan ang YouTube at hanapin ang lofi\", \"i-on ang Bluetooth\". Bago magpadala, magbayad, magbura o tumawag, magtatanong muna siya. Hindi siya nagta-type ng password o OTP. May STOP button sa itaas habang gumagawa siya."))
-            wakeName = field(c, "Pangalan na gigising sa kanya", s.wakeName)
-            c.addView(note("Sa phone mismo nakikinig si TUC: walang key, walang internet, at pinapalakas niya ang mahinang boses. Sabihin ang \"Jarvis\", hintayin ang \"ting\", saka ang utos."))
-            c.addView(Hud.label(TextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "GAANO KADALING MARINIG"; setPadding(0, dp(10), 0, 0) })
+        col.addView(card("4 ▸ JARVIS AGENT: DOES IT FOR YOU") { c ->
+            c.addView(note("Say \"Jarvis\" or type an order in the chat: \"Jarvis, open YouTube and search lofi\", \"turn on Bluetooth\". Before it sends, pays, deletes or calls, it asks you first. It never types passwords or one-time codes. A STOP button stays at the top while it works."))
+            wakeName = field(c, "Name that wakes it", s.wakeName)
+            c.addView(note("TUC listens on the phone itself: no key, no internet, and it boosts a quiet voice. Say \"Jarvis\", wait for the chime, then say the order."))
+            c.addView(Hud.label(TextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "HOW EASILY IT HEARS YOU"; setPadding(0, dp(10), 0, 0) })
             c.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 sensitivityButtons.clear()
@@ -245,17 +245,17 @@ class MainActivity : AppCompatActivity() {
                     addView(b)
                 }
             })
-            c.addView(note("Mataas: naririnig kahit mahina o malayo ka. Kung nagigising siya nang hindi mo tinatawag, ibaba sa Katamtaman o Mababa."))
+            c.addView(note("High: hears you even when you are quiet or far away. If it wakes up when you did not call it, lower it to Medium or Low."))
             sayReply = CheckBox(this).apply {
-                text = "Sumagot ng boses (\"Opo?\") sa halip na \"ting\" (mas mabagal)"
+                text = "Answer out loud (\"Yes?\") instead of the chime (slower)"
                 isChecked = s.wakeSayReply; setTextColor(Hud.TEXT)
                 setOnCheckedChangeListener { _, on -> s.wakeSayReply = on }
             }.also { c.addView(it) }
-            wakeSwitch = hudButton("▶ Buhayin") { toggleWake() }.also { c.addView(it) }
+            wakeSwitch = hudButton("▶ Turn on") { toggleWake() }.also { c.addView(it) }
             wakeState = note("").also { c.addView(it) }
-            picoKey = field(c, "Picovoice AccessKey (opsyonal, hindi na kailangan)", s.picovoiceKey, secret = true)
-            c.addView(note("AGAD, WALANG AI: flashlight, volume, music, liwanag, alarm, timer, oras, baterya, screenshot, buksan o isara ang app, isara lahat ng app, linisin ang cache, dark mode, battery saver, NFC, restart, basahin ang notifications, YouTube, Google, daan papunta sa isang lugar, \"tawagan si Mama\", \"i-text si Ben: pauwi na ako\". Ang mas mahaba, ang agent ang gagawa."))
-            contactsButton = hudButton("Payagan ang contacts at pagtawag ▸", accent = Hud.TEXT_DIM) {
+            picoKey = field(c, "Picovoice AccessKey (optional, no longer needed)", s.picovoiceKey, secret = true)
+            c.addView(note("INSTANT, NO AI: flashlight, volume, music, brightness, alarm, timer, time, battery, screenshot, open or close an app, close all apps, clear cache, dark mode, battery saver, NFC, restart, read notifications, YouTube, Google, directions to a place, \"call Mom\", \"text Ben: on my way\". Anything longer, the agent does."))
+            contactsButton = hudButton("Allow contacts and calls ▸", accent = Hud.TEXT_DIM) {
                 requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 4)
             }.also { c.addView(it) }
             crashState = note("").also { it.setTextColor(Hud.AMBER); c.addView(it) }
@@ -277,10 +277,10 @@ class MainActivity : AppCompatActivity() {
             base = field(c, "Base URL", s.brain.baseUrl)
             model = field(c, "Model", s.brain.model)
         })
-        advanced.addView(card("GROUNDER (opsyonal, hal. UGround)") { c ->
-            c.addView(note("Pangalawang model para sa mas tumpak na pagturo."))
+        advanced.addView(card("GROUNDER (optional, e.g. UGround)") { c ->
+            c.addView(note("A second model for more precise pointing."))
             val g = s.grounder ?: ProviderConfig.PRESETS.getValue("UGround on vLLM (grounder)")
-            useGrounder = CheckBox(this).apply { text = "Gamitin"; isChecked = s.grounder != null; setTextColor(Hud.TEXT) }
+            useGrounder = CheckBox(this).apply { text = "Use it"; isChecked = s.grounder != null; setTextColor(Hud.TEXT) }
             c.addView(useGrounder)
             gBase = field(c, "Base URL", g.baseUrl); gKey = field(c, "API key", g.apiKey, secret = true); gModel = field(c, "Model", g.model)
         })
@@ -288,14 +288,14 @@ class MainActivity : AppCompatActivity() {
             liveKey = field(c, "Gemini API key", s.geminiLiveKey, secret = true)
             liveModel = field(c, "Live model", s.geminiLiveModel)
         })
-        advanced.addView(card("PAG-UUGALI") { c ->
-            language = field(c, "Wika ng sagot", s.language)
-            seconds = field(c, "Ilang segundo bago mawala ang marka", s.markSeconds.toString()).apply { inputType = InputType.TYPE_CLASS_NUMBER }
-            speak = CheckBox(this).apply { text = "Basahin nang malakas pati ang sagot sa tinype na tanong"; isChecked = s.speak; setTextColor(Hud.TEXT) }
+        advanced.addView(card("BEHAVIOUR") { c ->
+            language = field(c, "Answer language", s.language)
+            seconds = field(c, "Seconds before a mark goes away", s.markSeconds.toString()).apply { inputType = InputType.TYPE_CLASS_NUMBER }
+            speak = CheckBox(this).apply { text = "Also read answers to typed questions out loud"; isChecked = s.speak; setTextColor(Hud.TEXT) }
             c.addView(speak)
         })
         col.addView(advanced)
-        col.addView(note("Privacy: ang screenshot at mga label ng screen ay ipinapadala lang sa AI na pinili mo, at kapag nagtanong ka lang. Hindi ipinapadala ang laman ng password field.").apply { setPadding(dp(4), dp(20), dp(4), 0) })
+        col.addView(note("Privacy: the screenshot and the screen's labels go only to the AI you chose, and only when you ask. Password fields are never sent.").apply { setPadding(dp(4), dp(20), dp(4), 0) })
 
         // Picking a preset fills the advanced fields; the current settings pick the initial preset.
         val current = presetNames.indexOfFirst { ProviderConfig.PRESETS[it]?.baseUrl == s.brain.baseUrl }.coerceAtLeast(0)
@@ -330,10 +330,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Everything through Shizuku or root, in one go. */
     private fun giveAll() {
-        if (!Privileged.ready()) { powerResult.text = "Ikonekta muna ang Shizuku (o gamitin ang root), saka pindutin ulit."; powerResult.setTextColor(Hud.AMBER); return }
-        powerResult.text = "⟳ Ibinibigay…"; powerResult.setTextColor(Hud.TEXT_DIM)
+        if (!Privileged.ready()) { powerResult.text = "Connect Shizuku first (or use root), then tap again."; powerResult.setTextColor(Hud.AMBER); return }
+        powerResult.text = "⟳ Granting…"; powerResult.setTextColor(Hud.TEXT_DIM)
         lifecycleScope.launch {
-            val steps = withContext(Dispatchers.IO) { runCatching { PowerSetup.giveAll(this@MainActivity) }.getOrElse { listOf(PowerSetup.Step("Hindi nagawa: ${it.message}", false)) } }
+            val steps = withContext(Dispatchers.IO) { runCatching { PowerSetup.giveAll(this@MainActivity) }.getOrElse { listOf(PowerSetup.Step("Could not do it: ${it.message}", false)) } }
             powerResult.text = steps.joinToString("\n") { (if (it.ok) "✓ " else "✗ ") + it.name }
             powerResult.setTextColor(if (steps.all { it.ok }) Hud.CYAN else Hud.AMBER)
             refreshStates()
@@ -341,11 +341,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun useRoot() {
-        powerResult.text = "⟳ Tinatanong ang root… (payagan sa root manager)"; powerResult.setTextColor(Hud.TEXT_DIM)
+        powerResult.text = "⟳ Asking for root… (allow it in your root manager)"; powerResult.setTextColor(Hud.TEXT_DIM)
         lifecycleScope.launch {
             val ok = withContext(Dispatchers.IO) { RootShell.check() }
             s.useRoot = ok
-            powerResult.text = if (ok) "✓ Root: gumagana. Pindutin ang \"Ibigay ang buong kontrol\"." else "✗ Walang root sa phone na ito (o hindi pinayagan)."
+            powerResult.text = if (ok) "✓ Root works. Tap \"Give TUC full control\"." else "✗ No root on this phone (or it was not allowed)."
             powerResult.setTextColor(if (ok) Hud.CYAN else Hud.AMBER)
             refreshStates()
         }
@@ -354,14 +354,14 @@ class MainActivity : AppCompatActivity() {
     private fun heardLine(h: String, at: Long): String {
         if (h.isBlank()) return ""
         val ago = if (at > 0) (android.os.SystemClock.elapsedRealtime() - at) / 1000 else -1
-        return "\nHuling narinig: \"${h.take(80)}\"" + if (ago >= 0) " ($ago s ang nakalipas)" else ""
+        return "\nLast heard: \"${h.take(80)}\"" + if (ago >= 0) " ($ago s ago)" else ""
     }
 
     /** A live meter of how loud the microphone hears you, so a too-quiet microphone shows. */
     private fun levelLine(level: Float): String {
         if (level < 0f) return ""
         val bars = (kotlin.math.sqrt(level.coerceIn(0f, 1f)) * 10).toInt().coerceIn(0, 10)
-        return "\nLakas ng naririnig: " + "▮".repeat(bars) + "▯".repeat(10 - bars)
+        return "\nMic level: " + "▮".repeat(bars) + "▯".repeat(10 - bars)
     }
 
     private fun toggleWake() {
@@ -369,9 +369,9 @@ class MainActivity : AppCompatActivity() {
         if (s.wakeOn) { s.wakeOn = false; WakeService.stop(this); refreshStates(); return }
         val need = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (Manifest.permission.RECORD_AUDIO in need) { requestPermissions(need.toTypedArray(), 2); toast("Payagan ang mikropono, saka i-tap ulit."); return }
+        if (Manifest.permission.RECORD_AUDIO in need) { requestPermissions(need.toTypedArray(), 2); toast("Allow the microphone, then tap again."); return }
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 3)
-        if (TucAccessibilityService.instance == null) toast("I-on din si TUC (hakbang 2) para may sasagot sa \"${s.wakeName}\".")
+        if (TucAccessibilityService.instance == null) toast("Also turn on TUC (step 2) so something answers \"${s.wakeName}\".")
         s.wakeOn = true // the accessibility service sees this and starts listening
         WakeService.start(this) // the notification; it also helps some phones allow the microphone
         wakeSwitch.postDelayed(::refreshStates, 500)
@@ -380,12 +380,12 @@ class MainActivity : AppCompatActivity() {
     private fun testKey() {
         save()
         val cfg = brainConfig()
-        if (cfg.apiKey.isBlank()) { keyResult.text = "✗ Ilagay muna ang API key."; keyResult.setTextColor(Hud.AMBER); return }
-        keyResult.text = "⟳ Sinusubukan…"; keyResult.setTextColor(Hud.TEXT_DIM)
+        if (cfg.apiKey.isBlank()) { keyResult.text = "✗ Paste the API key first."; keyResult.setTextColor(Hud.AMBER); return }
+        keyResult.text = "⟳ Testing…"; keyResult.setTextColor(Hud.TEXT_DIM)
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { TucBrain(LlmClient(cfg, UrlConnectionTransport())).ping() } }
-            r.onSuccess { keyResult.text = "✓ Gumagana! (${cfg.model})"; keyResult.setTextColor(Hud.CYAN) }
-                .onFailure { keyResult.text = "✗ Hindi gumana: ${com.tuc6.core.llm.LlmErrors.friendly(it, cfg.model)}"; keyResult.setTextColor(Hud.AMBER) }
+            r.onSuccess { keyResult.text = "✓ It works! (${cfg.model})"; keyResult.setTextColor(Hud.CYAN) }
+                .onFailure { keyResult.text = "✗ It did not work: ${com.tuc6.core.llm.LlmErrors.friendly(it, cfg.model)}"; keyResult.setTextColor(Hud.AMBER) }
         }
     }
 

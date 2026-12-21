@@ -7,11 +7,13 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import com.tuc6.app.tuc
 import java.util.Locale
 
 /**
  * Ears and mouth, on the phone's own engines (AndroMate used termux-speech-to-text and
- * termux-tts-speak; this is the same pair as Android APIs). Filipino first, English understood.
+ * termux-tts-speak; this is the same pair as Android APIs). Speaks English unless the answer language
+ * is set to Filipino; hears Filipino, English and Taglish.
  * Call from the main thread.
  */
 class Voice(private val context: Context) {
@@ -22,24 +24,31 @@ class Voice(private val context: Context) {
     init {
         tts = TextToSpeech(context) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
-            val fil = Locale("fil", "PH")
-            if (ttsReady) tts?.let { t -> t.language = if (t.isLanguageAvailable(fil) >= 0) fil else Locale.getDefault() }
+            if (ttsReady) tts?.let { t -> t.language = speechLocale(t) }
         }
+    }
+
+    /** English, or Filipino when the answer language asks for it and the phone has that voice. */
+    private fun speechLocale(t: TextToSpeech): Locale {
+        val lang = context.tuc.settings.language.lowercase()
+        val fil = Locale("fil", "PH")
+        if (("filipino" in lang || "tagalog" in lang) && t.isLanguageAvailable(fil) >= 0) return fil
+        return if (t.isLanguageAvailable(Locale.US) >= 0) Locale.US else Locale.getDefault()
     }
 
     /** Listen once; [onText] gets the best guess, [onError] a short reason. */
     fun listen(onPartial: (String) -> Unit = {}, onError: (String) -> Unit = {}, onText: (String) -> Unit) {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) { onError("Walang speech recognizer sa phone na ito."); return }
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) { onError("This phone has no speech recognizer."); return }
         recognizer?.destroy()
         recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle) {
-                    results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onText) ?: onError("Hindi kita narinig.")
+                    results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onText) ?: onError("I did not hear you.")
                 }
                 override fun onPartialResults(partial: Bundle) {
                     partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial)
                 }
-                override fun onError(error: Int) = onError("Hindi kita narinig (code $error).")
+                override fun onError(error: Int) = onError("I did not hear you (code $error).")
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}

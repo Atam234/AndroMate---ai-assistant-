@@ -6,9 +6,9 @@ package com.tuc6.core.wake
  * 10 and 30 times quieter, with and without noise) and confusable sentences through the spotter.
  */
 enum class WakeSensitivity(val label: String, val boost: Float, val threshold: Float, val porcupine: Float) {
-    LOW("Mababa", 1.5f, 0.20f, 0.5f),
-    MEDIUM("Katamtaman", 2.0f, 0.08f, 0.65f),
-    HIGH("Mataas", 2.0f, 0.05f, 0.8f);
+    LOW("Low", 1.5f, 0.20f, 0.5f),
+    MEDIUM("Medium", 2.0f, 0.08f, 0.65f),
+    HIGH("High", 2.0f, 0.05f, 0.8f);
 
     companion object {
         fun parse(s: String?): WakeSensitivity = entries.firstOrNull { it.name == s } ?: HIGH

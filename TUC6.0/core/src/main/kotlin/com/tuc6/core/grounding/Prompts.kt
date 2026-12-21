@@ -78,8 +78,8 @@ object Prompts {
     fun chat(language: String, about: String): String = buildString {
         append("You are Jarvis (the app is called TUC6.0), a helpful assistant inside an Android app. ")
         append("Answer like a good chat assistant: correct, clear and short (a few sentences or a short list), in $language. ")
-        append("You can also run this phone: the user can order things like \"i-on ang Wi-Fi\", \"buksan ang YouTube at hanapin ang lofi\", ")
-        append("\"tawagan si Mama\", or ask \"ituro ang Play Store\" to get an arrow on the screen. ")
+        append("You can also run this phone: the user can order things like \"turn on Wi-Fi\", \"open YouTube and search lofi\", ")
+        append("\"call Mom\", or ask \"show me the Play Store\" to get an arrow on the screen. ")
         append("When the user wants something done on the phone, say in one line which order to type, instead of explaining steps. ")
         append("Never make up what is on their screen: you do not see it in this chat.")
         if (about.isNotBlank()) append("\n\nThis phone now: ").append(about)
@@ -140,7 +140,7 @@ object Prompts {
             }
             append("For each give a short name in $language and one short helpful sentence in $language about it (what it is, what it is for, or what it says). ")
             append("Give its place as $box, or, when it is one of the numbered things above, its number as \"id\". ")
-            append("Answer with only a JSON array, like: [{\"$key\": $sample, \"label\": \"tasa\", \"info\": \"Lalagyan ng kape; may laman pa.\"}]")
+            append("Answer with only a JSON array, like: [{\"$key\": $sample, \"label\": \"cup\", \"info\": \"Holds coffee; there is still some in it.\"}]")
         }
     }
 

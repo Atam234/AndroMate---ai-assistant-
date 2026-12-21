@@ -39,7 +39,7 @@ class Jarvis(private val app: TucApp) {
     private val log get() = app.chat
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, t ->
         app.recordError(t)
-        runCatching { log.state = ChatLog.State.IDLE; log.add(ChatLog.Who.SYSTEM, "⚠ May error: ${t.message?.take(140)}") }
+        runCatching { log.state = ChatLog.State.IDLE; log.add(ChatLog.Who.SYSTEM, "⚠ Error: ${t.message?.take(140)}") }
     })
     private val quickHands by lazy { QuickHands(app) { TucAccessibilityService.instance } }
     private val voice by lazy { Voice(app) }
@@ -68,12 +68,12 @@ class Jarvis(private val app: TucApp) {
             Router.Mode.DO -> {
                 log.add(ChatLog.Who.USER, said)
                 if (Privileged.ready()) agent(said, spoken)
-                else reply("Para magawa ko ito, kailangan si TUC sa Accessibility, o ang Shizuku (o root). Buksan ang ⚙ Settings.", spoken)
+                else reply("To do this I need TUC on in Accessibility, or Shizuku (or root). Open ⚙ Settings.", spoken)
             }
             Router.Mode.POINT, Router.Mode.TEACH -> {
                 log.add(ChatLog.Who.USER, said)
-                reply("Para maituro ko sa screen, kailangang naka-on si TUC sa Accessibility. ⚙ Settings ▸ \"I-on si TUC\"" +
-                    if (Privileged.ready()) ", o pindutin ang \"Ibigay ang buong kontrol\" para ako na ang mag-on." else ".", spoken)
+                reply("To point on the screen, TUC must be on in Accessibility. ⚙ Settings ▸ \"Turn on TUC\"" +
+                    if (Privileged.ready()) ", or tap \"Give TUC full control\" and I turn it on myself." else ".", spoken)
             }
         }
     }
@@ -89,7 +89,7 @@ class Jarvis(private val app: TucApp) {
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { app.brain().chat(question, history, about()) } }
             log.state = ChatLog.State.IDLE
-            r.onSuccess { reply.text = it.ifBlank { "(Walang sagot.)" }; if (spoken || app.settings.speak) voice.say(it.substringBefore("\n\n")) }
+            r.onSuccess { reply.text = it.ifBlank { "(No answer.)" }; if (spoken || app.settings.speak) voice.say(it.substringBefore("\n\n")) }
                 .onFailure { reply.text = "⚠ ${LlmErrors.friendly(it, app.settings.brain.model)}" }
         }
     }
@@ -119,16 +119,16 @@ class Jarvis(private val app: TucApp) {
         log.add(ChatLog.Who.USER, said)
         log.state = ChatLog.State.THINKING
         scope.launch {
-            val out = withContext(Dispatchers.IO) { runCatching { quickHands.run(cmd) }.getOrElse { QuickHands.Outcome.Done("Hindi ko nagawa: ${it.message}") } }
+            val out = withContext(Dispatchers.IO) { runCatching { quickHands.run(cmd) }.getOrElse { QuickHands.Outcome.Done("I could not do it: ${it.message}") } }
             log.state = ChatLog.State.IDLE
             when (out) {
                 is QuickHands.Outcome.Done -> reply("⚡ ${out.say}", spoken)
-                is QuickHands.Outcome.Agent -> if (Privileged.ready()) agent(said, spoken) else reply("Kailangan si TUC sa Accessibility o ang Shizuku para dito.", spoken)
+                is QuickHands.Outcome.Agent -> if (Privileged.ready()) agent(said, spoken) else reply("This needs TUC on in Accessibility, or Shizuku.", spoken)
                 is QuickHands.Outcome.Confirm -> {
                     if (spoken) voice.say(out.question)
                     log.ask("⚠ ${out.question}") { yes ->
-                        if (!yes) { reply("Sige, hindi ko itinuloy.", spoken); return@ask }
-                        scope.launch { reply("⚡ " + withContext(Dispatchers.IO) { runCatching { out.go() }.getOrElse { "Hindi ko nagawa: ${it.message}" } }, spoken) }
+                        if (!yes) { reply("OK, I did not do it.", spoken); return@ask }
+                        scope.launch { reply("⚡ " + withContext(Dispatchers.IO) { runCatching { out.go() }.getOrElse { "I could not do it: ${it.message}" } }, spoken) }
                     }
                 }
             }
@@ -141,10 +141,10 @@ class Jarvis(private val app: TucApp) {
         agentCancel?.set(true)
         val cancel = AtomicBoolean(false).also { agentCancel = it }
         val via = Privileged.via().label
-        val reply = log.add(ChatLog.Who.TUC, "⟳ Ginagawa sa pamamagitan ng $via…")
+        val reply = log.add(ChatLog.Who.TUC, "⟳ Working through $via…")
         log.state = ChatLog.State.ACTING
         AgentNotice.show(app, goal)
-        if (spoken) voice.say("Sige.")
+        if (spoken) voice.say("On it.")
         log.close() // step aside: the agent works on the app behind
         scope.launch {
             val phone = ShellPhone(app, ask = { _, reason -> confirm(reason, cancel) }, progress = { e -> scope.launch { progress(e, cancel) } })
@@ -177,12 +177,12 @@ class Jarvis(private val app: TucApp) {
         }
     }
 
-    /** Asked from the agent's thread: the chat comes up with OO / HINDI, then steps aside again. */
+    /** Asked from the agent's thread: the chat comes up with YES / NO, then steps aside again. */
     private fun confirm(reason: String, cancel: AtomicBoolean): Boolean {
         val latch = CountDownLatch(1)
         var yes = false
         scope.launch {
-            log.ask("⚠ Kumpirmahin: $reason") { yes = it; latch.countDown() }
+            log.ask("⚠ Confirm: $reason") { yes = it; latch.countDown() }
             bringChat()
         }
         while (!latch.await(500, TimeUnit.MILLISECONDS)) if (cancel.get()) return false
@@ -202,7 +202,7 @@ class Jarvis(private val app: TucApp) {
             c.set(true); agentCancel = null
             AgentNotice.hide(app)
             log.state = ChatLog.State.IDLE
-            log.add(ChatLog.Who.SYSTEM, "AGENT ▸ TINIGIL MO")
+            log.add(ChatLog.Who.SYSTEM, "AGENT ▸ STOPPED BY YOU")
         }
         TucAccessibilityService.instance?.stopAgent()
     }

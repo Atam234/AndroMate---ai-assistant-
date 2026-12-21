@@ -70,7 +70,7 @@ class TourPlayer(
         main.removeCallbacksAndMessages(null)
         render(t)
         val item = t.current ?: return
-        caption("ISA-ISA ▸ ${t.index + 1}/${t.size}", item.label.uppercase() + if (item.info.isNotBlank()) "\n${item.info}" else "")
+        caption("ONE BY ONE ▸ ${t.index + 1}/${t.size}", item.label.uppercase() + if (item.info.isNotBlank()) "\n${item.info}" else "")
         val line = listOf(intro, t.speech()).filter { it.isNotBlank() }.joinToString(" ")
         if (speak) voice.say(line) { schedule(mine, AFTER_SPEECH_MS) }
         else { voice.stop(); schedule(mine, SILENT_MS + intro.length * 40L) }

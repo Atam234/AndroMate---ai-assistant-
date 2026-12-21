@@ -136,7 +136,7 @@ class VisionTest {
         assertEquals(5002, FastPointer.pick("nasaan ang orasan", desk)?.id)
         assertEquals(5000, FastPointer.pick("saan ang tasa ko", desk)?.id)
         val a = TucBrain(LlmClient(gemini, HttpTransport { _, _, _ -> "" })).quickPoint("nasaan ang orasan", desk)!!
-        assertEquals("orasan", a.marks[0].label)
+        assertEquals("clock", a.marks[0].label) // asked in Tagalog, labelled in English
         assertNull(FastPointer.pick("nasaan ang aso", desk))
     }
 
@@ -164,13 +164,13 @@ class VisionTest {
         assertEquals(4, TucBrain(LlmClient(gemini, http)).inventory(desk).size)
     }
 
-    @Test fun offlineTourUsesDetectionsInTagalog() {
+    @Test fun offlineTourUsesTheDetectionsEnglishNames() {
         val items = Inventory.order(Inventory.fromDetections(desk))
-        assertEquals(listOf("orasan", "laptop", "tasa"), items.map { it.label })
+        assertEquals(listOf("clock", "laptop", "cup"), items.map { it.label })
         val tour = Tour(items)
-        assertEquals("Isa: orasan.", tour.speech())
+        assertEquals("One: clock.", tour.speech())
         assertTrue(tour.next()); assertTrue(tour.next()); assertFalse(tour.next())
-        assertEquals("Tatlo: tasa.", tour.speech())
+        assertEquals("Three: cup.", tour.speech())
         assertTrue(tour.previous())
     }
 

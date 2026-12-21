@@ -55,15 +55,15 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
         // Shizuku or root flips it at once; otherwise its settings screen needs a tap: the agent's work.
         is QuickCommand.Switch -> when (val r = Switches.set(ctx, c.toggle, c.on)) {
             is Switches.Result.Done -> Outcome.Done(r.say)
-            is Switches.Result.Screen -> if (agentCan) Outcome.Agent else Outcome.Done(start(r.screen, "Binuksan ko ang settings ng ${Switches.name(c.toggle)}; pindutin ang switch. (Sa Shizuku, ako na mismo ang magpi-pindot.)"))
+            is Switches.Result.Screen -> if (agentCan) Outcome.Agent else Outcome.Done(start(r.screen, "I opened the ${Switches.name(c.toggle)} settings; tap the switch. (With Shizuku, I flip it myself.)"))
         }
         is QuickCommand.Global -> Outcome.Done(global(c.action))
         is QuickCommand.OpenApp -> Apps.find(ctx, c.name)?.let { app ->
             val i = ctx.packageManager.getLaunchIntentForPackage(app.pkg)
-            if (i != null && service() == null && Privileged.tryRun(ShellCommands.launch(app.pkg))) Outcome.Done("Binuksan ko ang ${app.label}.")
-            else if (i != null) Outcome.Done(start(i, "Binuksan ko ang ${app.label}."))
+            if (i != null && service() == null && Privileged.tryRun(ShellCommands.launch(app.pkg))) Outcome.Done("Opened ${app.label}.")
+            else if (i != null) Outcome.Done(start(i, "Opened ${app.label}."))
             else null
-        } ?: if (agentCan) Outcome.Agent else Outcome.Done("Wala akong app na \"${c.name}\" sa phone na ito.")
+        } ?: if (agentCan) Outcome.Agent else Outcome.Done("There is no \"${c.name}\" app on this phone.")
         is QuickCommand.ForceStop -> forceStop(c.app)
         QuickCommand.CloseAll -> closeAll()
         QuickCommand.ClearCache -> Outcome.Done(clearCache())
@@ -71,7 +71,7 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
         is QuickCommand.Notifications -> Outcome.Done(if (c.clear) clearNotifications() else readNotifications())
         QuickCommand.Battery -> Outcome.Done(battery())
         QuickCommand.Time -> Outcome.Done(time())
-        QuickCommand.Date -> Outcome.Done("Ngayon ay " + SimpleDateFormat("EEEE, MMMM d, yyyy", Locale("fil", "PH")).format(Calendar.getInstance().time) + ".")
+        QuickCommand.Date -> Outcome.Done("Today is " + SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US).format(Calendar.getInstance().time) + ".")
         is QuickCommand.Alarm -> Outcome.Done(alarm(c))
         is QuickCommand.Timer -> Outcome.Done(timer(c.seconds))
         is QuickCommand.Call -> call(c.who)
@@ -80,44 +80,44 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
         is QuickCommand.YouTube -> Outcome.Done(youtube(c.query))
         is QuickCommand.WebSearch -> Outcome.Done(webSearch(c.query))
         is QuickCommand.Navigate -> Outcome.Done(navigate(c.place))
-        QuickCommand.Photo -> Outcome.Done(start(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Binuksan ko ang camera."))
+        QuickCommand.Photo -> Outcome.Done(start(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Opened the camera."))
     }
 
     // ---- the whole system, through Shizuku or root ------------------------------------------------
 
     private fun forceStop(name: String): Outcome {
-        val app = Apps.find(ctx, name) ?: return if (agentCan) Outcome.Agent else Outcome.Done("Wala akong app na \"$name\".")
-        if (Apps.protectedPkg(ctx, app.pkg)) return Outcome.Done("Hindi ko isasara ang ${app.label}: kailangan ito ng phone.")
-        if (Privileged.tryRun(ShellCommands.forceStop(app.pkg))) return Outcome.Done("Isinara ko ang ${app.label}.")
+        val app = Apps.find(ctx, name) ?: return if (agentCan) Outcome.Agent else Outcome.Done("There is no \"$name\" app.")
+        if (Apps.protectedPkg(ctx, app.pkg)) return Outcome.Done("I will not close ${app.label}: the phone needs it.")
+        if (Privileged.tryRun(ShellCommands.forceStop(app.pkg))) return Outcome.Done("Closed ${app.label}.")
         // No shell: the app's info page has the Force stop button.
         return Outcome.Done(start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.pkg}")),
-            "Binuksan ko ang info ng ${app.label}; pindutin ang Force stop. (Sa Shizuku, isasara ko ito agad.)"))
+            "I opened the app info for ${app.label}; tap Force stop. (With Shizuku, I close it at once.)"))
     }
 
     private fun closeAll(): Outcome {
-        if (Privileged.tryRun(ShellCommands.CLOSE_ALL)) return Outcome.Done("Isinara ko ang mga app sa background.")
-        val s = service() ?: return Outcome.Done("Kailangan ng Shizuku o root para isara ang lahat ng app nang sabay.")
+        if (Privileged.tryRun(ShellCommands.CLOSE_ALL)) return Outcome.Done("Closed the background apps.")
+        val s = service() ?: return Outcome.Done("Closing every app at once needs Shizuku or root.")
         s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-        return Outcome.Done("Ito ang mga bukas na app; pindutin ang \"Clear all\". (Sa Shizuku, isasara ko sila agad.)")
+        return Outcome.Done("Here are the open apps; tap \"Clear all\". (With Shizuku, I close them at once.)")
     }
 
     private fun clearCache(): String {
-        if (!Privileged.ready()) return start(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS), "Binuksan ko ang storage; doon malilinis ang cache. (Sa Shizuku, lilinisin ko ito agad.)")
+        if (!Privileged.ready()) return start(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS), "I opened Storage; the cache can be cleared there. (With Shizuku, I clear it at once.)")
         val before = freeBytes()
         val ok = runCatching { Privileged.run(ShellCommands.CLEAR_CACHE, 60_000).first == 0 }.getOrDefault(false)
-        if (!ok) return "Hindi pumayag ang phone na linisin ang cache."
+        if (!ok) return "The phone did not allow clearing the cache."
         val gained = (freeBytes() - before).coerceAtLeast(0)
-        return "Nalinis ang cache ng mga app: ${"%.1f".format(gained / 1e9)} GB ang nabawi."
+        return "Cleared the app caches: ${"%.1f".format(gained / 1e9)} GB freed."
     }
 
     private fun freeBytes() = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
 
     private fun power(restart: Boolean): Outcome {
-        val what = if (restart) "i-restart" else "patayin"
-        return Outcome.Confirm("Talagang ${what} ko ang phone?") {
-            if (Privileged.tryRun(if (restart) ShellCommands.REBOOT else ShellCommands.SHUTDOWN)) "Sige, ${if (restart) "magre-restart" else "mamamatay"} na ang phone."
-            else if (service()?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) == true) "Ito ang power menu; pindutin ang ${if (restart) "Restart" else "Power off"}."
-            else "Kailangan ng Shizuku, root o si TUC sa Accessibility para dito."
+        val what = if (restart) "restart" else "power off"
+        return Outcome.Confirm("Really $what the phone?") {
+            if (Privileged.tryRun(if (restart) ShellCommands.REBOOT else ShellCommands.SHUTDOWN)) "OK, the phone is ${if (restart) "restarting" else "powering off"}."
+            else if (service()?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) == true) "Here is the power menu; tap ${if (restart) "Restart" else "Power off"}."
+            else "This needs Shizuku, root or TUC on in Accessibility."
         }
     }
 
@@ -132,18 +132,18 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
 
     private fun readNotifications(): String {
         val n = notifications() ?: return start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
-            "Payagan muna si TUC na basahin ang notifications: piliin ang TUC6.0 at i-on. (Sa Shizuku, ako na ang magpapagana nito.)")
+            "First allow TUC to read notifications: pick TUC6.0 and turn it on. (With Shizuku, I turn it on myself.)")
         val list = n.latest(6)
-        if (list.isEmpty()) return "Walang bagong notification."
-        return "May ${list.size} notification:\n" + list.mapIndexed { i, it ->
+        if (list.isEmpty()) return "No new notifications."
+        return "${list.size} notification${if (list.size == 1) "" else "s"}:\n" + list.mapIndexed { i, it ->
             "${i + 1}. ${it.app}: ${it.title}" + if (it.text.isNotBlank() && it.text != it.title) " — ${it.text}" else ""
         }.joinToString("\n")
     }
 
     private fun clearNotifications(): String {
-        val n = notifications() ?: return start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), "Payagan muna si TUC sa notifications: piliin ang TUC6.0 at i-on.")
+        val n = notifications() ?: return start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), "First allow TUC to read notifications: pick TUC6.0 and turn it on.")
         n.clearAll()
-        return "Nilinis ko ang mga notification."
+        return "Cleared the notifications."
     }
 
     // ---- the phone's own things ---------------------------------------------------------------
@@ -153,9 +153,9 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
         val id = cm.cameraIdList.firstOrNull { id ->
             val ch = cm.getCameraCharacteristics(id)
             ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true && ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-        } ?: return "Walang flashlight ang phone na ito."
-        return runCatching { cm.setTorchMode(id, on); if (on) "Naka-on na ang flashlight." else "Pinatay ko na ang flashlight." }
-            .getOrElse { "Hindi ko ma-${if (on) "on" else "off"} ang flashlight (baka gamit ng camera)." }
+        } ?: return "This phone has no flashlight."
+        return runCatching { cm.setTorchMode(id, on); if (on) "Flashlight on." else "Flashlight off." }
+            .getOrElse { "I could not turn the flashlight ${if (on) "on" else "off"} (the camera may be using it)." }
     }
 
     private fun volume(c: QuickCommand.Volume): String {
@@ -168,7 +168,7 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
             Change.UNMUTE -> am.adjustStreamVolume(s, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
             Change.SET -> am.setStreamVolume(s, (am.getStreamMaxVolume(s) * c.percent + 50) / 100, AudioManager.FLAG_SHOW_UI)
         }
-        if (c.change == Change.MUTE) return "Naka-mute na."
+        if (c.change == Change.MUTE) return "Muted."
         val pct = am.getStreamVolume(s) * 100 / am.getStreamMaxVolume(s).coerceAtLeast(1)
         return "Volume: $pct%."
     }
@@ -183,26 +183,26 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
         }
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
-        return when (key) { MediaKey.PLAY -> "▶ Itinuloy."; MediaKey.PAUSE -> "❚❚ Hininto."; MediaKey.NEXT -> "⏭ Susunod."; MediaKey.PREVIOUS -> "⏮ Nakaraan." }
+        return when (key) { MediaKey.PLAY -> "▶ Playing."; MediaKey.PAUSE -> "❚❚ Paused."; MediaKey.NEXT -> "⏭ Next."; MediaKey.PREVIOUS -> "⏮ Previous." }
     }
 
     private fun brightness(c: QuickCommand.Brightness): String {
         val now = runCatching { Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS) * 100 / 255 }.getOrDefault(50)
         val pct = when (c.change) { Change.UP -> now + 25; Change.DOWN -> now - 25; else -> c.percent }.coerceIn(3, 100)
-        return if (Switches.brightness(ctx, pct)) "Liwanag: $pct%." else start(Intent(Settings.ACTION_DISPLAY_SETTINGS), "Binuksan ko ang display settings; i-slide ang liwanag doon.")
+        return if (Switches.brightness(ctx, pct)) "Brightness: $pct%." else start(Intent(Settings.ACTION_DISPLAY_SETTINGS), "I opened Display settings; slide the brightness there.")
     }
 
     private fun global(a: GlobalAction): String {
         val (code, say) = when (a) {
             GlobalAction.HOME -> AccessibilityService.GLOBAL_ACTION_HOME to "Home."
-            GlobalAction.BACK -> AccessibilityService.GLOBAL_ACTION_BACK to "Bumalik."
-            GlobalAction.RECENTS -> AccessibilityService.GLOBAL_ACTION_RECENTS to "Ito ang mga bukas na app."
-            GlobalAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS to "Ito ang mga notification."
-            GlobalAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS to "Ito ang quick settings."
-            GlobalAction.SCREENSHOT -> AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT to "Na-screenshot na."
-            GlobalAction.LOCK -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN to "Naka-lock na."
+            GlobalAction.BACK -> AccessibilityService.GLOBAL_ACTION_BACK to "Back."
+            GlobalAction.RECENTS -> AccessibilityService.GLOBAL_ACTION_RECENTS to "Here are the open apps."
+            GlobalAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS to "Here are the notifications."
+            GlobalAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS to "Here are the quick settings."
+            GlobalAction.SCREENSHOT -> AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT to "Screenshot taken."
+            GlobalAction.LOCK -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN to "Locked."
         }
-        service()?.let { return if (it.performGlobalAction(code)) say else "Hindi pumayag ang phone." }
+        service()?.let { return if (it.performGlobalAction(code)) say else "The phone did not allow it." }
         // No Accessibility: the same keys through the shell.
         val cmd = when (a) {
             GlobalAction.HOME -> ShellCommands.key(ShellCommands.KEY_HOME)
@@ -213,34 +213,33 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
             GlobalAction.SCREENSHOT -> ShellCommands.key(120)
             GlobalAction.LOCK -> ShellCommands.key(ShellCommands.KEY_SLEEP)
         }
-        return if (Privileged.tryRun(cmd)) say else "Kailangan si TUC sa Accessibility, o ang Shizuku, para dito."
+        return if (Privileged.tryRun(cmd)) say else "This needs TUC on in Accessibility, or Shizuku."
     }
 
     private fun battery(): String {
         val bm = ctx.getSystemService(BatteryManager::class.java)
         val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        return "May $pct% na baterya" + if (bm.isCharging) ", at nagcha-charge." else "."
+        return "Battery at $pct%" + if (bm.isCharging) ", charging." else "."
     }
 
     private fun time(): String {
         val c = Calendar.getInstance()
         val h = c.get(Calendar.HOUR_OF_DAY)
-        val part = when (h) { in 0..4 -> "ng madaling araw"; in 5..11 -> "ng umaga"; 12 -> "ng tanghali"; in 13..17 -> "ng hapon"; else -> "ng gabi" }
         val h12 = if (h % 12 == 0) 12 else h % 12
-        return "Alas %d:%02d %s na.".format(h12, c.get(Calendar.MINUTE), part)
+        return "It is %d:%02d %s.".format(h12, c.get(Calendar.MINUTE), if (h < 12) "AM" else "PM")
     }
 
     private fun alarm(a: QuickCommand.Alarm): String {
         val i = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.hour).putExtra(AlarmClock.EXTRA_MINUTES, a.minute)
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true).putExtra(AlarmClock.EXTRA_MESSAGE, "TUC")
         val h12 = if (a.hour % 12 == 0) 12 else a.hour % 12
-        return start(i, "May alarm na sa %d:%02d %s.".format(h12, a.minute, if (a.hour < 12) "AM" else "PM"))
+        return start(i, "Alarm set for %d:%02d %s.".format(h12, a.minute, if (a.hour < 12) "AM" else "PM"))
     }
 
     private fun timer(seconds: Int): String {
         val i = Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-        val say = if (seconds % 60 == 0) "${seconds / 60} minuto" else "$seconds segundo"
-        return start(i, "Nagsimula na ang timer: $say.")
+        val say = if (seconds % 60 == 0) "${seconds / 60} minute${if (seconds == 60) "" else "s"}" else "$seconds second${if (seconds == 1) "" else "s"}"
+        return start(i, "Timer started: $say.")
     }
 
     // ---- people ---------------------------------------------------------------------------------
@@ -256,28 +255,28 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
         return ContactMatch.best(who, entries)
     }
 
-    private class NeedContacts : RuntimeException("Payagan muna si TUC sa contacts: ⚙ Settings ▸ \"Payagan ang contacts at pagtawag\" (o ang \"Ibigay ang buong kontrol\" sa Shizuku).")
+    private class NeedContacts : RuntimeException("First allow TUC to use contacts: ⚙ Settings ▸ \"Allow contacts and calls\" (or \"Give TUC full control\" with Shizuku).")
 
     private fun call(who: String): Outcome {
         val c = runCatching { contact(who) }.getOrElse { return Outcome.Done(it.message.orEmpty()) }
-            ?: return Outcome.Done("Wala akong nakitang \"$who\" sa contacts mo.")
-        return Outcome.Confirm("Tatawagan ko si ${c.name} (${c.number})?") {
+            ?: return Outcome.Done("I found no \"$who\" in your contacts.")
+        return Outcome.Confirm("Call ${c.name} (${c.number})?") {
             val canCall = ctx.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
             val i = Intent(if (canCall) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(c.number)))
-            start(i, if (canCall) "Tinatawagan si ${c.name}…" else "Pindutin ang tawag para tawagan si ${c.name}.")
+            start(i, if (canCall) "Calling ${c.name}…" else "Tap the call button to call ${c.name}.")
         }
     }
 
     private fun text(who: String, body: String): String {
-        val c = runCatching { contact(who) }.getOrElse { return it.message.orEmpty() } ?: return "Wala akong nakitang \"$who\" sa contacts mo."
+        val c = runCatching { contact(who) }.getOrElse { return it.message.orEmpty() } ?: return "I found no \"$who\" in your contacts."
         val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(c.number))).putExtra("sms_body", body)
-        return start(i, "Nakasulat na ang text para kay ${c.name}. Pindutin ang send kung tama.")
+        return start(i, "The text to ${c.name} is written. Tap send if it is right.")
     }
 
     private fun whatsapp(who: String, body: String): String {
-        val c = runCatching { contact(who) }.getOrElse { return it.message.orEmpty() } ?: return "Wala akong nakitang \"$who\" sa contacts mo."
+        val c = runCatching { contact(who) }.getOrElse { return it.message.orEmpty() } ?: return "I found no \"$who\" in your contacts."
         val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${ContactMatch.international(c.number)}?text=" + Uri.encode(body)))
-        return start(i, "Nakasulat na ang WhatsApp para kay ${c.name}. Pindutin ang send kung tama.")
+        return start(i, "The WhatsApp message to ${c.name} is written. Tap send if it is right.")
     }
 
     // ---- the internet ---------------------------------------------------------------------------
@@ -285,25 +284,25 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
     private fun youtube(q: String): String {
         val app = Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.youtube").putExtra(SearchManager.QUERY, q)
         val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q)))
-        return start(app, "Hinahanap sa YouTube: $q.", fallback = web)
+        return start(app, "Searching YouTube: $q.", fallback = web)
     }
 
     private fun webSearch(q: String): String {
         val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q)))
-        return start(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, q), "Hinahanap: $q.", fallback = web)
+        return start(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, q), "Searching: $q.", fallback = web)
     }
 
     private fun navigate(place: String): String {
         val maps = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(place))).setPackage("com.google.android.apps.maps")
         val any = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(place)))
-        return start(maps, "Ito ang daan papunta sa $place.", fallback = any)
+        return start(maps, "Here are directions to $place.", fallback = any)
     }
 
     private fun start(i: Intent, say: String, fallback: Intent? = null): String = try {
         (service() ?: ctx).startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); say
     } catch (e: ActivityNotFoundException) {
-        if (fallback != null) start(fallback, say) else "Walang app sa phone na kayang gawin ito."
+        if (fallback != null) start(fallback, say) else "No app on this phone can do that."
     } catch (e: SecurityException) {
-        if (fallback != null) start(fallback, say) else "Hindi pumayag ang phone: ${e.message}"
+        if (fallback != null) start(fallback, say) else "The phone did not allow it: ${e.message}"
     }
 }

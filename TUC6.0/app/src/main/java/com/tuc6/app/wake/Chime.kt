@@ -9,7 +9,7 @@ import kotlin.math.sin
 
 /**
  * TUC's "ting": two short rising notes, played the instant the wake name is heard, so you know you
- * can speak. About 0.15 s, much quicker than a spoken "Opo?". Generated here (no sound file).
+ * can speak. About 0.15 s, much quicker than a spoken "Yes?". Generated here (no sound file).
  */
 class Chime {
     private val pcm: ShortArray = render()

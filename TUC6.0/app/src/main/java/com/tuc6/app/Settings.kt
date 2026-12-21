@@ -30,7 +30,7 @@ class Settings(context: Context) {
         set(v) = p.edit().putString("live.model", v).apply()
 
     var language: String
-        get() = p.getString("language", "the language of the question (Filipino/Tagalog, English or Taglish)")!!
+        get() = p.getString("language", null)?.takeUnless { it.startsWith("the language of the question") } ?: "English"
         set(v) = p.edit().putString("language", v).apply()
 
     /** Seconds before marks remove themselves (bigarrow: every arrow ends by itself). */
@@ -63,7 +63,7 @@ class Settings(context: Context) {
         get() = com.tuc6.core.wake.WakeSensitivity.parse(p.getString("wake.sensitivity", null))
         set(v) = p.edit().putString("wake.sensitivity", v.name).apply()
 
-    /** Answer the name with a spoken "Opo?" (slower) instead of the quick chime. */
+    /** Answer the name with a spoken "Yes?" (slower) instead of the quick chime. */
     var wakeSayReply: Boolean
         get() = p.getBoolean("wake.sayReply", false)
         set(v) = p.edit().putBoolean("wake.sayReply", v).apply()

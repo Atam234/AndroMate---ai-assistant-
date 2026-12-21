@@ -18,8 +18,8 @@ object AgentNotice {
     private const val CHANNEL = "agent"
     private const val ID = 77
 
-    fun show(ctx: Context, goal: String) = post(ctx, "JARVIS ▸ GINAGAWA", goal)
-    fun step(ctx: Context, n: Int, line: String) = post(ctx, "JARVIS ▸ HAKBANG $n", line)
+    fun show(ctx: Context, goal: String) = post(ctx, "JARVIS ▸ WORKING", goal)
+    fun step(ctx: Context, n: Int, line: String) = post(ctx, "JARVIS ▸ STEP $n", line)
     fun hide(ctx: Context) { ctx.getSystemService(NotificationManager::class.java).cancel(ID) }
 
     private fun post(ctx: Context, title: String, text: String) {

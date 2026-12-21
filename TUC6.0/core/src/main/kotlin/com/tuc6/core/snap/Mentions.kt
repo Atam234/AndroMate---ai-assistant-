@@ -52,10 +52,12 @@ object Mentions {
             .filter { it.kind == UiElement.Kind.NODE || it.kind == UiElement.Kind.OCR_LINE || it.kind == UiElement.Kind.OBJECT }
             .filter { !it.password && !Guard.sensitive(it.text) && !Guard.irreversible(it.text) }
             .mapNotNull { e ->
-                val name = TextMatch.normalize(if (e.kind == UiElement.Kind.OBJECT) Lexicon.tagalog(e.text) else e.text)
-                if (name.length < 3 || name.length > 40 || name in GENERIC) return@mapNotNull null
-                val at = said.indexOf(" $name ")
-                if (at < 0) null else Triple(e, name, at)
+                // A detected object is found by its English or its Tagalog name.
+                val names = if (e.kind == UiElement.Kind.OBJECT) listOf(e.text, Lexicon.tagalog(e.text)) else listOf(e.text)
+                names.map(TextMatch::normalize).distinct()
+                    .filter { it.length in 3..40 && it !in GENERIC }
+                    .map { it to said.indexOf(" $it ") }.filter { it.second >= 0 }
+                    .minByOrNull { it.second }?.let { (name, at) -> Triple(e, name, at) }
             }
             .toList()
         val out = mutableListOf<PlacedMark>()
@@ -66,7 +68,7 @@ object Mentions {
             .sortedBy { it.third }) {
             if (out.size >= max) break
             if (taken.any { it.iou(e.bounds) > 0.3f || it.contains(e.bounds.center) || e.bounds.contains(it.center) }) continue
-            val label = if (e.kind == UiElement.Kind.OBJECT) Lexicon.tagalog(e.text) else e.text
+            val label = e.text
             out += PlacedMark(MarkShape.ARROW, e.bounds, label.take(40), Certainty.CONFIRMED, elementId = e.id)
             taken += e.bounds
         }

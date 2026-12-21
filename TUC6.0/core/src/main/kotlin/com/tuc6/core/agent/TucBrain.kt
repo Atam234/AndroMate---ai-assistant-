@@ -13,7 +13,6 @@ import com.tuc6.core.model.PlacedMark
 import com.tuc6.core.model.RawMark
 import com.tuc6.core.model.UiElement
 import com.tuc6.core.snap.FastPointer
-import com.tuc6.core.snap.Lexicon
 import com.tuc6.core.snap.Mentions
 import com.tuc6.core.snap.PhraseFinder
 import com.tuc6.core.snap.Snapper
@@ -49,7 +48,7 @@ class TucBrain(
      */
     fun quickPoint(question: String, frame: Frame): Answer? {
         FastPointer.pick(question, frame)?.let { e ->
-            val label = if (e.kind == UiElement.Kind.OBJECT) Lexicon.tagalog(e.text) else e.text
+            val label = e.text
             return Answer("", listOf(PlacedMark(MarkShape.ARROW, e.bounds, label, Certainty.CONFIRMED, elementId = e.id)), quick = true)
         }
         val subject = FastPointer.subject(question) ?: return null
@@ -63,7 +62,7 @@ class TucBrain(
      * "Isa-isahin": everything in view, one entry each, merged with the phone's own detections.
      * Throws when the AI fails; the caller then tours the detections alone ([Inventory.fromDetections]).
      */
-    fun inventory(frame: Frame, language: String = "Filipino (Tagalog)", max: Int = 12): List<TourItem> {
+    fun inventory(frame: Frame, language: String = "English", max: Int = 12): List<TourItem> {
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
         val reply = brain.ask(VisionRequest("", Prompts.inventory(frame, space, language, max), frame.jpeg, frame.width, frame.height))
         return Inventory.merge(Inventory.parse(reply, space, frame), frame, max)
@@ -100,7 +99,7 @@ class TucBrain(
         val sureQuick = quick.all { it.certainty == Certainty.CONFIRMED }
         val aiGuessed = a.marks.isEmpty() || a.marks.all { it.certainty == Certainty.APPROXIMATE }
         if (!sureQuick || !aiGuessed) return a
-        return a.copy(marks = quick, speech = a.speech.ifBlank { "Ito po ang ${quick.first().label}." })
+        return a.copy(marks = quick, speech = a.speech.ifBlank { "Here is ${quick.first().label}." })
     }
 
     /**

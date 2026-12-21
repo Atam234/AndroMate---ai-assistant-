@@ -1,8 +1,8 @@
 # TUC6.0 — the AI that points
 
-Karamihan sa mga LLM ay magaling sumagot pero hindi kayang **ituro** kung nasaan ang bagay sa screen mo.
+Most LLMs are good at answering but cannot **point** at where something is on your screen.
 TUC6.0 is an Android app that uses any LLM API as its brain and adds the eyes and the finger: ask
-*"Saan ang Wi-Fi?"*, *"Nasaan ang susi ko?"* or *"How do I turn on dark mode?"* and it draws a big
+*"Where is Wi-Fi?"*, *"Where are my keys?"* or *"How do I turn on dark mode?"* and it draws a big
 arrow, ring or box over the app you are in or over the live camera picture, and answers in chat.
 
 - **The chat is the app** (`chat/ChatActivity.kt`) — open TUC6.0 and talk to Jarvis like any LLM chat:
@@ -10,10 +10,13 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   floating orb. Orders are done on the phone (*"i-on ang dark mode"*, *"buksan ang YouTube at hanapin
   ang lofi"*). Pointing (*"ituro ang Play Store"*, *"ano ito sa screen?"*, *"saan ang Bluetooth?"*) makes
   the chat step aside and draws on the app behind it; the answer waits in the chat, and
-  *↗ ituro ulit* points again. Questions that are not about the phone are just answered
-  (`Router.inApp`). Yes/no questions (a call, a restart) get **OO, GAWIN / HINDI** buttons. From any other
+  *↗ point again* points again. Questions that are not about the phone are just answered
+  (`Router.inApp`). Yes/no questions (a call, a restart) get **YES, DO IT / NO** buttons. From any other
   app: say *"Jarvis"*, or add the **Jarvis** Quick Settings tile. Settings are behind ⚙.
 - **Full control with Shizuku or root** — see [Full control](#full-control-shizuku-or-root).
+- **English** — every screen, button, message and spoken line is in English, and Jarvis answers in
+  English. Orders and questions are understood in English, Filipino or Taglish (*"turn on Wi-Fi"*,
+  *"i-on ang Wi-Fi"*). The answer language can be changed in ⚙ ▸ Advanced ▸ Answer language.
 - **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
   brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
   a bracket frame; guesses are dashed and read `≈ APPROX`.
@@ -29,11 +32,11 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   in the chat (*1 Claude · 2 ChatGPT · 3 Gemini…*). Anything the answer names that is written on a control
   on the screen gets its mark even when the AI forgot to tag it. Marks side by side are drawn compactly
   (brackets, number, small name tag) and name panels never cover each other or another target.
-- **Isa-isahin** — the **ISA-ISA** button (or *"isa-isahin mo"*, *"ano-ano ang nakikita mo?"*) goes through
+- **One by one** — the **ONE BY ONE** button (or *"one by one"*, *"what do you see?"*, *"isa-isahin mo"*) goes through
   everything in view one by one: a number on each thing, then a lock-on, its name and a line about it,
-  said aloud, and on to the next. *Susunod*, *balik*, *ulitin*, *tigil* steer it. Works on the screen too
-  (*"Jarvis, isa-isahin mo ang mga app dito"*), and in the camera even with no AI (the phone's own
-  detections, named in Tagalog).
+  said aloud, and on to the next. *Next*, *back*, *again*, *stop* (or *susunod*, *balik*, *ulitin*, *tigil*) steer it. Works on the screen too
+  (*"Jarvis, go through the apps here one by one"*), and in the camera even with no AI (the phone's own
+  detections, by name).
 
 ![Isa-isahin in camera mode](docs/hud-tour.png)
 - **Live mode** — Gemini Live voice conversation (screen or camera) with a `point_at` tool, so the
@@ -47,7 +50,7 @@ TUC only acts when you give it an order, and asks before anything that sends, pa
 Screenshots and screen text go only to the providers you set, only while answering you. Password fields
 are never sent as text and never typed into.
 
-<p><img src="docs/app-chat.png" width="240"> <img src="docs/app-welcome.png" width="240"> <img src="docs/hud-marks.png" width="240"> <img src="docs/hud-agent-confirm.png" width="240"></p>
+<p><img src="docs/app-chat.png" width="240"> <img src="docs/app-welcome.png" width="240"> <img src="docs/app-settings.png" width="240"> <img src="docs/hud-marks.png" width="240"> <img src="docs/hud-agent-confirm.png" width="240"></p>
 
 ## Full control: Shizuku or root
 
@@ -62,7 +65,7 @@ model never writes shell text, and typed text is ASCII-only and quoted.
   ang cache"*, reports the space won back), restart and power off (always confirmed), home, back,
   recents, quick settings, screenshot and lock without Accessibility, and reading or clearing
   notifications (*"basahin ang mga notification ko"*, `notify/TucNotifications.kt`).
-- **One tap, "Ibigay ang buong kontrol"** (`agent/PowerSetup.kt`): grants TUC the right to write secure
+- **One tap, "Give TUC full control"** (`agent/PowerSetup.kt`): grants TUC the right to write secure
   settings, the microphone, camera, contacts, calls and notifications, lifts Android 13+'s restricted
   setting, lets TUC change system settings, puts it on the battery whitelist, allows the notification
   reader and turns TUC on in Accessibility.
@@ -78,15 +81,15 @@ model never writes shell text, and typed text is ASCII-only and quoted.
 
 ## The agent
 
-**Wake word.** Turn it on in the app (card 4). TUC's own ear listens on the phone itself
+**Wake word.** Turn it on in ⚙ Settings (card 4). TUC's own ear listens on the phone itself
 (`wake/KwsEar.kt`): sherpa-onnx keyword spotting with a 5 MB model, so it needs no key and no
 internet, never pauses between phrases, and lifts a quiet voice with a software AGC
 (`core/wake/Agc.kt`) so the name need not be shouted. *"Jarvis"* has tuned keyword lines (including
 *"Jarbis"*, as many Filipinos say it). Another name is split into the model's sub-word pieces on the
 phone (`core/wake/WakeWords.kt`, matching SentencePiece), and *"Jarvis"* keeps working alongside it.
 On a hit, TUC plays a short "ting" and is already listening: say *"Jarvis"*, wait for the ting, then
-give the order. A spoken *"Opo?"* is an option, but slower. The sensitivity is Mataas, Katamtaman or
-Mababa (Mataas by default; turn it down if it wakes by mistake). Card 4 shows a live meter of how loud
+give the order. A spoken *"Yes?"* is an option, but slower. The sensitivity is High, Medium or
+Low (High by default; turn it down if it wakes by mistake). Card 4 shows a live meter of how loud
 the microphone hears you and when the name was last heard. How the settings were chosen, and the
 numbers on synthetic voices, are in [docs/wake-eval.md](docs/wake-eval.md). A Picovoice AccessKey is
 optional (Porcupine then listens for its built-in names). If the on-device ear cannot load on a phone,
@@ -97,10 +100,10 @@ shows the last error under the wake switch.
 
 **Instant commands** (`core/agent/QuickCommand.kt`, `app/agent/QuickHands.kt`, after AndroMate's
 direct actions): a plain order that Android can do in one call never waits for the AI or a screenshot.
-Torch (*"i-on ang flashlight"*), volume up/down/mute/percent, play/pause/next/previous, brightness,
+Torch (*"turn on the flashlight"*, *"i-on ang flashlight"*), volume up/down/mute/percent, play/pause/next/previous, brightness,
 home/back/recents/notifications/quick settings/screenshot/lock, open an app by name, battery, time and
-date (in Filipino), alarm (*"alarm 6:30"*), timer (*"timer 5 minutes"*), call or text a contact by name
-(*"tawagan si Mama"*: family words match the phone's contacts, 09… numbers are made international for
+date, alarm (*"alarm 6:30"*), timer (*"timer 5 minutes"*), call or text a contact by name
+(*"call Mom"*, *"tawagan si Mama"*: family words match the phone's contacts, 09… numbers are made international for
 WhatsApp), WhatsApp, YouTube and web search, directions (*"directions to SM North"*), and the camera.
 A call is confirmed first; a text or WhatsApp message is filled in and the human presses send; a switch
 without Shizuku goes to the agent. Questions (*paano, saan, ituro*) and orders with a second part go
@@ -180,7 +183,7 @@ question ──► capture ──► quick point ──► brain (any LLM) ─�
 
 Every AI call (`core/llm/Hedge.kt`, after Nus hedge.js) is tried once more on a busy server or a dropped
 connection, and gets a twin when it has not answered in 15 s. A used-up quota (429), a bad key or an
-unknown model is never retried, and is reported in plain Tagalog with what to do. Gemini gets room to
+unknown model is never retried, and is reported in plain English with what to do. Gemini gets room to
 think (8192 output tokens), and an empty Gemini answer says why instead of passing silently.
 
 ## Where each part comes from
@@ -211,8 +214,8 @@ HUD_PREVIEW_DIR=/tmp/hud ./gradlew :app:testDebugUnitTest --tests '*HudPreview*'
 ```
 
 Install and open **TUC6.0**: the chat opens. Tap ⚙: pick a brain, paste its API key and tap
-**Subukan ang key**; with Shizuku running, tap **Payagan si TUC sa Shizuku** and then **Ibigay kay TUC
-ang buong kontrol** (this also turns TUC on in Accessibility); without it, turn TUC on in
+**Test the key**; with Shizuku running, tap **Allow TUC in Shizuku** and then **Give TUC full
+control** (this also turns TUC on in Accessibility); without it, turn TUC on in
 Accessibility yourself. Android 11 (API 30) or newer.
 
 ## Layout
