@@ -55,8 +55,9 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 ![A long article read aloud](docs/hud-read.png)
 
 ![Isa-isahin in camera mode](docs/hud-tour.png)
-- **Live mode** — Gemini Live voice conversation (screen or camera) with a `point_at` tool, so the
-  live model shows where while it talks.
+- **Live mode** — a voice conversation with Gemini Live about the screen or the camera: talk and it
+  answers at once, cut in and it stops, ask where and it points while it talks, order something and it
+  does it (see [Live](#live)).
 - **Lessons** — "Teach me step by step": numbered steps with a *why*, each one completes by itself
   when you tap the target, the screen changes, or the expected words appear.
 - **Gemini brain, sign in with Google** (`brain/GoogleLink.kt`, `core/llm/GeminiModels.kt`) — on first
@@ -131,15 +132,20 @@ The listener (`wake/WakeEar.kt`) runs inside the accessibility service while TUC
 off, the app listens itself: whenever the chat is open, and behind other apps for as long as the
 "listening" notification is up. The **HEARS "JARVIS"** button in the chat turns it on and off.
 
-**Understanding the order** (`voice/SmartEars.kt`, `core/hear/`). With Gemini signed in and internet, TUC
-records the order itself, from the name until you have finished (`Endpointer`: it measures the room first, so
-a quiet voice counts and a fan does not, and a pause to think does not end it), lifts it to a clear volume and
-has Gemini write it down, told which apps are on the phone. Then, on the phone, `Hearing` matches names *by
+**Understanding the order** (`voice/SmartEars.kt`, `voice/LiveWriter.kt`, `core/hear/`). With Gemini signed in
+and internet, TUC records the order itself, from the name until you have finished (`Endpointer`: it measures the
+room first, so a quiet voice counts and a fan does not), lifts it to a clear volume and streams it to Gemini's
+live speech-to-text *while you speak*, told which apps are on the phone. You see the words as you say them, and
+they decide how long a silence means "done" (`Finish`): a whole order (*"buksan ang YouTube"*) is carried out after
+0.6 s, one that may go on after 0.9 s, an open one (*"buksan ang…"*) gets 1.9 s. If the live line breaks, the order
+is sent again from its start; if it does not work at all, the whole recording goes to the chat model as before.
+Settings ▸ card 4 shows how long the last order took. Then, on the phone, `Hearing` matches names *by
 sound* in the Filipino way (f/p, v/b, z/s, "tsad jipiti"): *"buksan ang pesbuk"* opens Facebook, *"tawagan si
 Jun"* finds Jhun. Contacts are used only for this matching on the phone and are never sent. If Gemini fails,
 the phone's recognizer takes over for a while; Settings ▸ card 4 ▸ **The phone** always uses that one.
 Privacy: only the name with what is said right after it, or after the microphone button, is recorded; it goes to Google Gemini on
-your own key, and on a free key Google may use it to improve its products.
+your own key, and on a free key Google may use it to improve its products. While Live is on, everything the microphone
+hears and pictures of the screen or camera go there too.
 
 **Hearing with the phone's recognizer** (`voice/Voice.kt`). Its five best guesses are weighed against the
 orders TUC knows and the names on the phone. The chime sounds when the microphone is really open, so the first
@@ -153,6 +159,17 @@ English one, and one voice says a whole answer. If the phone's speech engine has
 used when it is installed. The card **JARVIS'S VOICE** in Settings lists the Filipino voices to try and
 pick, and leads to the free download when there is none. Voices on the phone come before online ones, and
 stand in when an online one has no internet. Gemini Live is told to speak Filipino like a native speaker.
+
+<a id="live"></a>**Live** (`live/LiveTalk.kt`, `access/ScreenLive.kt`, `core/live/`). TUC picks the newest stable live model
+the key can use (`GeminiModels.pickLive`) and turns to the next one when it refuses, is used up, or opens but never
+answers (`LiveLadder`). Sound goes out in pieces of 40 ms; what you say while the line opens is kept and sent. TUC's
+own voice is kept out of the microphone (`EchoGate`, on top of the phone's echo canceller), and yours cuts it off.
+Google closes a line every few minutes: TUC opens the next one with the session's handle and the talk goes on.
+The model has five tools: `point_at` (by the name on the control, in milliseconds and without another AI call; by
+its look only when there is no name), `read_text` (the text itself, not the small picture), `clear_arrows`,
+`do_order` and `end_live`. `do_order` is checked on the phone against what you really said (`LiveWish`): asked to
+show, it points and touches nothing; not ordered, it has to ask you; and an order still goes through every
+confirmation of the agent. The camera has no `do_order`. The strip at the top shows who is talking and has STOP.
 
 **When TUC goes off in Accessibility** (`agent/WhyOff.kt`), the chat says so, gives the reason from
 Android's own record (force-stopped by "Clear all", an error, no memory…) and has a **TURN ON** button.
@@ -281,8 +298,8 @@ output tokens), and an empty Gemini answer says why instead of passing silently.
 | UGround | Grounding prompt (verbatim), `(x, y)` in 0–1000, temperature 0, planner + grounder split; vLLM preset |
 | xiaomi-lens-0 | `<bbox>[x1,y1,x2,y2]</bbox>` 0–1000 parsing; boxes inside `<think>` ignored |
 | talkthrough | Answers that explain *and* draw over the page in time with the voice (marks on the app you were using) |
-| gemini-live (Gemini Live Cam) | Live API session: 16 kHz PCM up, 24 kHz PCM down, voice "Leda", one frame per second from camera or screen |
-| live-multimodal-voice-agent (LiveLens) | Frame budget for live mode: 768 px JPEG, quality 0.6, 1 fps (parameters only, no code; see notices) |
+| gemini-live (Gemini Live Cam) | Live API session: 16 kHz PCM up, 24 kHz PCM down, voice "Leda", frames from camera or screen |
+| live-multimodal-voice-agent (LiveLens) | Frame budget for live mode: JPEG quality 0.6, 1 fps (parameters only, no code; see notices) |
 | vision-demo (LiveKit) | Frame pacing: 1 fps while the user speaks, 0.3 fps otherwise, 1024 px max |
 | DeepCamera | Detect locally, let the LLM name: an on-device COCO detector (EfficientDet-Lite2 on MediaPipe, in DeepCamera's YOLO role) as anchors, AI boxes snapped onto detections, marks tracked across frames, and a tour of the detections alone when there is no AI |
 | AndroMate | Multi-provider OpenAI-compatible brain with presets (OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM), on-device speech-to-text and text-to-speech, the instant phone commands (torch, volume, media keys, alarms, timers, battery, time, calls and texts to contacts by name, WhatsApp, YouTube, web search, directions, camera) |

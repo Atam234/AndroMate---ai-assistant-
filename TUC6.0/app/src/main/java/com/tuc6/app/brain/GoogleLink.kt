@@ -181,6 +181,8 @@ object GeminiSetup {
         }
         s.brain = cfg
         s.geminiModels = usable(models)
+        s.geminiLiveModels = GeminiModels.live(models)
+        com.tuc6.app.voice.SmartEars.forgive()
         s.geminiAuto = true
         s.geminiLiveKey = key
         GeminiModels.pickLive(models)?.let { s.geminiLiveModel = it }
@@ -194,14 +196,15 @@ object GeminiSetup {
         val b = s.brain
         if (b.kind != ProviderKind.GEMINI || b.apiKey.isBlank() || !s.geminiAuto) return
         // No list yet (signed in with an older TUC): read it now, so the other models can stand in.
-        if (s.geminiModels.isNotEmpty() && System.currentTimeMillis() - s.geminiCheckedAt < RECHECK_MS) return
+        if (s.geminiModels.isNotEmpty() && s.geminiLiveModels.isNotEmpty() && System.currentTimeMillis() - s.geminiCheckedAt < RECHECK_MS) return
         runCatching {
             val models = GeminiModels.parse(get(listUrl, b.apiKey))
             if (models.isEmpty()) return
             s.geminiModels = usable(models)
+            s.geminiLiveModels = GeminiModels.live(models)
             val tier = if (b.model.contains("pro")) GeminiModels.Tier.SMART else GeminiModels.Tier.FAST
             GeminiModels.pickBrain(models, tier)?.let { if (it != b.model) s.brain = b.copy(model = it) }
-            if (s.geminiLiveKey == b.apiKey) GeminiModels.pickLive(models)?.let { s.geminiLiveModel = it }
+            if (s.liveKeyOrBrain == b.apiKey) GeminiModels.pickLive(models)?.let { s.geminiLiveModel = it }
             s.geminiCheckedAt = System.currentTimeMillis()
         }
     }

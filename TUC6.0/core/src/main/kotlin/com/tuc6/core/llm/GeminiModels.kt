@@ -112,14 +112,30 @@ object GeminiModels {
         return (first + flash.drop(1).take(1) + lite.drop(1).take(1)).distinct()
     }
 
-    /** The newest model that talks live (bidiGenerateContent), Flash first. */
-    fun pickLive(models: List<Model>): String? = models.filter { "bidiGenerateContent" in it.methods && it.id.startsWith("gemini") }
-        .sortedWith(
-            compareByDescending<Model> { "flash" in it.id }
-                .thenByDescending { version(it.id) ?: 0.0 }
-                .thenByDescending { "preview" !in it.id }
-                .thenBy { it.id.length },
-        ).firstOrNull()?.id
+    /** Live models with another job than talking with someone. */
+    private val NOT_A_TALKER = listOf("transcribe", "translate", "tts", "image", "robotics", "thinking", "exp", "computer", "music", "embedding")
+    /** Used until the key's own list has been read, and after it. */
+    private val TALKERS = listOf("gemini-4-live", "gemini-3.8-live")
+    const val WRITER = "gemini-3.5-transcribe-live"
+
+    private fun newestFirst(ids: List<String>) = ids.sortedWith(
+        compareByDescending<String> { "preview" !in it }.thenByDescending { version(it) ?: 0.0 }.thenBy { it.length },
+    )
+
+    /** The key's models that work over the Live API. */
+    fun live(models: List<Model>): List<String> = models.filter { "bidiGenerateContent" in it.methods && it.id.startsWith("gemini") }.map { it.id }
+
+    /** The newest model to talk with live, or null when the key has none. */
+    fun pickLive(models: List<Model>): String? = newestFirst(live(models).filter { id -> NOT_A_TALKER.none { it in id } }).firstOrNull()
+
+    /** Models to talk with live, one standing in for the other. [mine]: the one in the settings; [ids]: the key's live models. */
+    fun talkers(mine: String, ids: List<String>): List<String> {
+        val own = newestFirst(ids.filter { id -> NOT_A_TALKER.none { it in id } })
+        return (listOf(mine).filter { it.isNotBlank() && (own.isEmpty() || it in own) } + own + if (own.isEmpty()) TALKERS else emptyList()).distinct().take(4)
+    }
+
+    /** The model that writes down speech while it is spoken. */
+    fun writer(ids: List<String>): String = newestFirst(ids.filter { "transcribe" in it && "live" in it }).firstOrNull() ?: WRITER
 
     /** "gemini-3.8-flash" → "Gemini 3.8 Flash", for the screen. */
     fun pretty(id: String): String = id.split('-').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }

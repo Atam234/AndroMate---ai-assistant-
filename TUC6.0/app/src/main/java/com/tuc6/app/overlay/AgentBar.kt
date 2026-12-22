@@ -66,16 +66,16 @@ class AgentBar(
     val view: View get() = root
 
     /** [low]: at the bottom, out of the way of the text being read. */
-    fun show(low: Boolean = false) {
+    fun show(low: Boolean = false, stayOn: Boolean = low) {
         val at = if (low) Gravity.BOTTOM else Gravity.TOP
-        if (isShown && lp.gravity == at) return
+        if (isShown && lp.gravity == at && (lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0) == stayOn) return
         if (isShown) runCatching { wm.removeView(root) }
         lp.gravity = at; lp.y = dp(if (low) 64 else 34)
         body.maxLines = if (low) 8 else 3
         controls.visibility = if (low) View.VISIBLE else View.GONE
         // A long text takes longer than the screen's own time-out.
         val awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        lp.flags = if (low) lp.flags or awake else lp.flags and awake.inv()
+        lp.flags = if (stayOn) lp.flags or awake else lp.flags and awake.inv()
         wm.addView(root, lp); isShown = true
     }
 
@@ -86,6 +86,12 @@ class AgentBar(
         show(low = true)
         step(headline, text)
     }
+
+    /** A live talk: who is talking and the last words; the screen stays on. */
+    fun live(headline: String, text: String) { show(stayOn = true); step(headline, text) }
+
+    /** A question waits for its yes or no. */
+    val asking: Boolean get() = answer != null
 
     fun dismiss() { if (isShown) { runCatching { wm.removeView(root) }; isShown = false }; reply(false) }
 

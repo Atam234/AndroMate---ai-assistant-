@@ -94,6 +94,23 @@ object Router {
         return Mode.CHAT
     }
 
+    /**
+     * What someone wants in a free conversation: DO when they order something, POINT when they ask
+     * to be shown or told, null when it is neither ("maganda ito"). A no ("huwag mong buksan") is no order.
+     */
+    fun wants(text: String): Mode? {
+        val words = text.trim().lowercase().split(Regex("[\\s,.!?]+")).filter { it.isNotBlank() }
+        if (words.any { it in REFUSING }) return null
+        for (w in words) {
+            if (w in SHOW || stem(w) in SHOW) return Mode.POINT
+            if (w !in LOOSE && (w in DO || stem(w) in DO)) return Mode.DO
+        }
+        return null
+    }
+    private val REFUSING = setOf("huwag", "wag", "don't", "dont", "ayaw", "ayoko", "never")
+    /** Words that are orders at the start of one, but mean little in the middle of a chat. */
+    private val LOOSE = setOf("on", "off", "do", "go", "like", "back", "home", "text", "message", "picture", "set", "share", "alarm")
+
     fun route(text: String): Mode {
         val t = text.trim().lowercase()
         val words = t.split(Regex("[\\s,]+")).filter { it.isNotBlank() }.take(6)

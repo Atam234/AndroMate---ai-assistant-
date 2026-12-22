@@ -118,11 +118,15 @@ object ScreenEyes {
     private suspend fun shoot(service: AccessibilityService): Bitmap = suspendCancellableCoroutine { cont ->
         service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                val buffer = result.hardwareBuffer
-                val hw = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                val soft = hw?.copy(Bitmap.Config.ARGB_8888, false)
-                hw?.recycle(); buffer.close()
-                if (soft != null) cont.resume(soft) else cont.resumeWithException(IllegalStateException("empty screenshot"))
+                // Android calls this on the main thread: an error thrown here would end the whole service.
+                val soft = runCatching {
+                    result.hardwareBuffer.use { buffer ->
+                        val hw = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                        hw?.copy(Bitmap.Config.ARGB_8888, false).also { hw?.recycle() }
+                    }
+                }
+                val picture = soft.getOrNull()
+                if (picture != null) cont.resume(picture) else cont.resumeWithException(IllegalStateException("empty screenshot", soft.exceptionOrNull()))
             }
             override fun onFailure(errorCode: Int) {
                 cont.resumeWithException(if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) TooSoon() else IllegalStateException("screenshot failed ($errorCode)"))

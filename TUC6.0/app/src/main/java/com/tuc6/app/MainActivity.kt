@@ -70,6 +70,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var picoKey: EditText
     private lateinit var shizukuState: TextView
     private lateinit var wakeState: TextView
+    /** How the last order was heard, and how fast. */
+    private lateinit var earsState: TextView
     private lateinit var sayReply: CheckBox
     private lateinit var contactsButton: HudButton
     private lateinit var voiceState: TextView
@@ -206,6 +208,9 @@ class MainActivity : AppCompatActivity() {
             b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
             b.glyph = if (chosen) Glyph.DOT else Glyph.RING
         }
+        earsState.text = listOf(com.tuc6.app.voice.SmartEars.last, com.tuc6.app.voice.LiveWriter.trouble.let { if (it.isBlank()) "" else "Writing while you speak does not work now ($it); the recording is sent when you stop." })
+            .filter { s.smartEars && it.isNotBlank() }.joinToString("\n")
+        earsState.visibility = if (earsState.text.isBlank()) View.GONE else View.VISIBLE
         for ((hold, b) in holdButtons) {
             val chosen = hold == s.markHold
             b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
@@ -360,8 +365,9 @@ class MainActivity : AppCompatActivity() {
             }.also { c.addView(it) }
             c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "WHO UNDERSTANDS YOUR ORDER"; setPadding(0, dp(10), 0, 0) })
             c.addView(choices(earsButtons, listOf(true to "Gemini (smartest)", false to "The phone")) { s.smartEars = it; com.tuc6.app.voice.SmartEars.forgive() })
-            c.addView(note("Gemini knows Tagalog, Taglish and app names by their sound (\"pesbuk\" is Facebook). Only the name with what you say right after it, or after the microphone button, is recorded, and it goes to Google Gemini on your account; with a free key Google may use it to improve its products. The phone's recognizer takes over when Gemini cannot listen."))
-            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE LANGUAGE YOU SPEAK (THE PHONE'S RECOGNIZER)"; setPadding(0, dp(10), 0, 0) })
+            earsState = note("").also { c.addView(it) }
+            c.addView(note("Gemini writes your words down while you say them, and knows Tagalog, Taglish and app names by their sound (\"pesbuk\" is Facebook). Only the name with what you say right after it, or after the microphone button, is recorded, and it goes to Google Gemini on your account; with a free key Google may use it to improve its products. While Live is on, everything the microphone hears and what your screen or camera shows goes there too. The phone's recognizer takes over when Gemini cannot listen."))
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE LANGUAGE YOU SPEAK"; setPadding(0, dp(10), 0, 0) })
             c.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 languageButtons.clear()

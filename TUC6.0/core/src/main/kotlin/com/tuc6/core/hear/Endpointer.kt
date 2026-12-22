@@ -47,6 +47,15 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
     /** How loud this voice gets: a room or a TV far below it is not the voice going on. */
     private var loudest = NoiseFloor.SILENCE_DB
     private var recent = 0 // the last 16 steps, one bit each: voice or not
+    /**
+     * How long a quiet ends the order, once the words so far are known: short after a whole order,
+     * long after "buksan ang…". Null while only the sound is known.
+     */
+    @Volatile var patienceMs: Int? = null
+    /** Where the order begins, in samples. */
+    val from: Int get() = if (headMs > 0 && startMs <= headMs + 600) 0 else (startMs - 300).coerceAtLeast(0) * PER_MS
+    /** The quiet after the last word so far. */
+    val quiet: Int get() = quietMs
     /** How long nothing was said yet. */
     val waitedMs: Int get() = if (state == State.WAITING) heardMs else 0
 
@@ -76,7 +85,7 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
             State.SPEAKING -> {
                 if (voice) { voicedMs += STEP_MS; quietMs = 0 } else quietMs += STEP_MS
                 // A word or two may be only the start of an order: wait a little longer after those.
-                if (quietMs >= if (voicedMs < 600) 1300 else 1000) state = State.DONE
+                if (quietMs >= (patienceMs ?: if (voicedMs < 600) 1300 else 1000)) state = State.DONE
                 if (heardMs - startMs >= LONGEST_MS) state = State.DONE
             }
             else -> Unit
@@ -85,8 +94,7 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
 
     /** The samples of the order in everything heard: from just before the first word to just after the last. */
     fun span(total: Int): IntRange {
-        val sameBreath = headMs > 0 && startMs <= headMs + 600
-        val from = (if (sameBreath) 0 else (startMs - 300).coerceAtLeast(0) * PER_MS).coerceAtMost(total)
+        val from = from.coerceAtMost(total)
         val to = ((heardMs - (quietMs - 300).coerceAtLeast(0)) * PER_MS).coerceIn(from, total)
         return from until to
     }

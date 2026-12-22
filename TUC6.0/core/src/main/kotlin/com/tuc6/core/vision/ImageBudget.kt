@@ -16,7 +16,7 @@ object ImageBudget {
 
     /** [sharp]: small print matters (reading a page, "look closer"). */
     fun sizeFor(kind: ProviderKind, w: Int, h: Int, live: Boolean, sharp: Boolean = false): Pair<Int, Int> = when {
-        live -> FramePacer.fit(w, h, 768)
+        live -> FramePacer.fit(w, h, 1024) // LiveKit's size; at 768 the letters of a phone screen are gone
         kind == ProviderKind.ANTHROPIC -> claudeSize(w, h, CLAUDE_MAX_EDGE, CLAUDE_MAX_TOKENS)
         else -> FramePacer.fit(w, h, if (sharp) 2048 else 1280)
     }

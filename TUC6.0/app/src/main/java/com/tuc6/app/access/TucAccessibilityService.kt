@@ -12,8 +12,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.tuc6.app.agent.PhoneHands
-import com.tuc6.app.live.AudioIO
-import com.tuc6.app.live.GeminiLive
 import com.tuc6.app.Settings
 import com.tuc6.app.chat.ChatLog
 import com.tuc6.app.overlay.AgentBar
@@ -58,7 +56,6 @@ import com.tuc6.core.read.PageText
 import com.tuc6.core.read.ReadIntent
 import com.tuc6.core.read.Reading
 import com.tuc6.core.snap.Follow
-import com.tuc6.core.vision.FramePacer
 import com.tuc6.core.vision.ImageBudget
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -102,7 +99,8 @@ class TucAccessibilityService : AccessibilityService() {
     }
     private lateinit var wm: WindowManager
     private lateinit var root: FrameLayout
-    private lateinit var marks: MarkView
+    internal lateinit var marks: MarkView
+        private set
     private lateinit var caption: TextView
     private val chat: ChatLog get() = tuc.chat
     private lateinit var voice: Voice
@@ -123,16 +121,14 @@ class TucAccessibilityService : AccessibilityService() {
     /** The scale of the marks now on screen (frame pixels per screen pixel). */
     private var shownK = 1f
     private var lastRefresh = 0L
-    private var live: GeminiLive? = null
-    private var liveMsg: ChatLog.Msg? = null
-    private var audio: AudioIO? = null
-    private var liveLoop: Job? = null
-    private lateinit var agentBar: AgentBar
+    private var live: ScreenLive? = null
+    internal lateinit var agentBar: AgentBar
+        private set
     private val hands by lazy { PhoneHands(this) }
     private val quickHands by lazy { com.tuc6.app.agent.QuickHands(this) { this } }
     private var agentCancel: AtomicBoolean? = null
     /** An order the agent paused on to ask the user something; the next chat message answers it. */
-    private var pendingGoal: String? = null
+    internal var pendingGoal: String? = null
 
     override fun onServiceConnected() {
         instance = this
@@ -343,7 +339,7 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     /** What is written on the screen, in reading order, in screen pixels. */
-    private suspend fun readPage(): List<PageText.Part> {
+    internal suspend fun readPage(): List<PageText.Part> {
         val parts = withContext(Dispatchers.Default) { runCatching { PageText.fromNodes(ScreenEyes.page(this@TucAccessibilityService)) }.getOrDefault(emptyList()) }
         val letters = parts.sumOf { it.text.length }
         if (letters >= ENOUGH_LETTERS) return parts
@@ -532,9 +528,9 @@ class TucAccessibilityService : AccessibilityService() {
 
     // ---- quick commands: done at once, no screenshot, no AI --------------------------------------
 
-    private fun quick(cmd: QuickCommand, said: String, spoken: Boolean) {
+    internal fun quick(cmd: QuickCommand, said: String, spoken: Boolean, addUser: Boolean = true) {
         job?.cancel()
-        chat.add(ChatLog.Who.USER, said)
+        if (addUser) chat.add(ChatLog.Who.USER, said)
         // Home, back, a screenshot... act on the app behind the chat, not on the chat itself.
         if (cmd is QuickCommand.Global) chat.close()
         val name = tuc.settings.wakeName.uppercase()
@@ -563,7 +559,7 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     /** A yes/no question: in the chat when it is open, else on the HUD strip over the app. */
-    private fun confirm(question: String, onAnswer: (Boolean) -> Unit) {
+    internal fun confirm(question: String, onAnswer: (Boolean) -> Unit) {
         if (chat.isOpen) { chat.ask("⚠ $question", onAnswer); return }
         agentBar.show()
         agentBar.ask("⚠ CONFIRM", question) { yes -> agentBar.dismiss(); onAnswer(yes) }
@@ -571,8 +567,9 @@ class TucAccessibilityService : AccessibilityService() {
 
     private fun quickDone(name: String, say: String, spoken: Boolean) {
         chat.add(ChatLog.Who.TUC, "⚡ $say")
+        if (live?.orderEnded(say) == true) return
         status("$name ▸ ⚡ DONE", say)
-        if (reader.running) voice.say(say) { reader.unhold() } else if (spoken || tuc.settings.speak) voice.say(say)
+        if (reader.running) voice.say(say) { reader.unhold() } else if (aloud(spoken)) voice.say(say)
     }
 
     // ---- the agent: does what you order --------------------------------------------------------------
@@ -615,9 +612,10 @@ class TucAccessibilityService : AccessibilityService() {
         val icon = when { r.ok -> "✓"; r.needsUser -> "?"; else -> "⚠" }
         reply.text = "$icon ${r.message}" + if (r.needsUser) "\n\n(Answer here and I carry on.)" else ""
         history += goal to r.message
-        if (r.needsUser) { pendingGoal = goal; chat.open() }
+        if (r.needsUser) { pendingGoal = goal; if (live == null) chat.open() } // in Live, Gemini asks it aloud
+        if (live?.orderEnded((if (r.ok) "Done: " else if (r.needsUser) "It needs an answer from the user: " else "It stopped: ") + r.message) == true) return
         status("${tuc.settings.wakeName.uppercase()} ▸ ${if (r.ok) "DONE" else "STOPPED"}", r.message)
-        if (spoken || tuc.settings.speak) voice.say(r.message)
+        if (aloud(spoken)) voice.say(r.message)
     }
 
     fun hush() { if (::voice.isInitialized) voice.hush() }
@@ -626,13 +624,14 @@ class TucAccessibilityService : AccessibilityService() {
         hush()
         if (reader.running) { reader.stop(); return }
         if (player.running) { player.stop(); return }
-        val c = agentCancel ?: return
+        val c = agentCancel ?: run { if (live != null) toggleLive(); return }
         c.set(true)
         agentCancel = null
         agentBar.dismiss()
         marks.clear()
-        chat.state = ChatLog.State.IDLE
+        chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
         chat.add(ChatLog.Who.SYSTEM, "AGENT ▸ STOPPED BY YOU")
+        if (live?.orderEnded("The user stopped it.") == true) return
         status("AGENT ▸ STOPPED", "Stopped.")
     }
 
@@ -816,71 +815,43 @@ class TucAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ---- live conversation about the screen (Gemini Live + point_at) -----------------------
+    // ---- live conversation about the screen ([ScreenLive]) ----------------------------------
 
-    @SuppressLint("MissingPermission")
+    val living: Boolean get() = live != null
+    /** An order is being carried out, or its question waits for a yes. */
+    internal val busy: Boolean get() = agentCancel != null || agentBar.asking
+
     fun toggleLive() {
         if (live != null) { stopLive(); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ OFF"); return }
-        val key = tuc.settings.liveKeyOrBrain
-        if (key.isBlank()) { chat.add(ChatLog.Who.SYSTEM, "Sign in with Google first (⚙ Settings ▸ 1): Live talks with Gemini."); return }
+        if (tuc.settings.liveKeyOrBrain.isBlank()) { chat.add(ChatLog.Who.SYSTEM, "Sign in with Google first (⚙ Settings ▸ 1): Live talks with Gemini."); return }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            chat.add(ChatLog.Who.SYSTEM, "Live needs the microphone. Tap the microphone button here once to allow it."); return
+        }
+        reader.stop(silent = true); player.stop(silent = true); hush()
         ear.pause() // Live needs the microphone
         chat.close()
-        val io = AudioIO().also { audio = it }
-        val session = GeminiLive(key, tuc.settings.geminiLiveModel, LIVE_SYSTEM, object : GeminiLive.Listener {
-            override fun onReady() { scope.launch { status("TUC ▸ LIVE", "Live. Just talk; I point at things on the screen."); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ ON") } }
-            override fun onAudio(pcm: ByteArray) = io.play(pcm)
-            override fun onInterrupted() { io.flushPlayback(); scope.launch { liveMsg = null } }
-            override fun onTranscript(text: String) {
-                scope.launch {
-                    val tv = liveMsg ?: chat.add(ChatLog.Who.TUC, "").also { liveMsg = it }
-                    tv.append(text)
-                    status("TUC ▸ LIVE", tv.text.toString().takeLast(160))
-                }
-            }
-            override fun onPointAt(description: String, shape: String): String { scope.launch { liveMsg = null }; return pointLive(description, shape) }
-            override fun onClosed(reason: String) { scope.launch { stopLive(); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ ENDED: $reason") } }
-        })
-        live = session
         chat.state = ChatLog.State.LIVE
         chat.setLive(true)
-        session.connect()
-        io.start { session.sendAudio(it) }
-        val pacer = FramePacer()
-        liveLoop = scope.launch {
-            while (isActive) {
-                delay(1000) // screenshots are rate-limited; the pacer then picks 1 fps speaking, 0.3 fps idle
-                if (!session.ready) continue
-                val cap = runCatching { capture(hide = false, live = true) }.getOrNull() ?: continue
-                if (pacer.shouldSend(System.currentTimeMillis(), io.speaking, Images.hash(cap.bitmap))) {
-                    last = cap
-                    cap.frame.jpeg?.let(session::sendFrame)
-                }
-            }
-        }
+        live = ScreenLive(this, scope).also { it.start() }
     }
 
-    private fun pointLive(description: String, shape: String): String {
-        val cap = last ?: return "no picture yet"
-        val mark = runCatching { tuc.brain().ground(description, cap.frame, MarkShape.parse(shape) ?: MarkShape.ARROW) }.getOrNull()
-            ?: return "could not find it on the screen; describe it in words instead"
-        scope.launch { show(listOf(mark.copy(label = mark.label.take(40))), cap) }
-        return "arrow shown at ${mark.label}" + if (mark.certainty == Certainty.APPROXIMATE) " (approximate)" else ""
-    }
-
-    private fun stopLive() {
-        liveLoop?.cancel(); liveLoop = null
-        live?.close(); live = null
-        audio?.stop(); audio = null
-        liveMsg = null
+    internal fun stopLive() {
+        val l = live ?: return
+        live = null
+        l.stop()
+        if (!busy) agentBar.dismiss()
         ear.resume()
         chat.state = ChatLog.State.IDLE
         chat.setLive(false)
     }
 
+    /** Aloud: a spoken order gets a spoken answer. During Live there is one voice, and that is Gemini's. */
+    private fun aloud(spoken: Boolean) = live == null && (spoken || tuc.settings.speak)
+
     // ---- seeing ------------------------------------------------------------------------------
 
     /** [tree]: the screen's elements when they were just read, so they are not read twice. [sharp]: small print matters. */
-    private suspend fun capture(hide: Boolean, live: Boolean, tree: Pair<List<UiElement>, String>? = null, sharp: Boolean = false): Captured {
+    internal suspend fun capture(hide: Boolean, live: Boolean, tree: Pair<List<UiElement>, String>? = null, sharp: Boolean = false): Captured {
         chat.close() // never our own chat in the picture
         afterLeaving()
         if (hide) { root.visibility = View.INVISIBLE; delay(120) }
@@ -903,7 +874,7 @@ class TucAccessibilityService : AccessibilityService() {
     private fun show(list: List<PlacedMark>, cap: Captured, forever: Boolean = false) = show(list, cap.k, forever)
 
     /** Marks already in screen pixels. */
-    private fun showScreen(list: List<PlacedMark>) = show(list, 1f)
+    internal fun showScreen(list: List<PlacedMark>) = show(list, 1f)
 
     private fun show(list: List<PlacedMark>, k: Float, forever: Boolean = false) {
         marks.lifetimeMs = if (forever) Settings.MARK_LIMIT_MS else tuc.settings.markMs
@@ -1016,7 +987,7 @@ class TucAccessibilityService : AccessibilityService() {
     private suspend fun treeNow(): List<UiElement>? = treeWithApp()?.first
 
     /** The screen's named elements and the app in front, read off the main thread (a long page takes a while). */
-    private suspend fun treeWithApp(): Pair<List<UiElement>, String>? =
+    internal suspend fun treeWithApp(): Pair<List<UiElement>, String>? =
         withContext(Dispatchers.Default) { runCatching { ScreenEyes.elements(this@TucAccessibilityService) }.getOrNull() }
 
     /** The human tapped what TUC pointed at: a check flashes and the marks go (the arrow did its job). */
@@ -1042,7 +1013,7 @@ class TucAccessibilityService : AccessibilityService() {
         caption.post { placeClear() }
     }
 
-    private val hideCaption = Runnable { if (lesson == null && live == null) { caption.visibility = View.GONE; placeClear() } }
+    private val hideCaption = Runnable { if (lesson == null) { caption.visibility = View.GONE; placeClear() } }
 
     private fun addOverlay() {
         root = FrameLayout(this)
@@ -1099,10 +1070,5 @@ class TucAccessibilityService : AccessibilityService() {
         /** How much of a text that was read aloud is kept in the chat. */
         private const val CHAT_TEXT = 6_000
         private const val MAX_PAGES = 80
-
-        private const val LIVE_SYSTEM = "You are TUC, a friendly guide who can see the user's phone screen and point at things on it. " +
-            "Speak briefly, like a friend beside them, in English unless they ask for another language. " +
-            "Whenever you tell them where something is, call point_at with a clear description of it so an arrow appears on their screen. " +
-            "You never tap for them; you show where and explain why."
     }
 }

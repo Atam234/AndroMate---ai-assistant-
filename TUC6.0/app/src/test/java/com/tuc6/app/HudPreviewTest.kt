@@ -145,6 +145,21 @@ class HudPreviewTest {
         save(ask, "hud-agent-confirm.png")
     }
 
+    /** Live over the screen: the strip with your words, and the arrow while it talks. */
+    @Test fun liveOverTheScreen() {
+        val shot = screen()
+        val c = Canvas(shot)
+        val marks = MarkView(ctx).apply {
+            lifetimeMs = 60_000
+            show(listOf(PlacedMark(MarkShape.ARROW, Rect(920f, 2510f, 180f, 70f), "Bluetooth", Certainty.CONFIRMED)))
+        }
+        Thread.sleep(1600)
+        render(marks, c, w, h)
+        val bar = AgentBar(ctx, ctx.getSystemService(WindowManager::class.java)) {}.apply { live("LIVE ▸ JARVIS", "The Bluetooth switch is at the bottom right. It is off now.") }
+        c.save(); c.translate(0f, 102f); renderWrap(bar.view, c); c.restore()
+        save(shot, "hud-live.png")
+    }
+
     /** A long article read aloud: the paragraph is framed, the strip at the bottom has the sentence and its dials. */
     @Test fun readingAloud() {
         val shot = article()
@@ -177,7 +192,7 @@ class HudPreviewTest {
 
     /** The new choices in Settings: who listens to an order, and how long an arrow stays. */
     @Test fun hearingAndArrowCards() {
-        for ((words, name) in listOf("Gemini knows Tagalog" to "app-hearing.png", "How long an arrow stays" to "app-arrows.png")) {
+        for ((words, name) in listOf("Gemini writes your words down" to "app-hearing.png", "How long an arrow stays" to "app-arrows.png")) {
             val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
             org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
             val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

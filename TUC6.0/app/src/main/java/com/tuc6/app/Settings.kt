@@ -41,6 +41,11 @@ class Settings(context: Context) {
         get() = p.getString("gemini.models", "")!!.split(',').filter { it.isNotBlank() }
         set(v) = p.edit().putString("gemini.models", v.joinToString(",")).apply()
 
+    /** The key's models that work live (talking, and writing down speech as it is spoken). Empty until read. */
+    var geminiLiveModels: List<String>
+        get() = p.getString("gemini.live", "")!!.split(',').filter { it.isNotBlank() }
+        set(v) = p.edit().putString("gemini.live", v.joinToString(",")).apply()
+
     /** When "Sign in with Google" sent the user to AI Studio (0 = not waiting for a key). */
     var googleSignInAt: Long
         get() = p.getLong("google.signInAt", 0L)
@@ -180,6 +185,6 @@ class Settings(context: Context) {
     companion object {
         const val MARK_LIMIT_MS = 10 * 60_000L
         /** Until the model list has been read; then the newest live model the key can use. */
-        const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-09-2025"
+        const val DEFAULT_LIVE_MODEL = "gemini-4-live"
     }
 }

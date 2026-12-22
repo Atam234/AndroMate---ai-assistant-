@@ -52,6 +52,8 @@ class SmartEarsTest {
     private val bodies = CopyOnWriteArrayList<String>()
     @Volatile private var says = "buksan ang pesbuk"
     @Volatile private var code = 200
+    /** Google's live speech-to-text; null: it does not exist for this key. */
+    @Volatile private var writer: FakeLive? = null
     private lateinit var server: MockWebServer
     private val heard = mutableListOf<String>()
     private var ready = 0
@@ -62,6 +64,7 @@ class SmartEarsTest {
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.getHeader("Upgrade") != null) return writer?.upgrade() ?: MockResponse().setResponseCode(404)
                 bodies += request.body.readUtf8()
                 if (code != 200) return MockResponse().setResponseCode(code).setBody("""{"error":{"code":$code,"message":"no"}}""")
                 val piece = """{"candidates":[{"content":{"parts":[{"text":"$says"}]}}]}"""
@@ -76,10 +79,11 @@ class SmartEarsTest {
         installed("com.facebook.katana", "Facebook"); installed("com.google.android.youtube", "YouTube")
         SmartEars.forgive()
         internet(true)
+        writer = null
         val service = ComponentName(ctx, "Recognizer")
         shadowOf(ctx.packageManager).addServiceIfNotPresent(service)
         shadowOf(ctx.packageManager).addIntentFilterForService(service, IntentFilter(RecognitionService.SERVICE_INTERFACE))
-        Names.warm(ctx)
+        Names.forget(); Names.warm(ctx)
         waitFor("app names") { "Facebook" in Names.now().apps }
     }
 
@@ -112,7 +116,8 @@ class SmartEarsTest {
     /** Says an order into [tape] the way the wake ear does, 100 ms at a time. */
     private fun say(tape: Tape, order: ShortArray) { var i = 0; while (i + 1600 <= order.size && tape.add(order.copyOfRange(i, i + 1600), 1600)) i += 1600 }
 
-    private fun listen(tape: Tape?) = Voice(ctx).listen(onReady = { ready++ }, onError = { error = it }, onAgain = { again++ }, tape = tape) { heard += it }
+    private val shown = mutableListOf<String>()
+    private fun listen(tape: Tape?) = Voice(ctx).listen(onReady = { ready++ }, onPartial = { shown += it }, onError = { error = it }, onAgain = { again++ }, tape = tape) { heard += it }
 
     private fun afterTheName() = Tape(NoiseFloor().also { it.add(-60f, 20) }, sound(500, voice = 0.2f))
 
@@ -128,6 +133,88 @@ class SmartEarsTest {
         assertTrue("audio/wav" in sent && "UklGR" in sent) // a WAV file ("RIFF")
         assertTrue("Facebook" in sent && "YouTube" in sent) // Gemini is told what is on this phone
         assertEquals(0, ready) // said in one breath: no chime in the middle of it
+    }
+
+    /** Writes [soFar] once it hears something, and [last] when the sound has ended. */
+    private fun writes(soFar: String, last: String?) = FakeLive { line, m ->
+        when {
+            FakeLive.isSetup(m) -> line.ready()
+            FakeLive.isSound(m) && line.sounds().size == 1 -> line.content(""""interimInputTranscription":{"text":"$soFar"}""")
+            FakeLive.isEnd(m) && last != null -> line.content(""""inputTranscription":{"text":"$last"}""")
+        }
+    }.also { writer = it }
+
+    /** Says it and is quiet until the order is over; returns how long that quiet was. */
+    private fun sayAndStop(tape: Tape, ms: Int = 1200): Int {
+        say(tape, sound(ms, voice = 0.2f))
+        waitFor("the words so far") { shown.isNotEmpty() }
+        var quiet = 0
+        while (tape.add(sound(20), 320)) quiet += 20
+        return quiet
+    }
+
+    @Test fun theWordsAreWrittenWhileTheyAreSaid() {
+        val google = writes("Jarvis buksan ang pesbuk", "Jarvis, buksan ang pesbuk.")
+        val tape = afterTheName()
+        listen(tape)
+        val quiet = sayAndStop(tape)
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals("", error)
+        assertEquals("buksan ang Facebook", heard.single().trimEnd('.'))
+        assertEquals("buksan ang pesbuk", shown.first()) // seen while speaking, without the name
+        assertTrue(bodies.isEmpty()) // no recording had to be sent afterwards
+        assertTrue("$quiet ms", quiet in 540..700) // a whole order: no long wait
+        val line = google.lines.single()
+        assertEquals("gemini-3.5-transcribe-live", line.model)
+        assertTrue("Facebook" in line.got.first().toString())
+        assertTrue(SmartEars.last, "Transcribe" in SmartEars.last)
+    }
+
+    @Test fun anUnfinishedOrderGetsTime() {
+        writes("buksan ang", "buksan ang")
+        val tape = afterTheName()
+        listen(tape)
+        val quiet = sayAndStop(tape)
+        assertTrue("$quiet ms", quiet in 1800..2000)
+    }
+
+    @Test fun whenTheLastWordIsNotSettledTheWordsSoFarCount() {
+        writes("ituro ang YouTube", null)
+        val tape = afterTheName()
+        listen(tape)
+        sayAndStop(tape)
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals(listOf("ituro ang YouTube"), heard)
+        assertTrue(bodies.isEmpty())
+    }
+
+    @Test fun aLineThatBreaksLosesNothing() {
+        // The first line dies in the middle; the second gets the order from its start.
+        val google = FakeLive { line, m ->
+            when {
+                FakeLive.isSetup(m) -> line.ready()
+                FakeLive.isSound(m) && line.number == 0 -> line.ws.close(1011, "Internal error encountered.")
+                FakeLive.isEnd(m) -> line.content(""""inputTranscription":{"text":"ituro ang YouTube"}""")
+            }
+        }.also { writer = it }
+        val tape = afterTheName()
+        listen(tape)
+        say(tape, sound(1200, voice = 0.2f))
+        waitFor("the second line") { google.lines.size == 2 && google.lines[1].got.size > 1 }
+        say(tape, sound(2000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals(listOf("ituro ang YouTube"), heard)
+        assertTrue(bodies.isEmpty())
+    }
+
+    @Test fun silenceIsNotSentToTheLiveLineEither() {
+        val google = writes("x", "x")
+        val tape = afterTheName()
+        listen(tape)
+        say(tape, sound(9000))
+        waitFor("an end") { error.isNotEmpty() }
+        assertTrue(heard.isEmpty() && bodies.isEmpty())
+        assertTrue(google.lines.all { it.sounds().isEmpty() })
     }
 
     @Test fun theNameAloneGetsAChimeAndIsNotAnOrder() {

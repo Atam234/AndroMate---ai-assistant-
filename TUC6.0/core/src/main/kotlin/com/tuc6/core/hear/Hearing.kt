@@ -61,6 +61,26 @@ object Hearing {
         return best.first.takeIf { best.second >= need && best.second - rival >= 0.05f }
     }
 
+    /**
+     * [text] is a whole order that nothing needs to follow: "buksan ang YouTube", "i-on ang flashlight",
+     * "ituro ang Wi-Fi". A message or a search can always go on, so those never are.
+     */
+    fun whole(text: String, names: Names): Boolean {
+        val t = repair(text, names)
+        fun named(n: String, pool: List<String>) = pool.any { TextMatch.normalize(it) == TextMatch.normalize(n) }
+        when (val c = QuickCommand.parse(t)) {
+            is QuickCommand.Text, is QuickCommand.WhatsApp, is QuickCommand.YouTube, is QuickCommand.WebSearch, is QuickCommand.Navigate,
+            is QuickCommand.Alarm, is QuickCommand.Timer -> return false
+            is QuickCommand.OpenApp -> return named(c.name, names.apps + SETTINGS)
+            is QuickCommand.ForceStop -> return named(c.app, names.apps)
+            is QuickCommand.Call -> return named(c.who, names.people)
+            null -> Unit
+            else -> return true
+        }
+        val o = order(t) ?: return false
+        return o.at + o.name.length >= t.trimEnd('.', '!', '?', ' ').length && named(o.name, pool(o, names))
+    }
+
     // ---- the parts of an order ----------------------------------------------------------------------
 
     private enum class Kind { APP, PERSON }

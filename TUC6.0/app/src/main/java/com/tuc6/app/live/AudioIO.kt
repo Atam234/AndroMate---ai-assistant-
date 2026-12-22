@@ -7,70 +7,172 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
+import android.os.Process
+import com.tuc6.core.hear.NoiseFloor
+import com.tuc6.core.live.EchoGate
+import com.tuc6.core.live.LiveWire
+import com.tuc6.core.live.VoiceSense
+import com.tuc6.core.wake.Agc
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
-import kotlin.math.sqrt
 
-/** 16 kHz mono PCM in, 24 kHz mono PCM out: the Gemini Live formats (gemini-live-cam, LiveLens). */
-class AudioIO {
+/**
+ * The microphone for a live talk: 16 kHz mono in pieces of 40 ms, so Gemini hears you almost as you
+ * speak. TUC's own voice is kept out ([EchoGate], on top of the phone's echo canceller) and a quiet
+ * voice is lifted. [playing]: TUC's voice sounds now.
+ */
+class LiveMic(
+    private val playing: () -> Boolean,
+    private val onSound: (ShortArray) -> Unit,
+    /** Someone starts to speak; over TUC's own voice, or not. */
+    private val onVoice: (over: Boolean) -> Unit,
+    private val onLost: (String) -> Unit,
+) {
     @Volatile private var running = false
-    private var record: AudioRecord? = null
-    private var track: AudioTrack? = null
+    private val sense = VoiceSense()
+    val speaking: Boolean get() = sense.speaking
 
-    /** True while the user is speaking (simple energy gate), for the frame pacer. */
-    @Volatile var speaking = false
-        private set
+    fun start() { running = true; thread(name = "tuc-live-mic", isDaemon = true) { listen() } }
+    fun stop() { running = false }
 
-    @SuppressLint("MissingPermission") // the caller checks RECORD_AUDIO
-    fun start(onChunk: (ByteArray) -> Unit) {
-        val inMin = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(inMin, CHUNK * 4))
-        if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
-        record = rec
-        val outMin = AudioTrack.getMinBufferSize(OUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(OUT_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(outMin, OUT_RATE))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build().also { it.play() }
-        running = true
-        rec.startRecording()
-        thread(name = "tuc-mic") {
-            val buf = ByteArray(CHUNK)
-            var quietChunks = 0
+    private fun listen() {
+        var opened = 0
+        // The name ear needs a moment to let the microphone go, and another app may take it for a while.
+        while (running && opened < MOST_OPENS) {
+            opened++
+            if (record()) return
+            Thread.sleep(400)
+        }
+        if (running) onLost("The microphone did not open. Another app may be using it.")
+    }
+
+    /** Listens until [stop] (true) or until the microphone is lost. */
+    @SuppressLint("MissingPermission") // LiveTalk checks RECORD_AUDIO first
+    private fun record(): Boolean {
+        val min = AudioRecord.getMinBufferSize(LiveWire.RATE_IN, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val rec = runCatching {
+            AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, LiveWire.RATE_IN, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, PIECE * 2 * 8))
+        }.getOrNull() ?: return false
+        try {
+            if (rec.state != AudioRecord.STATE_INITIALIZED) return false
+            runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true }
+            runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.enabled = true }
+            rec.startRecording()
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) return false
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+            val gate = EchoGate()
+            val agc = Agc(maxGain = 8f)
+            val held = ArrayDeque<ShortArray>()
+            val buf = ShortArray(PIECE)
             while (running) {
-                val n = rec.read(buf, 0, buf.size)
-                if (n <= 0) continue
-                val loud = rms(buf, n) > 900
-                quietChunks = if (loud) 0 else quietChunks + 1
-                speaking = quietChunks < 15
-                onChunk(buf.copyOf(n))
+                val n = rec.read(buf, 0, PIECE)
+                if (n < 0) return false
+                if (n == 0) continue
+                val pcm = buf.copyOf(n)
+                val db = NoiseFloor.loudness(pcm, 0, n)
+                val mine = playing()
+                val pass = gate.passes(db, mine)
+                if (sense.starts(if (pass) db else NoiseFloor.SILENCE_DB)) onVoice(mine)
+                if (pass) {
+                    while (held.isNotEmpty()) onSound(lift(held.removeFirst(), agc)) // how your word began, before the gate was sure
+                    onSound(lift(pcm, agc))
+                } else {
+                    held += pcm
+                    while (held.size > HELD) held.removeFirst()
+                    onSound(ShortArray(n)) // time goes on, in silence
+                }
+                if (!mine) held.clear()
             }
+            return true
+        } catch (_: RuntimeException) {
+            return !running
+        } finally {
+            runCatching { rec.stop() }; rec.release()
         }
     }
 
-    fun play(pcm24k: ByteArray) { track?.write(pcm24k, 0, pcm24k.size) }
-
-    /** The user spoke over the model: drop what is still queued. */
-    fun flushPlayback() { track?.let { it.pause(); it.flush(); it.play() } }
-
-    fun stop() {
-        running = false
-        record?.run { runCatching { stop() }; release() }
-        track?.run { runCatching { stop() }; release() }
-        record = null; track = null
+    private fun lift(pcm: ShortArray, agc: Agc): ShortArray {
+        val f = FloatArray(pcm.size) { pcm[it] / 32768f }
+        agc.process(f)
+        return ShortArray(pcm.size) { (f[it] * 32767f).toInt().toShort() }
     }
 
-    private fun rms(b: ByteArray, n: Int): Double {
-        var sum = 0.0
-        var i = 0
-        while (i + 1 < n) { val s = ((b[i + 1].toInt() shl 8) or (b[i].toInt() and 0xff)).toShort().toDouble(); sum += s * s; i += 2 }
-        return sqrt(sum / maxOf(1, n / 2))
+    private companion object {
+        const val PIECE = LiveWire.RATE_IN / 25 // 40 ms
+        const val HELD = 5
+        const val MOST_OPENS = 8
+    }
+}
+
+/**
+ * The voice of a live talk: 24 kHz mono, played on a thread of its own, so nothing else ever waits
+ * for it. [flush] silences it at once: you spoke over it.
+ */
+class LiveSpeaker {
+    private val queue = LinkedBlockingQueue<ByteArray>()
+    @Volatile private var running = false
+    @Volatile private var turn = 0
+    /** When everything handed in so far will have been said, in milliseconds. */
+    @Volatile private var until = 0L
+    private var track: AudioTrack? = null
+
+    /** The voice sounds now, or did a moment ago (the room still rings). */
+    val sounding: Boolean get() = now() < until + TAIL_MS
+
+    fun start() {
+        val min = AudioTrack.getMinBufferSize(LiveWire.RATE_OUT, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val t = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(LiveWire.RATE_OUT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(maxOf(min, LiveWire.RATE_OUT * 2 / 5)) // 200 ms
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build().also { it.play() }
+        }.getOrNull() ?: return
+        track = t
+        running = true
+        thread(name = "tuc-live-voice", isDaemon = true) {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+            while (running) {
+                val pcm = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                val mine = turn
+                var at = 0
+                while (running && mine == turn && at < pcm.size) {
+                    val n = runCatching { t.write(pcm, at, minOf(SLICE, pcm.size - at)) }.getOrDefault(-1)
+                    if (n <= 0) break
+                    at += n
+                }
+            }
+            runCatching { t.stop() }; t.release()
+        }
     }
 
-    companion object {
-        const val IN_RATE = 16_000
-        const val OUT_RATE = 24_000
-        const val CHUNK = 3200 // 100 ms
+    fun play(pcm: ByteArray) {
+        if (!running) return
+        until = maxOf(until, now()) + pcm.size * 1000L / (LiveWire.RATE_OUT * 2)
+        queue += pcm
+    }
+
+    /** Quieter while it is not yet sure that you are talking to it. */
+    fun duck() { ducked = true; runCatching { track?.setVolume(0.25f) } }
+    /** It was nothing: at full voice again. */
+    fun unduck() { if (ducked) { ducked = false; runCatching { track?.setVolume(1f) } } }
+    @Volatile private var ducked = false
+
+    fun flush() {
+        turn++
+        queue.clear(); unduck()
+        until = minOf(until, now())
+        track?.let { t -> runCatching { t.pause(); t.flush(); t.play() } }
+    }
+
+    fun stop() { running = false; queue.clear(); track = null }
+
+    private fun now() = System.nanoTime() / 1_000_000
+
+    private companion object {
+        const val SLICE = LiveWire.RATE_OUT * 2 / 25 // 40 ms
+        const val TAIL_MS = 180L
     }
 }

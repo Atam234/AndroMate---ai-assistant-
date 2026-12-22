@@ -27,6 +27,10 @@ object Names {
         Thread { runCatching { cached = read(ctx.applicationContext) } }.start()
     }
 
+    /** Reads them anew next time (an app was added, or another test starts). */
+    @androidx.annotation.VisibleForTesting
+    fun forget() { readAt = 0L }
+
     private fun read(ctx: Context) = Hearing.Names(Apps.list(ctx).map { it.label }.filter { it.isNotBlank() }.distinct(), people(ctx))
 
     private fun people(ctx: Context): List<String> {

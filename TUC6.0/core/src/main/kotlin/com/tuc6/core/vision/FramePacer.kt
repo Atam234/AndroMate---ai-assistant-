@@ -21,6 +21,9 @@ class FramePacer(
     private var lastSentAt = Long.MIN_VALUE / 2
     private var lastHash: LongArray? = null
 
+    /** Is it time for another picture at all? Asked before taking one, which costs something. */
+    fun due(nowMs: Long, speaking: Boolean) = nowMs - lastSentAt >= (1000f / if (speaking) speakingFps else idleFps).toLong()
+
     /** Should the frame captured at [nowMs] with [hash] go out? */
     fun shouldSend(nowMs: Long, speaking: Boolean, hash: LongArray?): Boolean {
         val interval = (1000f / if (speaking) speakingFps else idleFps).toLong()

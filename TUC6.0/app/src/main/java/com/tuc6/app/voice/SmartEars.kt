@@ -19,21 +19,25 @@ import android.os.SystemClock
 import com.tuc6.app.tuc
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Endpointer
+import com.tuc6.core.hear.Finish
 import com.tuc6.core.hear.Hearing
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.hear.Wav
+import com.tuc6.core.llm.GeminiModels
 
 /**
- * Hearing with Gemini: TUC records the order itself and Gemini writes down what was said. It knows
- * Tagalog, Taglish and app names far better than a phone's speech recognizer, a pause to breathe
- * does not cut you off, and a quiet voice is lifted first. Used only after the wake name or the
- * microphone button, and only while Gemini is signed in and there is internet; when it fails, the
- * phone's recognizer hears instead for a while. Main thread only.
+ * Hearing with Gemini: TUC records the order itself and Gemini writes down what was said, already
+ * while you say it ([LiveWriter]). The words so far also tell when you are done ([Finish]): a whole
+ * order is carried out at once, "buksan ang…" gets the time it needs. When the live line does not
+ * work, or wrote nothing, Gemini hears the same recording in one piece; when that fails too, the
+ * phone's recognizer hears instead for a while. A quiet voice is lifted first. Used only after the
+ * wake name or the microphone button, and only while Gemini is signed in and there is internet.
+ * Main thread only.
  */
 class SmartEars(private val ctx: Context) {
     private val main = Handler(Looper.getMainLooper())
     /** One order being heard; a later one, or [drop], makes it stale. */
-    private class Session(val tape: Tape, val onNothing: (String) -> Unit)
+    private class Session(val tape: Tape, val onNothing: (String) -> Unit) { var writer: LiveWriter? = null }
     private var session: Session? = null
     private val audio by lazy { ctx.getSystemService(AudioManager::class.java) }
     /** Music and videos go quiet while you speak, and go on afterwards. */
@@ -57,6 +61,14 @@ class SmartEars(private val ctx: Context) {
         fun current() = session === mine
         fun broken(why: String) { if (!current()) return; drop(); failed(); onBroken(why) }
         fun ready() { tape.ignore(CHIME_MS); onReady() }
+        val names = Names.now()
+        val name = ctx.tuc.settings.wakeName
+        // The recording can begin with the name itself; the name alone is not an order.
+        fun order(said: String) = Wake.command(said, name) ?: said
+        if (LiveWriter.usable(ctx)) mine.writer = LiveWriter(ctx, tape, names) { soFar ->
+            tape.patienceMs = Finish.quietMs(soFar, names, name)
+            main.post { if (current() && !tape.over) order(soFar).takeIf { it.isNotBlank() }?.let(onPartial) }
+        }
         runCatching { audio.requestAudioFocus(quietPlease) }
         if (given != null) main.postDelayed({ if (current() && !tape.over && !tape.speaking) ready() }, BREATH_MS)
         else main.postDelayed({
@@ -69,23 +81,40 @@ class SmartEars(private val ctx: Context) {
             main.post {
                 if (!current()) return@post
                 release()
-                if (pcm == null) { session = null; onNothing(NOTHING); return@post }
-                onLevel(0f); onPartial("understanding you…")
-                main.postDelayed({ broken("Gemini took too long to listen.") }, TOO_LONG_MS)
-                Thread {
-                    val names = Names.now()
-                    val r = runCatching { ctx.tuc.brain().hear(Wav.of(pcm), names.apps) }
-                    main.post {
-                        if (!current()) return@post
-                        r.onFailure { broken("Gemini could not listen just now.") }
-                        r.onSuccess { said ->
-                            session = null; fails = 0
-                            // The recording can begin with the name itself; the name alone is not an order.
-                            val order = Wake.command(said, ctx.tuc.settings.wakeName) ?: said
-                            if (order.isBlank()) onNothing(NOTHING) else onText(Hearing.repair(order, names))
+                if (pcm == null) { drop(); onNothing(NOTHING); return@post }
+                onLevel(0f)
+                val stopped = System.nanoTime()
+                val quiet = tape.quietMs
+                fun heard(said: String, by: String) {
+                    if (!current()) return
+                    drop(); fails = 0
+                    last = "Your last order was understood ${"%.1f".format(java.util.Locale.US, (quiet + (System.nanoTime() - stopped) / 1_000_000) / 1000f)} s after your last word ($by)."
+                    val order = order(said)
+                    if (order.isBlank()) onNothing(NOTHING) else onText(Hearing.repair(order, names))
+                }
+                var asked = false
+                /** The whole recording to the model that also answers questions. */
+                fun again() {
+                    if (asked || !current()) return
+                    asked = true
+                    onPartial("understanding you…")
+                    Thread {
+                        val r = runCatching { ctx.tuc.brain().hear(Wav.of(pcm), names.apps) }
+                        main.post {
+                            if (!current()) return@post
+                            r.onFailure { broken("Gemini could not listen just now.") }
+                            r.onSuccess { heard(it, "the whole recording") }
                         }
-                    }
-                }.start()
+                    }.start()
+                }
+                val w = mine.writer
+                val by = w?.let { GeminiModels.pretty(it.model) }.orEmpty()
+                if (w == null) again() else {
+                    w.finish { said -> main.post { if (said.isNullOrBlank()) again() else heard(said, by) } }
+                    // The last words are settled within a moment; when they are not, the words so far are good.
+                    main.postDelayed({ if (current()) w.text.let { if (it.isBlank()) again() else heard(it, by) } }, SETTLE_MS)
+                }
+                main.postDelayed({ broken("Gemini took too long to listen.") }, TOO_LONG_MS)
             }
         }
     }
@@ -93,7 +122,7 @@ class SmartEars(private val ctx: Context) {
     private fun release() { runCatching { audio.abandonAudioFocusRequest(quietPlease) } }
 
     /** Ends without telling anyone. */
-    fun drop() { val s = session ?: return; session = null; s.tape.close(); release() }
+    fun drop() { val s = session ?: return; session = null; s.writer?.close(); s.tape.close(); release() }
 
     /** Ends as if nothing was said. */
     fun cancel() { val s = session ?: return; drop(); s.onNothing(NOTHING) }
@@ -104,14 +133,19 @@ class SmartEars(private val ctx: Context) {
         private const val CHIME_MS = 350
         /** After the name: still speaking by now means the order follows in the same breath. */
         private const val BREATH_MS = 260L
-        private const val TOO_LONG_MS = 12_000L
+        private const val TOO_LONG_MS = 10_000L
+        /** Longest wait for the live line's last word. */
+        private const val SETTLE_MS = 900L
+
+        /** How the last order was heard and how long it took, for the settings screen. */
+        @Volatile var last = ""; private set
         private const val REST_MS = 2 * 60_000L
 
         private var fails = 0
         @Volatile private var badUntil = 0L
         private fun failed() { badUntil = SystemClock.elapsedRealtime() + REST_MS * (1L shl minOf(fails++, 5)) }
         /** Forget earlier failures (signed in again, or a test starts). */
-        fun forgive() { fails = 0; badUntil = 0L }
+        fun forgive() { fails = 0; badUntil = 0L; LiveWriter.forgive() }
 
         /** Gemini can listen right now. Safe on any thread. */
         fun usable(ctx: Context): Boolean {
