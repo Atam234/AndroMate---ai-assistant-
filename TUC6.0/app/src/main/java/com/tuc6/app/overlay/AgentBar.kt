@@ -19,6 +19,8 @@ class AgentBar(
     private val ctx: Context, private val wm: WindowManager,
     /** Back, pause or go on, and next, while a text is read aloud. */
     private val onRead: (com.tuc6.core.read.ReadIntent.Command) -> Unit = {},
+    /** The person touched the screen outside this strip. */
+    private val onTouchElsewhere: () -> Unit = {},
     private val onStop: () -> Unit,
 ) {
     private val d = ctx.resources.displayMetrics.density
@@ -40,7 +42,7 @@ class AgentBar(
     private val lp = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP; y = dp(34) }
 
@@ -59,6 +61,7 @@ class AgentBar(
         control(HudKit.dial(ctx, Glyph.NEXT, "Next") { onRead(com.tuc6.core.read.ReadIntent.Command.NEXT) })
         panel.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         root.addView(panel, FrameLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), 0, dp(10), 0) })
+        root.setOnTouchListener { _, e -> if (e.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) onTouchElsewhere(); false }
         style(Hud.CYAN)
     }
 
@@ -115,6 +118,9 @@ class AgentBar(
         answers.visibility = View.VISIBLE
         root.visibility = View.VISIBLE
     }
+
+    /** The answer was said, not tapped. */
+    fun answer(yes: Boolean) = reply(yes)
 
     private fun reply(yes: Boolean) {
         val a = answer ?: return

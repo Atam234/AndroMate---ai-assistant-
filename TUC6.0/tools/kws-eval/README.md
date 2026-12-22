@@ -27,3 +27,18 @@ env/bin/python scenes.py <model dir> clips <new dir> make
 (cd ../.. && WHISPER_SCENES=<new dir> gradle --no-configuration-cache :core:test --rerun --tests '*WhisperScenes')
 env/bin/python scenes.py <model dir> clips <new dir> run      # about two minutes on four cores
 ```
+
+## Control words, and learning one voice
+
+`control.py` measures "stop", "tigil", "pataas"... said without the name. `teach.py` measures the name said the Filipino way, and what
+"Teach it how I say the name" adds; it repeats the rules of `VoiceLesson.kt` in Python and reads the keyword lines from the app.
+
+```bash
+env/bin/python control.py <model dir> <dir with the voices> <new dir> make
+env/bin/python control.py <model dir> <dir with the voices> <new dir> run <file with keyword lines> '[[2.0, 0.05]]'
+env/bin/python teach.py <model dir> <dir with the voices> <new dir> make
+env/bin/python teach.py <model dir> <dir with the voices> <new dir> run clips      # about five minutes on four cores
+```
+
+A keyword line with a piece that is not in the model's vocabulary ends the whole process inside the native code. Both scripts, and
+the app, check the pieces first.

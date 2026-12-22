@@ -136,6 +136,48 @@ class ScreenLiveTest {
         waitFor("done") { audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 5 && line.answers().size > n }
     }
 
+    private val list by lazy { MovingList(service) }
+
+    @Test fun itScrollsTheWayThatWasSaidAndNotTheWayGeminiThinks() {
+        list.from(40)
+        user("i-scroll mo pataas")
+        val r = call("scroll_page", """"direction":"down"""")
+        pass(4000)
+        assertEquals(r, listOf(40 - MovingList.PAGE), list.turns.toList()) // up, and once
+    }
+
+    @Test fun aSpokenStopStopsBeforeGeminiSaysAnything() {
+        list.from(0)
+        user("tuloy-tuloy na scroll pababa")
+        waitFor("it to go on") { list.turns.size >= 2 }
+        line.content(""""turnComplete":true""")
+        user("tigil na")
+        waitFor("the end of it") { ctx.tuc.scroller.motion == null }
+        val n = list.turns.size
+        assertTrue(call("stop_now", "").startsWith("It has stopped"))
+        pass(6000)
+        assertEquals(n, list.turns.size)
+        assertTrue(service.living) // Live itself goes on
+    }
+
+    @Test fun nothingIsSaidToHaveStoppedWhenNothingRan() {
+        user("stop")
+        assertTrue(call("stop_now", "").startsWith("Nothing was being done"))
+    }
+
+    @Test fun aNewOrderInLiveReplacesTheRunningOne() {
+        list.from(0)
+        user("tuloy-tuloy na scroll pababa")
+        waitFor("it to go on") { list.turns.size >= 2 }
+        line.content(""""turnComplete":true""")
+        user("lakasan mo ang volume at i-scroll pataas")
+        val r = call("scroll_page", """"direction":"up"""")
+        assertFalse(r, r.startsWith("Not done"))
+        waitFor("up") { list.turns.size >= 2 && list.turns.last() < list.turns[list.turns.size - 2] }
+    }
+
+    private fun pass(ms: Long) { repeat((ms / 100).toInt()) { Thread.sleep(8); ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS) } }
+
     @Test fun stopOnTheStripEndsIt() {
         user("kumusta"); waitFor("words") { ctx.tuc.chat.messages.any { it.who == ChatLog.Who.USER && it.text == "kumusta" } }
         service.stopAgent()

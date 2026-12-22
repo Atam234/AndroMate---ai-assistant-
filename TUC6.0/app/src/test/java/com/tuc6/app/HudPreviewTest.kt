@@ -194,7 +194,7 @@ class HudPreviewTest {
 
     /** The new choices in Settings: who listens to an order, and how long an arrow stays. */
     @Test fun hearingAndArrowCards() {
-        for ((words, name) in listOf("Gemini writes your words down" to "app-hearing.png", "in a quiet place" to "app-whisper.png", "How long an arrow stays" to "app-arrows.png")) {
+        for ((words, name) in listOf("Gemini writes your words down" to "app-hearing.png", "in a quiet place" to "app-whisper.png", "How long an arrow stays" to "app-arrows.png", "TEACH IT YOUR VOICE" to "app-teach.png")) {
             val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
             org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
             val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

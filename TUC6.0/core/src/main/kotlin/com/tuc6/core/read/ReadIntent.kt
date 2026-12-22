@@ -1,5 +1,6 @@
 package com.tuc6.core.read
 
+import com.tuc6.core.agent.Halt
 import com.tuc6.core.agent.QuickCommand
 
 /** "Basahin mo ito", "read the whole page", "ano ang nakasulat dito": reading aloud, not pointing and not an order for the agent. */
@@ -46,6 +47,7 @@ object ReadIntent {
         "stop", "tigil", "itigil", "hinto", "ihinto", "tama na", "cancel", "stop reading", "itigil ang pagbasa", "enough" -> Command.STOP
         "slower", "bagalan", "mabagal", "read slower", "mas mabagal", "dahan-dahan" -> Command.SLOWER
         "faster", "bilisan", "mabilis", "read faster", "mas mabilis" -> Command.FASTER
-        else -> null
+        // "Stop mo na po", "tama na yan": a stop is a stop, however it is said.
+        else -> if (Halt.meant(said)) Command.STOP else null
     }
 }

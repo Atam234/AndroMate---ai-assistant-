@@ -16,6 +16,9 @@ class TucApp : Application() {
     val chat by lazy { com.tuc6.app.chat.ChatLog(this) }
     val jarvis by lazy { com.tuc6.app.chat.Jarvis(this) }
 
+    /** Whoever is asked to scroll, there is one page and one way to stop it. */
+    val scroller by lazy { com.tuc6.app.agent.Scroller(this) { com.tuc6.app.access.TucAccessibilityService.instance } }
+
     override fun onCreate() {
         super.onCreate()
         settings = Settings(this)

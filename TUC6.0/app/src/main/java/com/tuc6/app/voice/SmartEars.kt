@@ -66,6 +66,7 @@ class SmartEars(private val ctx: Context) {
         fun ready() { tape.ignore(CHIME_MS); onReady() }
         val names = Names.now()
         val name = ctx.tuc.settings.wakeName
+        val doing = ctx.tuc.jarvis.doing()
         // The recording can begin with the name itself; the name alone is not an order.
         fun order(said: String) = Wake.command(said, name) ?: said
         if (LiveWriter.usable(ctx)) mine.writer = LiveWriter(ctx, tape, names) { soFar ->
@@ -104,7 +105,7 @@ class SmartEars(private val ctx: Context) {
                     asked = true
                     onPartial("understanding you…")
                     Thread {
-                        val r = runCatching { ctx.tuc.brain().hear(Wav.of(pcm), names.apps, how) }
+                        val r = runCatching { ctx.tuc.brain().hear(Wav.of(pcm), names.apps, how, doing) }
                         main.post {
                             if (!current()) return@post
                             val said = r.getOrNull().orEmpty()

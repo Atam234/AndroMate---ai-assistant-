@@ -17,6 +17,9 @@ object Softly {
     /** How the last name or order was said. */
     fun said(softly: Boolean) { until = if (softly) SystemClock.elapsedRealtime() + HOLD_MS else 0L }
 
+    /** The last order was whispered. */
+    val now: Boolean get() = until != 0L && SystemClock.elapsedRealtime() < until
+
     /** How loud to answer now, 0..1 of the usual. A long answer keeps it going. */
     fun volume(ctx: Context): Float {
         if (until == 0L || SystemClock.elapsedRealtime() >= until || !ctx.tuc.settings.answerSoftly) return 1f

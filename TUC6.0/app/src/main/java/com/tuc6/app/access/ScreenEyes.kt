@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect as ARect
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import com.tuc6.core.agent.Direction
 import com.tuc6.core.model.Rect
 import com.tuc6.core.model.UiElement
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -51,19 +52,29 @@ object ScreenEyes {
             .firstNotNullOfOrNull { it.root?.packageName?.toString() }.orEmpty()
     }
 
-    fun canScroll(service: AccessibilityService): Boolean = scroller(service) != null
+    fun canScroll(service: AccessibilityService): Boolean = scroller(service, Direction.DOWN) != null
 
     /** One page further down, by the app's own scrolling (nothing is touched). False at the end. */
     fun scrollDown(service: AccessibilityService): Boolean {
-        val (node, action) = scroller(service) ?: return false
+        val (node, action) = scroller(service, Direction.DOWN) ?: return false
         return node.performAction(action)
     }
 
-    /** The biggest list or page that can still go down. One that also goes sideways is a row of tabs: turning it would leave the page. */
-    private fun scroller(service: AccessibilityService): Pair<AccessibilityNodeInfo, Int>? {
-        val down = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
-        val forward = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
-        val sideways = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
+    /**
+     * The biggest list or page of the app in front that can still go [d], and what to ask it. One
+     * that also goes sideways is a row of tabs: turning it up or down would leave the page.
+     */
+    fun scroller(service: AccessibilityService, d: Direction): Pair<AccessibilityNodeInfo, Int>? {
+        val plain = when (d) {
+            Direction.DOWN -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+            Direction.UP -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+            Direction.LEFT -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT
+            Direction.RIGHT -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
+        }
+        val along = if (d == Direction.DOWN || d == Direction.RIGHT) AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
+        val across = d == Direction.LEFT || d == Direction.RIGHT
+        val sideways = setOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT)
+        val upright = setOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP)
         var best: Pair<AccessibilityNodeInfo, Int>? = null
         var area = 0L
         var seen = 0
@@ -71,9 +82,11 @@ object ScreenEyes {
             if (++seen > MAX_NODES * 4 || !n.isVisibleToUser) return
             val can = n.actionList
             val kind = n.className?.toString().orEmpty()
+            val flat = "Pager" in kind || "Horizontal" in kind || "SeekBar" in kind || can.any { it in sideways }
             val action = when {
-                down in can -> down.id
-                forward in can && sideways !in can && "Pager" !in kind && "Horizontal" !in kind && "SeekBar" !in kind -> forward.id
+                plain in can -> plain.id
+                // "Forward" and "backward" do not say which way: a page goes down with them, a row of tabs goes right.
+                along in can && can.none { it in upright } && "SeekBar" !in kind && flat == across -> along.id
                 else -> null
             }
             if (action != null) {

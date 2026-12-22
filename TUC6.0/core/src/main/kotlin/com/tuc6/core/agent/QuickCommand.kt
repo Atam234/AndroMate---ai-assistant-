@@ -43,20 +43,29 @@ sealed class QuickCommand {
     data class Power(val restart: Boolean) : QuickCommand()
     /** Reads the notifications aloud, or clears them ([clear]). */
     data class Notifications(val clear: Boolean) : QuickCommand()
+    /** Moves the page; UP shows what is higher up. */
+    data class Scroll(val motion: Motion) : QuickCommand()
+    /** Ends whatever TUC is doing. */
+    data object Stop : QuickCommand()
 
     enum class Change { UP, DOWN, SET, MUTE, UNMUTE }
     enum class MediaKey { PLAY, PAUSE, NEXT, PREVIOUS }
     enum class GlobalAction { HOME, BACK, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCREENSHOT, LOCK }
 
     companion object {
-        /** The order as a quick command, or null when it needs the agent (or is a question to point at). */
-        fun parse(said: String): QuickCommand? {
+        /**
+         * The order as a quick command, or null when it needs the agent (or is a question to point at).
+         * [last]: the scroll going on or just done, for "pa", "konti pa", "pataas naman".
+         */
+        fun parse(said: String, last: Motion? = null): QuickCommand? {
             // Messages first, on the words as said (case and "po" kept): their text may hold anything.
             message(said.trim().replace(Regex("\\s+"), " "))?.let { return it }
             val t = clean(said)
             if (t.isEmpty()) return null
+            if (Halt.parse(said) == Halt()) return Stop
             info(t)?.let { return it }
             navigate(t)?.let { return it }
+            if (!isQuestion(t)) Motion.parse(said, last)?.let { return Scroll(it) }
             if (isQuestion(t) || hasSecondPart(t)) return null
             return torch(t) ?: volume(t) ?: media(t) ?: brightness(t) ?: switch(t) ?: power(t) ?: system(t) ?: global(t) ?: alarm(t)
                 ?: timer(t) ?: call(t) ?: youtube(t) ?: search(t) ?: photo(t) ?: forceStop(t) ?: openApp(t)

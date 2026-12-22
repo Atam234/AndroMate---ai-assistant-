@@ -41,12 +41,17 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         fun onLost()
         /** The name was heard; [command] is what followed it, "" for the name alone. The ear is paused. */
         fun onHeard(command: String)
+        /** Is something going on that a "stop" without the name should end? Asked all the time, on any thread. */
+        fun stoppable(): Boolean = false
+        /** "Stop" was said while [stoppable]. The ear goes on listening. */
+        fun onStop() {}
     }
 
     var name = "Jarvis"
     var accessKey = ""
     var sensitivity = WakeSensitivity.HIGH
     var whispers = true
+    private var learned: Learned? = null
     var lastHeard = ""; private set
     /** When the name was last heard (SystemClock.elapsedRealtime), 0 = never. */
     var heardAt = 0L; private set
@@ -64,7 +69,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
     val whisper: Boolean get() = usingKws && kws.running && kws.whisper
 
     private val main = Handler(Looper.getMainLooper())
-    private val kws: KwsEar = KwsEar(ctx, onName = ::named, keepOpen = { !ctx.tuc.settings.wakeSayReply && SmartEars.usable(ctx) }, onBroken = ::kwsFailed)
+    private val kws: KwsEar = KwsEar(ctx, onName = ::named, stoppable = callbacks::stoppable, onStop = { if (on && !paused) callbacks.onStop() }, keepOpen = { !ctx.tuc.settings.wakeSayReply && SmartEars.usable(ctx) }, onBroken = ::kwsFailed)
     /** What is being said right after the name, until [takeTape] or the next pause or resume. */
     private var tape: Tape? = null
     /** Why the on-device ear cannot run here; null while it can. */
@@ -81,8 +86,8 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
 
     /** Takes name, key and sensitivity from the settings, and listens if [listen]. */
     fun follow(s: com.tuc6.app.Settings, listen: Boolean) {
-        val changed = name != s.wakeName || accessKey != s.picovoiceKey || sensitivity != s.wakeSensitivity || whispers != s.hearWhispers
-        name = s.wakeName; accessKey = s.picovoiceKey; sensitivity = s.wakeSensitivity; whispers = s.hearWhispers
+        val changed = name != s.wakeName || accessKey != s.picovoiceKey || sensitivity != s.wakeSensitivity || whispers != s.hearWhispers || learned != s.learned
+        name = s.wakeName; accessKey = s.picovoiceKey; sensitivity = s.wakeSensitivity; whispers = s.hearWhispers; learned = s.learned
         if (!listen || changed) stop()
         if (listen) start()
     }
@@ -131,7 +136,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         val keyword = builtIn(name)
         if (accessKey.isBlank() || keyword == null) {
             ownError = kwsBroken?.let { "$it; using the speech recognizer for now" }.orEmpty()
-            if (kwsBroken == null) kws.start(name, sensitivity, whispers) else recognize()
+            if (kwsBroken == null) kws.start(name, sensitivity, whispers, learned) else recognize()
             return
         }
         val pm = porcupine

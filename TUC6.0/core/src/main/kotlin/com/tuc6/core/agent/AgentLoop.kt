@@ -43,7 +43,8 @@ class AgentLoop(
     private val language: String = "the language of the goal",
     private val maxSteps: Int = 20,
 ) {
-    fun run(goal: String, cancelled: () -> Boolean = { false }): AgentResult {
+    /** [earlier]: what was said before this order (user, TUC), for "yung isa pa" and "ulit". */
+    fun run(goal: String, earlier: List<Pair<String, String>> = emptyList(), cancelled: () -> Boolean = { false }): AgentResult {
         val log = mutableListOf<String>()
         var errors = 0
         var blocks = 0
@@ -52,13 +53,16 @@ class AgentLoop(
         // goes as text only (a much smaller, faster request); the model can still ask to look.
         var needPicture = true
         var lastScreen = ""
+        var scrolled: Direction? = null
+        var inARow = 0
         for (n in 1..maxSteps) {
             if (cancelled()) return AgentResult(false, "Stopped.", n - 1)
             var frame = if (needPicture) phone.look() else phone.glance()
             if (frame.jpeg == null && !TextOnly.enough(frame)) frame = phone.look()
+            if (needPicture && frame.jpeg == null && NO_PICTURE !in log) log += NO_PICTURE
             val screen = screenKey(frame)
             val space = Wire.coordSpace(client.config, frame.width, frame.height)
-            val reply = client.ask(VisionRequest(AgentPrompt.system(language), AgentPrompt.user(goal, frame, space, log, n, maxSteps, phone.abilities), frame.jpeg, frame.width, frame.height))
+            val reply = client.ask(VisionRequest(AgentPrompt.system(language), AgentPrompt.user(goal, frame, space, log, n, maxSteps, phone.abilities, earlier), frame.jpeg, frame.width, frame.height))
             if (cancelled()) return AgentResult(false, "Stopped.", n - 1)
             val parsed = runCatching { AgentParser.parseMany(reply, space, frame) }
             val steps = parsed.getOrNull()
@@ -101,9 +105,14 @@ class AgentLoop(
                 is RiskPolicy.Verdict.Confirm -> if (!phone.confirm(step, v.reason)) return AgentResult(false, "OK, I did not do it.", n)
                 RiskPolicy.Verdict.Allow -> Unit
             }
+            // Scrolling on and on finds nothing: first a hint, then the user decides.
+            val way = (step.action as? AgentAction.Scroll)?.direction
+            inARow = if (way != null && way == scrolled) inARow + 1 else if (way != null) 1 else 0
+            scrolled = way
+            if (inARow > MOST_SCROLLS) return AgentResult(false, "I scrolled ${way?.name?.lowercase()} $MOST_SCROLLS times and did not find it. Is it somewhere else?", n, needsUser = true)
             phone.report(AgentEvent.Step(n, step, frame))
             val result = runCatching { phone.perform(step.action, frame) }.getOrElse { "FAILED: ${it.message}" }
-            log += "$n. ${describe(step.action, frame)} -> $result"
+            log += "$n. ${describe(step.action, frame)} -> $result" + if (inARow == HINT_SCROLLS) " (that was $HINT_SCROLLS times in a row: use a search box, go the other way, or finish)" else ""
             // Look with the picture again when something went wrong or the screen did not change.
             needPicture = result.startsWith("FAILED") || screen == lastScreen
             lastScreen = screen
@@ -129,6 +138,10 @@ class AgentLoop(
     private fun screenKey(frame: Frame) = frame.elements.take(40).joinToString("|") { it.text }.hashCode().toString()
 
     companion object {
+        private const val NO_PICTURE = "(no screenshot can be taken of this app: decide from the elements)"
+        private const val HINT_SCROLLS = 5
+        private const val MOST_SCROLLS = 12
+
         /** The action as a line of the history sent back to the model. */
         fun describe(a: AgentAction, frame: Frame): String {
             fun t(target: Target?) = when (target) {
@@ -167,7 +180,7 @@ object AgentPrompt {
         """{"action":"tap","id":12,"say":"Opening Wi-Fi"}   tap a numbered element (best). Without a number: {"action":"tap","x":540,"y":1200,"say":"..."} using the same coordinates as the element boxes.""",
         """{"action":"long_press","id":7,"say":"..."}""",
         """{"action":"type","id":5,"text":"lofi music","enter":true,"say":"Searching for lofi music"}   types into a field (id optional: the focused field); enter presses search/send on the keyboard.""",
-        """{"action":"scroll","direction":"down","say":"..."}   down shows what is further down; also up, left, right.""",
+        """{"action":"scroll","direction":"down","say":"..."}   the way through the page, not of the finger: down (pababa) shows what is further down, up (pataas) what is higher up; also left, right. One page each time.""",
         """{"action":"back"}  {"action":"home"}  {"action":"recents"}  {"action":"notifications"}""",
         """{"action":"open_app","app":"YouTube","say":"Opening YouTube"}   open an installed app by its name; much faster than looking for its icon.""",
         """{"action":"open_url","url":"https://...","say":"..."}""",
@@ -186,10 +199,16 @@ object AgentPrompt {
         "- Never tap something just because the goal names it. When the goal is to show or find where something is (ituro, ipakita, saan, hanapin, where, show me), only navigate if it is not on screen yet, then finish with point on it; never tap the thing itself.",
         "- Look at the history: if an action did not change the screen, try another way instead of repeating it.",
         "- Close pop-ups and permission dialogs only when they block the goal; prefer \"Allow only while using\"-style answers and never grant more than the goal needs.",
+        "- An order to move the page (scroll, swipe) is done after that one move, in exactly the direction they said: do it and finish with done.",
+        "- Be truthful in \"say\": what you are about to do, or what the screen and the results show has happened. Never say something is done, stopped or changed when it is not.",
         "- Finish with done as soon as the goal is reached.",
     ).joinToString("\n")
 
-    fun user(goal: String, frame: Frame, space: CoordSpace, log: List<String>, n: Int, max: Int, abilities: String): String = buildString {
+    fun user(goal: String, frame: Frame, space: CoordSpace, log: List<String>, n: Int, max: Int, abilities: String, earlier: List<Pair<String, String>> = emptyList()): String = buildString {
+        if (earlier.isNotEmpty()) {
+            append("Said before this order, only to understand words like \"that one\" or \"again\" (it is over; do not do it again):\n")
+            for ((q, a) in earlier.takeLast(3)) append("User: ").append(q.take(200)).append("\nYou: ").append(a.take(200)).append('\n')
+        }
         append("Goal: ").append(goal).append('\n')
         append("Step $n of at most $max. ").append(abilities).append('\n')
         if (frame.appPackage.isNotBlank()) append("App in front: ").append(frame.appPackage).append('\n')

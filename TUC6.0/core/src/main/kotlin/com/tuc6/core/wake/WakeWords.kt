@@ -22,9 +22,14 @@ enum class WakeSensitivity(val label: String, val boost: Float, val threshold: F
 object WakeWords {
     /**
      * The tuned lines for Jarvis: the usual pieces, two other ways the model may split the same
-     * sound, and "Jarbis", as many Filipinos say it. Also in assets/kws/keywords.txt.
+     * sound, and "Jarbis". The rest is how the model writes the name with a tapped Filipino r: it
+     * loses the r and hears "Jabbys", "Jadies". Each was kept only because no sentence without the
+     * name set it off (docs/wake-eval.md). Also in assets/kws/keywords.txt.
      */
-    val JARVIS = listOf("▁JA R VI S", "▁JA R V IS", "▁ J AR VI S", "▁JA R B IS")
+    val JARVIS = listOf(
+        "▁JA R VI S", "▁JA R V IS", "▁ J AR VI S", "▁JA R B IS",
+        "▁JA B B Y ' S", "▁JA B I E CE", "▁JA D IES", "▁JA R DI S", "▁JA D ▁BE ES", "▁JA P IES", "▁CHA D ▁THESE", "▁CHA D IES",
+    )
 
     /** Keyword lines ("pieces @NAME") for [name]; empty when the name cannot be spelled in pieces. */
     fun lines(name: String, vocab: Map<String, Float>): List<String> {
@@ -40,6 +45,14 @@ object WakeWords {
         }
         return spellings.mapNotNull { segment(it, vocab) }.distinct().map { "$it $tag" }
     }
+
+    /** "Stop", without the name before it: listened for only while TUC is doing something. */
+    const val STOP = "STOP1"
+    /**
+     * The one steering word the model knows well, spoken and whispered. "Tigil" and "tama na" it does
+     * not, and it takes "pababa" for "pataas" (docs/wake-eval.md): those need the name first.
+     */
+    const val STOP_LINE = "▁ST O P @$STOP"
 
     /** The tag of the spellings that count only when it was a whisper. No name can be spelled like it. */
     const val WHISPER = "WHISPER1"

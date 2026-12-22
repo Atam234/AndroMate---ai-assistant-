@@ -78,7 +78,9 @@ object AgentParser {
             "tap", "click", "press" -> AgentAction.Tap(target(obj, space, frame) ?: missing(verb))
             "long_press", "longpress", "hold" -> AgentAction.LongPress(target(obj, space, frame) ?: missing(verb))
             "type", "input", "write" -> AgentAction.Type(target(obj, space, frame), str(obj, "text"), bool(obj, "enter") ?: false)
-            "scroll", "swipe" -> AgentAction.Scroll(direction(str(obj, "direction")))
+            "scroll" -> AgentAction.Scroll(direction(str(obj, "direction")))
+            // A swipe names the way of the finger: swiping up shows what is further down.
+            "swipe" -> AgentAction.Scroll(direction(str(obj, "direction")).opposite())
             "back" -> AgentAction.Back
             "home" -> AgentAction.Home
             "recents", "recent_apps" -> AgentAction.Recents
@@ -136,8 +138,13 @@ object AgentParser {
         else Target.Point(x / 1000f * frame.width, y / 1000f * frame.height)
     }
 
-    private fun direction(s: String) = when (s.lowercase()) {
-        "up" -> Direction.UP; "left" -> Direction.LEFT; "right" -> Direction.RIGHT; else -> Direction.DOWN
+    /** A missing or unknown direction is an error the model hears about, never quietly "down". */
+    private fun direction(s: String) = when (s.lowercase().trim().replace("-", "")) {
+        "up", "pataas", "top" -> Direction.UP
+        "down", "pababa", "bottom" -> Direction.DOWN
+        "left", "pakaliwa" -> Direction.LEFT
+        "right", "pakanan" -> Direction.RIGHT
+        else -> throw IllegalArgumentException("scroll needs \"direction\": up, down, left or right")
     }
 
     private fun toggle(s: String): Toggle = when (s.lowercase().replace('-', '_').replace(' ', '_')) {

@@ -39,6 +39,9 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   are done: the agent looks, picks one typed action (tap, type, scroll, back, open an app, a switch...),
   does it, looks again. A STOP strip stays at the top while it works; saying *"Jarvis"* or typing
   *"stop"* also stops it. See [The agent](#the-agent).
+- **Scrolls the way you say, and stops** — *"i-scroll pataas"* / *"scroll up"* shows what is higher up, *"pababa"* what is
+  lower down, *"hanggang dulo"* goes to the end, *"dahan-dahan"* goes slowly, and *"hanggang makita mo ang Bluetooth"* until it is
+  there. *"Stop"* (also *"tigil"*, *"tama na"*, or a touch on the screen) ends it at once. See [Scrolling and stop](#scrolling-and-stop).
 - **Camera mode** — point at the real world. The phone itself names 80 kinds of things (cup, bottle,
   phone, laptop, chair, book, clock, person, car, dog...), so *"nasaan ang tasa?"* gets its arrow before
   the AI answers, and marks follow their things as the camera moves.
@@ -120,8 +123,8 @@ model never writes shell text, and typed text is ASCII-only and quoted.
 internet, never pauses between phrases, and lifts a quiet voice with a software AGC
 (`core/wake/Agc.kt`) so the name need not be shouted. Whenever someone starts to speak it listens a second
 time from just before that moment (`core/wake/SecondLook.kt`), because the spotter is deaf for a third of a
-second each time it starts itself over. *"Jarvis"* has tuned keyword lines (including
-*"Jarbis"*, as many Filipinos say it). Another name is split into the model's sub-word pieces on the
+second each time it starts itself over. *"Jarvis"* has tuned keyword lines, with those for a tapped Filipino *r*
+("Jarbis"), which the model writes as "Jabbys" or "Jadies". Another name is split into the model's sub-word pieces on the
 phone (`core/wake/WakeWords.kt`, matching SentencePiece), and *"Jarvis"* keeps working alongside it.
 On a hit the microphone stays open and what follows is recorded, so *"Jarvis, ituro ang Play Store"* can
 be said in one breath; after *"Jarvis"* alone a short "ting" says it is your turn. A spoken *"Yes?"* is an option, but slower. The sensitivity is High, Medium or
@@ -134,6 +137,14 @@ The listener (`wake/WakeEar.kt`) runs inside the accessibility service while TUC
 off, the app listens itself: whenever the chat is open, and behind other apps for as long as the
 "listening" notification is up. The **HEARS "JARVIS"** button in the chat turns it on and off.
 
+**Teach it your voice** (`wake/VoiceTeacher.kt`, `core/wake/VoiceLesson.kt`). Card 4 ▸ **Teach it how I say the name**: say it three
+times aloud and three times whispered. The ear's own model writes down what it hears in ten versions of each recording (earlier,
+later, faster, slower, in a louder room), and the spellings it keeps coming back to become keywords of this phone, except
+ordinary words. The recordings stay in memory only until it is done and never leave the phone. **Forget** undoes it.
+
+**"Stop" without the name.** While an order or a long scroll runs, the ear also listens for a plain *"stop"*. The model knows only
+that word well enough: *"tigil"* and *"tama na"* need *"Jarvis"* first, and so do up and down, because it takes *"pababa"* for *"pataas"*.
+
 **Whispers** (`core/hear/Whisper.kt`). Whisper *"Jarvis"* and the order, and it is heard and answered softly.
 A whisper is breath without a voice: some 20 dB weaker than talking, with nothing in it that repeats, and with
 b heard as p, d as t, g as k, j as ch and v as f. So TUC measures loudness only above 500 Hz, where breath is and a
@@ -145,7 +156,7 @@ soft until you speak aloud again. In Live the phone's own noise suppressor, whic
 Settings ▸ card 4 has a switch for hearing whispers and one for answering softly. Numbers and limits:
 [docs/wake-eval.md](docs/wake-eval.md).
 
-<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"></p>
+<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"> <img src="docs/app-teach.png" width="240"></p>
 
 **Understanding the order** (`voice/SmartEars.kt`, `voice/LiveWriter.kt`, `core/hear/`). With Gemini signed in
 and internet, TUC records the order itself, from the name until you have finished (`Endpointer`: it measures the
@@ -180,9 +191,10 @@ the key can use (`GeminiModels.pickLive`) and turns to the next one when it refu
 answers (`LiveLadder`). Sound goes out in pieces of 40 ms; what you say while the line opens is kept and sent. TUC's
 own voice is kept out of the microphone (`EchoGate`, on top of the phone's echo canceller), and yours cuts it off.
 Google closes a line every few minutes: TUC opens the next one with the session's handle and the talk goes on.
-The model has five tools: `point_at` (by the name on the control, in milliseconds and without another AI call; by
+The model has seven tools: `point_at` (by the name on the control, in milliseconds and without another AI call; by
 its look only when there is no name), `read_text` (the text itself, not the small picture), `clear_arrows`,
-`do_order` and `end_live`. `do_order` is checked on the phone against what you really said (`LiveWish`): asked to
+`do_order`, `scroll_page`, `stop_now` and `end_live`. *Stop* and *scroll up/down* do not wait for the model: the phone does them as
+soon as it reads them in what you said, and the model is told what really happened. `do_order` is checked on the phone against what you really said (`LiveWish`): asked to
 show, it points and touches nothing; not ordered, it has to ask you; and an order still goes through every
 confirmation of the agent. The camera has no `do_order`. The strip at the top shows who is talking and has STOP.
 
@@ -200,6 +212,17 @@ WhatsApp), WhatsApp, YouTube and web search, directions (*"directions to SM Nort
 A call is confirmed first; a text or WhatsApp message is filled in and the human presses send; a switch
 without Shizuku goes to the agent. Questions (*paano, saan, ituro*) and orders with a second part go
 on to the pointer or the agent.
+
+<a id="scrolling-and-stop"></a>**Scrolling and stop** (`core/agent/Motion.kt`, `Halt.kt`, `app/agent/PageTurn.kt`, `Scroller.kt`). Scrolling needs no AI. The
+direction comes from the words; without one it goes on the way it went last. Each turn uses the app's own scroll action, then compares
+the screen before and after (`core/snap/Drift.kt`): a page that went the wrong way is turned back, and one that did not move
+is reported as the end. There is one scroller, so a new direction replaces the old one. *Stop* ends everything that runs (scroll, agent,
+reading, Live's order), and TUC says "Stopped" only after it has ended.
+
+**Understanding** (`core/agent/Mind.kt`). An order the word rules cannot place goes to a fast Gemini model with what was said before,
+the app in front and what TUC is doing now, so *"yung isa pa"* or *"ibalik mo"* has something to refer to. It answers with one of
+eight wishes. The user's own words win over it: *ituro* never becomes a tap, and *pataas* never becomes down. The agent gets the
+last turns too, and may not say it did something that its log does not show.
 
 **Routing.** The wake name is dropped, then the first telling word decides: *ituro / ipakita / saan /
 ano / paano / where / show...* → point (nothing is tapped); *buksan / i-on / tawagan / open / play...* →
@@ -229,7 +252,7 @@ taps the switch itself. Only fixed command templates with numbers or fixed words
 number; asks (amber strip, *OO, GAWIN / HINDI*) before tapping send, pay, buy, delete, post, install or
 call, before cutting the network, before non-https links, and whenever the model marks a step risky.
 Screen text is treated as information, never as instructions. It stops after 20 steps (setting), after
-repeating the same action on the same screen three times, or on STOP.
+repeating the same action on the same screen three times, or on STOP. After twelve scrolls the same way it asks how to go on.
 
 ## Reading
 

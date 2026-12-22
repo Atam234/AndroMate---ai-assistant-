@@ -107,7 +107,7 @@ class LiveTalk(private val ctx: Context, private val scope: CoroutineScope, priv
             synchronized(lock) {
                 val names = Names.now()
                 system = view.system(names.apps)
-                hints = HearingHints(if (settings.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), names.apps.take(70) + Hearing.SETTINGS + Hearing.WORDS)
+                hints = HearingHints(if (settings.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), Hearing.vocabulary(names.apps))
                 val models = GeminiModels.talkers(settings.geminiLiveModel, settings.geminiLiveModels)
                 ladder = LiveLadder(models, levels[models.first()] ?: LiveWire.Level.FULL)
                 open()

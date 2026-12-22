@@ -63,34 +63,15 @@ class PhoneHands(private val service: AccessibilityService) {
         gesture(GestureDescription.StrokeDescription(path, 0, ms))
     }
 
-    private fun scroll(d: Direction): String {
-        val m = service.resources.displayMetrics
-        val w = m.widthPixels.toFloat(); val h = m.heightPixels.toFloat()
-        // DOWN means "show what is below": the finger moves up.
-        val (from, to) = when (d) {
-            Direction.DOWN -> Pt(w / 2, h * 0.72f) to Pt(w / 2, h * 0.30f)
-            Direction.UP -> Pt(w / 2, h * 0.30f) to Pt(w / 2, h * 0.72f)
-            Direction.RIGHT -> Pt(w * 0.85f, h / 2) to Pt(w * 0.15f, h / 2)
-            Direction.LEFT -> Pt(w * 0.15f, h / 2) to Pt(w * 0.85f, h / 2)
-        }
-        val path = Path().apply { moveTo(from.x, from.y); lineTo(to.x, to.y) }
-        gesture(GestureDescription.StrokeDescription(path, 0, 350))
-        return "ok"
+    private val pages = PageTurn(service)
+    /** What the model is told is what the page did, not what was asked of it. */
+    private fun scroll(d: Direction): String = when (pages.once(d)) {
+        PageTurn.Turned.MOVED -> "ok, now showing what is further ${d.name.lowercase()}"
+        PageTurn.Turned.END -> "the page did not move: it cannot go further ${d.name.lowercase()} from here"
+        PageTurn.Turned.TOUCHED -> "FAILED: the user is touching the screen"
     }
 
-    private fun gesture(stroke: GestureDescription.StrokeDescription) {
-        val done = CountDownLatch(1)
-        var ok = false
-        main.post {
-            val sent = service.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : AccessibilityService.GestureResultCallback() {
-                override fun onCompleted(g: GestureDescription?) { ok = true; done.countDown() }
-                override fun onCancelled(g: GestureDescription?) { done.countDown() }
-            }, null)
-            if (!sent) done.countDown()
-        }
-        done.await(3, TimeUnit.SECONDS)
-        check(ok) { "the touch was cancelled" }
-    }
+    private fun gesture(stroke: GestureDescription.StrokeDescription) = check(PageTurn.gesture(service, main, stroke)) { "the touch was cancelled" }
 
     private fun global(action: Int): String { check(service.performGlobalAction(action)) { "the phone refused" }; return "ok" }
 

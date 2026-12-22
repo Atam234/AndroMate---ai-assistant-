@@ -131,7 +131,10 @@ object Hearing {
     )
 
     /** The order words themselves, for a speech model that takes a list of words to expect. */
-    val WORDS = listOf("Jarvis", "buksan", "ituro", "isara", "patayin", "i-on", "i-off", "tawagan", "basahin", "hanapin")
+    val WORDS = listOf("Jarvis", "buksan", "ituro", "isara", "patayin", "i-on", "i-off", "tawagan", "basahin", "hanapin", "i-scroll", "pataas", "pababa", "stop", "tigil", "tama na")
+
+    /** What a speech model is told to expect. It takes a hundred at most, so the order words go first and the apps fill the rest. */
+    fun vocabulary(apps: List<String>): List<String> = (WORDS + SETTINGS + apps).distinct().take(100)
 
     /** The first word, when it is an order word spelled by ear ("boksan", "etoro"). */
     private fun verb(t: String, how: Sound.How): String {

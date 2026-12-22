@@ -62,6 +62,8 @@ class Settings(context: Context) {
         set(v) = p.edit().putString("google.from", v).apply()
 
     /** Gemini is the brain and has a key. */
+    /** There is a model to ask. */
+    val brainReady: Boolean get() = brain.apiKey.isNotBlank()
     val geminiReady: Boolean get() = brain.let { it.kind == ProviderKind.GEMINI && it.apiKey.isNotBlank() }
 
     /** The key for Gemini Live: its own, or the brain's when the brain is Gemini. */
@@ -135,6 +137,11 @@ class Settings(context: Context) {
         set(v) = p.edit().putString("wake.sensitivity", v.name).apply()
 
     /** Hear the name when it is only whispered, and lift whispers in orders and in Live. */
+    /** How this user says the wake name, or null when nobody taught it (or it was for another name). */
+    var learned: com.tuc6.app.wake.Learned?
+        get() = com.tuc6.app.wake.Learned.parse(p.getString("wake.learned", null))?.takeIf { it.name.equals(wakeName, ignoreCase = true) }
+        set(v) = p.edit().putString("wake.learned", v?.text()).apply()
+
     var hearWhispers: Boolean
         get() = p.getBoolean("wake.whispers", true)
         set(v) = p.edit().putBoolean("wake.whispers", v).apply()

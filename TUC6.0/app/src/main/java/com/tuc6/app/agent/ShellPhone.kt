@@ -113,13 +113,7 @@ class ShellPhone(
 
     private fun scroll(d: Direction): String {
         val m = ctx.resources.displayMetrics
-        val w = m.widthPixels.toFloat(); val h = m.heightPixels.toFloat()
-        val (from, to) = when (d) {
-            Direction.DOWN -> Pt(w / 2, h * 0.72f) to Pt(w / 2, h * 0.30f)
-            Direction.UP -> Pt(w / 2, h * 0.30f) to Pt(w / 2, h * 0.72f)
-            Direction.RIGHT -> Pt(w * 0.85f, h / 2) to Pt(w * 0.15f, h / 2)
-            Direction.LEFT -> Pt(w * 0.15f, h / 2) to Pt(w * 0.85f, h / 2)
-        }
+        val (from, to) = PageTurn.path(d, little = false, m.widthPixels.toFloat() to m.heightPixels.toFloat())
         return shell(ShellCommands.swipe(from, to))
     }
 

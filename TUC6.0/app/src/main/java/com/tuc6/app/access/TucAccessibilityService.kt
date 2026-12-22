@@ -27,7 +27,6 @@ import com.tuc6.core.llm.LlmErrors
 import com.tuc6.core.tour.Tour
 import com.tuc6.core.tour.TourIntent
 import com.tuc6.app.read.Reader
-import com.tuc6.app.voice.Names
 import com.tuc6.app.voice.Voice
 import com.tuc6.app.wake.WakeEar
 import com.tuc6.core.agent.AgentAction
@@ -37,7 +36,15 @@ import com.tuc6.core.agent.AgentPhone
 import com.tuc6.core.agent.AgentResult
 import com.tuc6.core.agent.AgentStep
 import com.tuc6.core.agent.ArrowIntent
+import com.tuc6.app.voice.Names
+import com.tuc6.app.voice.Softly
+import com.tuc6.core.agent.Halt
+import com.tuc6.core.agent.Mind
+import com.tuc6.core.agent.Motion
+import com.tuc6.core.agent.Now
 import com.tuc6.core.agent.QuickCommand
+import com.tuc6.core.agent.YesNo
+import com.tuc6.core.hear.Sound
 import com.tuc6.core.agent.RiskPolicy
 import com.tuc6.core.agent.Router
 import com.tuc6.core.agent.Target
@@ -72,6 +79,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * TUC's eyes and hands over every app. The chat lives in the app ([com.tuc6.app.chat.ChatActivity]);
@@ -126,7 +134,16 @@ class TucAccessibilityService : AccessibilityService() {
         private set
     private val hands by lazy { PhoneHands(this) }
     private val quickHands by lazy { com.tuc6.app.agent.QuickHands(this) { this } }
-    private var agentCancel: AtomicBoolean? = null
+    @Volatile private var agentCancel: AtomicBoolean? = null
+    /** The order the agent works on. */
+    private var agentGoal = ""
+    /** "⟳ Working…" in the chat: what became of it goes there. */
+    private var workMsg: ChatLog.Msg? = null
+    private val scroller get() = tuc.scroller
+    private var lastMotion: Motion? = null
+    private var motionAt = 0L
+    /** The scroll going on, or the one just done: "pa", "pataas naman", "sobra" are about it. */
+    internal val motionNow: Motion? get() = scroller.motion ?: lastMotion?.takeIf { android.os.SystemClock.elapsedRealtime() - motionAt < FRESH_MS }
     /** An order the agent paused on to ask the user something; the next chat message answers it. */
     internal var pendingGoal: String? = null
 
@@ -135,12 +152,15 @@ class TucAccessibilityService : AccessibilityService() {
         wm = getSystemService(WindowManager::class.java)
         voice = Voice(this)
         addOverlay()
-        agentBar = AgentBar(this, wm, onRead = { reader.command(it) }, onStop = ::stopAgent)
+        agentBar = AgentBar(this, wm, onRead = { reader.command(it) }, onTouchElsewhere = { scroller.touched() }, onStop = ::stopAgent)
         status("TUC ▸ ONLINE", "Open TUC6.0 to chat, or say \"${tuc.settings.wakeName}\".")
         ear = WakeEar(this, object : WakeEar.Callbacks {
             override fun onSpotted() = onWakeHeard()
             override fun onLost() = onWakeLost()
             override fun onHeard(command: String) = onWake(command)
+            // Not while TUC itself speaks: it would hear its own "stop".
+            override fun stoppable() = (agentCancel != null || scroller.motion != null) && !agentBar.asking && !voice.speaking
+            override fun onStop() { if (doing().isNotBlank()) halted("stop", spoken = true) }
         })
         tuc.settings.watch(prefWatcher)
         tuc.jarvis.applyWake() // the app's own ear lets go of the microphone; this one takes over
@@ -156,6 +176,7 @@ class TucAccessibilityService : AccessibilityService() {
         if (instance == null) tuc.jarvis.applyWake() // Jarvis keeps hearing you without Accessibility
         tuc.settings.unwatch(prefWatcher)
         agentCancel?.set(true)
+        scroller.stop()
         if (::voice.isInitialized) reader.stop(silent = true)
         if (::agentBar.isInitialized) agentBar.dismiss()
         if (::marks.isInitialized) marks.clear()
@@ -179,20 +200,28 @@ class TucAccessibilityService : AccessibilityService() {
     fun fromApp(text: String, spoken: Boolean = false) {
         val word = text.lowercase().trim().trimEnd('.', '!')
         if (lesson != null && word in SKIP) { chat.add(ChatLog.Who.USER, text); chat.close(); nextStep(); return }
-        if (lesson != null && word in STOP) { lesson = null; marks.clear(); chat.add(ChatLog.Who.USER, text); chat.add(ChatLog.Who.SYSTEM, "LESSON ▸ STOPPED"); return }
         route(text, spoken, inApp = true)
     }
 
-    /** Question → point; order → agent. "Jarvis, ..." is always an order; stop words stop it. */
+    /**
+     * What to do with an order or a question. First what the phone understands by itself, at once: a
+     * stop, a yes or no, a scroll, the flashlight... What is left goes to [think].
+     */
     private fun route(text: String, spoken: Boolean, inApp: Boolean = false) {
-        val word = text.lowercase().trim().trimEnd('.', '!')
-        if (word in STOP && agentCancel != null) { stopAgent(); return }
         val said = Wake.command(text, tuc.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
+        if (questionOpen) YesNo.of(said)?.let { chat.add(ChatLog.Who.USER, said); answerOpen(it); return }
+        val halt = Halt.parse(said) ?: Halt().takeIf { doing().isNotBlank() && Halt.meant(said) }
+        if (halt != null) {
+            // "Stop scroll pababa" while it goes down is one stop, not a stop and a new scroll.
+            val again = (QuickCommand.parse(halt.then) as? QuickCommand.Scroll)?.motion?.direction?.let { it == scroller.motion?.direction } ?: false
+            if (halt.then.isBlank() || again) { halted(said, spoken); return }
+            stopAll(); route(halt.then, spoken, inApp); return
+        }
         if (tuc.jarvis.readerTook(said)) return
         if (reader.running) {
             ReadIntent.command(said)?.let { chat.add(ChatLog.Who.USER, said); reader.command(it); return }
             // "Jarvis, lakasan ang volume" in the middle of it: done, and the reading goes on. Anything bigger ends it.
-            if (QuickCommand.parse(said).let { it == null || it is QuickCommand.Global || it is QuickCommand.OpenApp }) reader.stop()
+            if (QuickCommand.parse(said, motionNow).let { it == null || !aside(it) }) reader.stop()
         }
         if (ArrowIntent.clears(said) && marks.current.isNotEmpty()) { chat.add(ChatLog.Who.USER, said); marks.clear(); chat.add(ChatLog.Who.TUC, "Arrows cleared."); return }
         ReadIntent.parse(said)?.let { if (it.what == ReadIntent.What.ANSWER) tuc.jarvis.readAnswer(said) else readScreen(said, it.whole); return }
@@ -201,16 +230,153 @@ class TucAccessibilityService : AccessibilityService() {
         if (TourIntent.asksForTour(said)) { screenTour(said, spoken); return }
         if (com.tuc6.core.agent.TucBrain.wantsCloserLook(said)) lastQuestion?.let { ask(it, spoken, closer = true); return }
         val pending = pendingGoal
-        // Flashlight, volume, alarm, "tawagan si Mama", "buksan ang YouTube": done at once, no AI.
-        if (pending == null && agentCancel == null && lesson == null) QuickCommand.parse(said)?.let { quick(it, said, spoken); return }
+        // Scroll, flashlight, volume, alarm, "tawagan si Mama", "buksan ang YouTube": done at once, no AI.
+        QuickCommand.parse(said, motionNow)?.let { if (pending == null || aside(it) || it is QuickCommand.Scroll || it is QuickCommand.Global) { quick(it, said, spoken); return } }
         val mode = if (inApp) Router.inApp(said, ::onPhone) else Router.route(said)
+        if (tuc.settings.brainReady && (pending != null && mode != Router.Mode.POINT || Mind.worthAsking(said, mode, now()))) think(said, spoken, mode)
+        else follow(said, spoken, mode)
+    }
+
+    /** What the words alone suggest, when nobody could be asked what they mean. [added]: they are in the chat already. */
+    private fun follow(said: String, spoken: Boolean, mode: Router.Mode, added: Boolean = false) {
+        val pending = pendingGoal
         when {
-            pending != null && mode == Router.Mode.DO -> runAgent(pending, spoken, answer = said)
-            mode == Router.Mode.DO -> runAgent(said, spoken)
-            mode == Router.Mode.CHAT -> tuc.jarvis.chat(said, spoken)
+            pending != null && mode == Router.Mode.DO -> runAgent(pending, spoken, answer = said, addUser = !added)
+            mode == Router.Mode.DO -> runAgent(said, spoken, addUser = !added)
+            mode == Router.Mode.CHAT -> tuc.jarvis.chat(said, spoken, addUser = !added)
             mode == Router.Mode.TEACH -> teach(said.replace(TEACH_PREFIX, "").trim().ifBlank { said })
-            else -> ask(said, spoken)
+            else -> ask(said, spoken, addUser = !added)
         }
+    }
+
+    /**
+     * Asks a quick model what is wanted, telling it what is going on and what was said before
+     * ([Mind]): the difference between hearing words and understanding them. When it does not answer
+     * in time, the words alone decide.
+     */
+    private fun think(said: String, spoken: Boolean, mode: Router.Mode) {
+        val now = now()
+        val whispered = Softly.now
+        val working = agentCancel != null || scroller.motion != null
+        chat.add(ChatLog.Who.USER, said)
+        if (!working) { job?.cancel(); chat.state = ChatLog.State.THINKING; status("${tuc.settings.wakeName.uppercase()} ▸ THINKING", said) }
+        val mine = scope.launch {
+            val asking = scope.async(Dispatchers.IO) {
+                runCatching { tuc.brain().understand(said, now, Names.now().apps, if (whispered) Sound.How.WHISPER else Sound.How.VOICE) }.getOrNull()
+            }
+            val wish = withTimeoutOrNull(MIND_MS) { asking.await() }
+            if (!isActive) return@launch
+            rest()
+            when (wish) {
+                null -> follow(said, spoken, mode, added = true)
+                is Mind.Wish.Do -> { pendingGoal = null; quick(wish.orders, said, spoken, addUser = false, words = wish.words) }
+                is Mind.Wish.Work -> runAgent(wish.goal, spoken, addUser = false)
+                is Mind.Wish.Show -> ask("show me ${wish.thing}", spoken, addUser = false)
+                is Mind.Wish.See -> ask(said, spoken, addUser = false)
+                is Mind.Wish.Read -> readScreen(said, wish.whole, addUser = false)
+                is Mind.Wish.Talk -> tuc.jarvis.chat(said, spoken, addUser = false)
+                is Mind.Wish.Ask -> { chat.add(ChatLog.Who.TUC, wish.question); status("${tuc.settings.wakeName.uppercase()} ▸ ?", wish.question); if (aloud(spoken)) voice.say(wish.question) { reader.unhold(); scroller.unhold() } }
+                Mind.Wish.Stop -> halted(said, spoken, addUser = false)
+            }
+        }
+        if (!working) job = mine
+    }
+
+    /** What is going on, for understanding few words. */
+    private fun now() = Now(
+        doing(), ScreenEyes.frontApp(this).takeIf { it != packageName }.orEmpty(), chat.history(4),
+        asked = pendingGoal?.let { g -> "$g → ${chat.messages.lastOrNull { it.who == ChatLog.Who.TUC && it.text.startsWith("?") }?.text?.removePrefix("?")?.trim().orEmpty().substringBefore("\n")}" }.orEmpty(),
+    )
+
+    // ---- what is going on, and ending it -------------------------------------------------------------
+
+    /** What TUC is doing now, in words ("scrolling down"); "" for nothing. Also told to whoever has to understand the next words. */
+    internal fun doing(): String = when {
+        scroller.motion != null -> scroller.motion!!.doing()
+        agentCancel != null -> "carrying out the order \"${agentGoal.take(120)}\""
+        ::voice.isInitialized && reader.running || tuc.jarvis.talking -> "reading aloud"
+        ::voice.isInitialized && player.running -> "pointing at things one by one"
+        lesson != null -> "giving a lesson"
+        job?.isActive == true -> "working on what was asked"
+        else -> ""
+    }
+
+    /** This does not touch what is on the screen, so whatever TUC is doing there goes on. */
+    private fun aside(c: QuickCommand) = when (c) {
+        is QuickCommand.Torch, is QuickCommand.Volume, is QuickCommand.Media, is QuickCommand.Brightness, is QuickCommand.Switch, QuickCommand.Battery,
+        QuickCommand.Time, QuickCommand.Date, is QuickCommand.Notifications -> true
+        else -> false
+    }
+
+    /**
+     * Ends everything TUC is doing on the screen or saying, at once and whatever it is. Returns what
+     * that was, or "" when there was nothing: only then may anyone say it has stopped.
+     */
+    internal fun stopAll(): String {
+        val was = doing()
+        lastMotion = scroller.stop()?.also { motionAt = android.os.SystemClock.elapsedRealtime() } ?: lastMotion
+        job?.cancel(); job = null
+        pendingGoal = null
+        hush()
+        tuc.jarvis.quiet()
+        reader.stop()
+        player.stop()
+        val lessonOn = lesson != null
+        lesson = null
+        val c = agentCancel
+        agentCancel = null
+        c?.set(true)
+        workMsg?.let { if (it.text.startsWith("⟳")) it.text = "Stopped." }
+        workMsg = null
+        agentBar.dismiss() // an open question is a no
+        if (live != null) live?.bar()
+        marks.stopScan()
+        if (c != null || lessonOn) marks.clear()
+        rest()
+        if (c != null) chat.add(ChatLog.Who.SYSTEM, "AGENT ▸ STOPPED BY YOU")
+        if (was.isNotBlank()) live?.orderEnded("The user stopped it.")
+        return was
+    }
+
+    /** The state to show while nothing new happens. */
+    private fun rest() {
+        chat.state = when {
+            live != null -> ChatLog.State.LIVE
+            agentCancel != null || scroller.motion != null -> ChatLog.State.ACTING
+            else -> ChatLog.State.IDLE
+        }
+    }
+
+    /** "Stop": ends it, waits until it really is over, and only then says so. */
+    private fun halted(said: String, spoken: Boolean, addUser: Boolean = true) {
+        if (addUser) chat.add(ChatLog.Who.USER, said)
+        val was = stopAll()
+        scope.launch {
+            withTimeoutOrNull(3000) { while (scroller.moving) delay(30) }
+            if (was.isBlank()) withContext(Dispatchers.IO) { runCatching { quickHands.run(QuickCommand.Media(QuickCommand.MediaKey.PAUSE)) } }
+            val text = if (was.isBlank()) "I was not doing anything. Music is paused, if any was playing." else "Stopped $was."
+            chat.add(ChatLog.Who.TUC, text)
+            status("${tuc.settings.wakeName.uppercase()} ▸ STOPPED", text)
+            if (aloud(spoken)) voice.say(if (was.isBlank()) "Nothing is running." else "Stopped.")
+        }
+    }
+
+    /** A yes-or-no question is waiting, on the strip or in the chat. */
+    private val questionOpen: Boolean get() = agentBar.asking || chat.messages.lastOrNull { it.who == ChatLog.Who.TUC }?.question != null
+    internal fun answerOpen(yes: Boolean): Boolean {
+        if (agentBar.asking) { agentBar.answer(yes); return true }
+        val m = chat.messages.lastOrNull { it.who == ChatLog.Who.TUC && it.question != null } ?: return false
+        chat.answer(m, yes)
+        return true
+    }
+
+    /** Something new begins on the screen: whatever went on there is over, without a word about it. */
+    private fun clearTheWay() {
+        lastMotion = scroller.stop()?.also { motionAt = android.os.SystemClock.elapsedRealtime() } ?: lastMotion
+        job?.cancel()
+        agentCancel?.let { it.set(true); agentCancel = null; agentBar.dismiss(); marks.clear() }
+        workMsg?.let { if (it.text.startsWith("⟳")) it.text = "Stopped for a new order." }
+        workMsg = null
     }
 
     /** "Saan ang X" typed in the app points only when X is on this phone (an app or a setting). */
@@ -236,12 +402,12 @@ class TucAccessibilityService : AccessibilityService() {
      * [spoken]: the question came by voice, so the answer is read aloud too. A plain "show me X" that
      * the phone finds by name is answered at once, without the AI; [closer]: the AI looks all the same.
      */
-    fun ask(question: String, spoken: Boolean = false, closer: Boolean = false) {
-        job?.cancel()
+    fun ask(question: String, spoken: Boolean = false, closer: Boolean = false, addUser: Boolean = true) {
+        clearTheWay()
         marks.clear() // the arrows of the last question
         lastQuestion = question
-        chat.add(ChatLog.Who.USER, question)
-        val reply = chat.add(ChatLog.Who.TUC, "⟳ Looking at the screen…")
+        if (addUser) chat.add(ChatLog.Who.USER, question)
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Looking at the screen…").also { workMsg = it }
         chat.close()
         job = scope.launch {
             chat.state = ChatLog.State.THINKING
@@ -321,11 +487,11 @@ class TucAccessibilityService : AccessibilityService() {
     private var lineJob: Job? = null
 
     /** "Basahin mo ito": the text of the app in front, from its first line; [whole]: scrolling down to the end. */
-    fun readScreen(said: String, whole: Boolean) {
-        job?.cancel()
+    fun readScreen(said: String, whole: Boolean, addUser: Boolean = true) {
+        clearTheWay()
         player.stop(silent = true); reader.stop(silent = true); marks.clear()
-        chat.add(ChatLog.Who.USER, said)
-        val reply = chat.add(ChatLog.Who.TUC, "⟳ Reading the screen…")
+        if (addUser) chat.add(ChatLog.Who.USER, said)
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Reading the screen…").also { workMsg = it }
         chat.close()
         job = scope.launch {
             chat.state = ChatLog.State.THINKING
@@ -417,10 +583,10 @@ class TucAccessibilityService : AccessibilityService() {
 
     /** "Isa-isahin mo ang mga app dito": the AI lists what is on the screen, TUC points at each in turn. */
     private fun screenTour(question: String, spoken: Boolean) {
-        job?.cancel()
+        clearTheWay()
         player.stop(silent = true)
         chat.add(ChatLog.Who.USER, question)
-        val reply = chat.add(ChatLog.Who.TUC, "⟳ Going through the screen…")
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Going through the screen…").also { workMsg = it }
         chat.close()
         job = scope.launch {
             chat.state = ChatLog.State.THINKING
@@ -496,7 +662,7 @@ class TucAccessibilityService : AccessibilityService() {
             voice, ear,
             onPartial = { status(if (chat.whisper) "TUC ▸ LISTENING ▸ WHISPER" else "TUC ▸ LISTENING", "… $it") },
             // Nothing said after the name (or it woke by mistake): no alarm, just say so quietly.
-            onNothing = { status("TUC ▸ READY", "$it Call again: \"${tuc.settings.wakeName}\"."); reader.unhold(); tuc.jarvis.unhold() },
+            onNothing = { status("TUC ▸ READY", "$it Call again: \"${tuc.settings.wakeName}\"."); reader.unhold(); scroller.unhold(); tuc.jarvis.unhold(); rest() },
         ) { route(it, spoken = true, inApp = inApp) }
     }
 
@@ -507,18 +673,19 @@ class TucAccessibilityService : AccessibilityService() {
 
     /** The name was caught mid-sentence: light up at once, while the rest of the sentence is heard. */
     fun onWakeHeard() {
+        scroller.hold()
         if (agentCancel == null) chat.state = ChatLog.State.LISTENING
         status("${tuc.settings.wakeName.uppercase()} ▸ LISTENING", "…")
     }
 
     /** It was not the name after all. */
-    fun onWakeLost() { if (chat.state == ChatLog.State.LISTENING && agentCancel == null) chat.state = ChatLog.State.IDLE }
+    fun onWakeLost() { scroller.unhold(); if (chat.state == ChatLog.State.LISTENING && agentCancel == null) chat.state = ChatLog.State.IDLE }
 
     /** The wake word was heard. [command] is what followed it; blank means "listen for it now". */
     fun onWake(command: String) {
-        reader.hold(); tuc.jarvis.hold() // called while TUC talks or reads: stop talking and listen
+        reader.hold(); scroller.hold(); tuc.jarvis.hold() // called while TUC talks, reads or scrolls: hold still and listen
         if (command.isNotBlank()) { ear.resume(); route(Hearing.repair(command, Names.now()), spoken = true); return }
-        if (agentCancel != null) { stopAgent(); voice.say("Stopped."); ear.resume(); return } // the name alone while working = stop
+        if (agentCancel != null && !questionOpen) { halted("", spoken = true, addUser = false); ear.resume(); return } // the name alone while working = stop
         if (voice.speaking) voice.hush()
         chat.state = ChatLog.State.LISTENING
         status("${tuc.settings.wakeName.uppercase()} ▸ LISTENING", "Yes? What can I do?")
@@ -528,34 +695,96 @@ class TucAccessibilityService : AccessibilityService() {
 
     // ---- quick commands: done at once, no screenshot, no AI --------------------------------------
 
-    internal fun quick(cmd: QuickCommand, said: String, spoken: Boolean, addUser: Boolean = true) {
-        job?.cancel()
+    internal fun quick(cmd: QuickCommand, said: String, spoken: Boolean, addUser: Boolean = true) = quick(listOf(cmd), said, spoken, addUser, listOf(said))
+
+    /** One order or several, one after the other. [words]: each of them in plain words. */
+    internal fun quick(cmds: List<QuickCommand>, said: String, spoken: Boolean, addUser: Boolean = true, words: List<String> = emptyList()) {
+        if (cmds.singleOrNull() == QuickCommand.Stop) { halted(said, spoken, addUser); return }
         if (addUser) chat.add(ChatLog.Who.USER, said)
-        // Home, back, a screenshot... act on the app behind the chat, not on the chat itself.
-        if (cmd is QuickCommand.Global) chat.close()
+        val only = cmds.singleOrNull()
+        if (only is QuickCommand.Scroll && turned(only.motion, spoken)) return
+        val meanwhile = cmds.all(::aside) && doing().isNotBlank()
+        if (!meanwhile) clearTheWay()
+        // Home, back, a scroll, a screenshot... act on the app behind the chat, not on the chat itself.
+        if (cmds.any { it is QuickCommand.Global || it is QuickCommand.Scroll }) chat.close()
         val name = tuc.settings.wakeName.uppercase()
-        job = scope.launch {
-            chat.state = ChatLog.State.THINKING
-            afterLeaving()
-            val shot = cmd is QuickCommand.Global && cmd.action == QuickCommand.GlobalAction.SCREENSHOT
-            if (shot) { root.visibility = View.INVISIBLE; delay(250) } // not in the picture
-            val out = withContext(Dispatchers.IO) {
-                runCatching { quickHands.run(cmd) }.getOrElse { com.tuc6.app.agent.QuickHands.Outcome.Done("I could not do it: ${it.message}") }
+        val work: suspend CoroutineScope.() -> Unit = {
+            if (!meanwhile) { chat.state = ChatLog.State.THINKING; afterLeaving() }
+            val told = mutableListOf<String>()
+            val aloud = mutableListOf<String>()
+            var agent = ""
+            var ask: com.tuc6.app.agent.QuickHands.Outcome.Confirm? = null
+            for ((i, cmd) in cmds.withIndex()) {
+                if (cmd is QuickCommand.Scroll) {
+                    val say = scrolling(cmd.motion)
+                    told += say.ifBlank { "Scrolled ${cmd.motion.direction.name.lowercase()}." }; aloud += say
+                    continue
+                }
+                val shot = cmd is QuickCommand.Global && cmd.action == QuickCommand.GlobalAction.SCREENSHOT
+                if (shot) { root.visibility = View.INVISIBLE; delay(250) } // not in the picture
+                val out = withContext(Dispatchers.IO) {
+                    runCatching { quickHands.run(cmd) }.getOrElse { com.tuc6.app.agent.QuickHands.Outcome.Done("I could not do it: ${it.message}") }
+                }
+                if (shot) { delay(700); root.visibility = View.VISIBLE }
+                when (out) {
+                    is com.tuc6.app.agent.QuickHands.Outcome.Done -> { told += out.say; aloud += out.say }
+                    is com.tuc6.app.agent.QuickHands.Outcome.Agent -> agent = listOf(agent, words.getOrNull(i) ?: said).filter { it.isNotBlank() }.joinToString(", then ")
+                    is com.tuc6.app.agent.QuickHands.Outcome.Confirm -> ask = out
+                }
+                // What it opened must be there before the next thing is done to it.
+                if (i < cmds.lastIndex && !aside(cmd)) delay(1200)
             }
-            if (shot) { delay(700); root.visibility = View.VISIBLE }
-            chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
-            when (out) {
-                is com.tuc6.app.agent.QuickHands.Outcome.Done -> quickDone(name, out.say, spoken)
-                is com.tuc6.app.agent.QuickHands.Outcome.Agent -> runAgent(said, spoken, addUser = false)
-                is com.tuc6.app.agent.QuickHands.Outcome.Confirm -> {
-                    if (spoken) voice.say(out.question)
-                    confirm(out.question) { yes ->
-                        if (!yes) { quickDone(name, "OK, I did not do it.", spoken); return@confirm }
-                        scope.launch { quickDone(name, withContext(Dispatchers.IO) { runCatching { out.go() }.getOrElse { "I could not do it: ${it.message}" } }, spoken) }
-                    }
+            if (!meanwhile) rest()
+            if (told.isNotEmpty()) quickDone(name, told.joinToString(" "), spoken, aloud.filter { it.isNotBlank() }.joinToString(" "))
+            ask?.let { q ->
+                if (spoken) voice.say(q.question)
+                confirm(q.question) { yes ->
+                    if (!yes) { quickDone(name, "OK, I did not do it.", spoken); return@confirm }
+                    scope.launch { quickDone(name, withContext(Dispatchers.IO) { runCatching { q.go() }.getOrElse { "I could not do it: ${it.message}" } }, spoken) }
                 }
             }
+            if (agent.isNotBlank()) runAgent(agent, spoken, addUser = false)
         }
+        if (meanwhile) scope.launch(block = work) else job = scope.launch(block = work)
+    }
+
+    /** "Pataas naman", "bilisan" while it scrolls by itself: it turns round, or goes faster, and goes on. */
+    private fun turned(m: Motion, spoken: Boolean): Boolean {
+        val now = scroller.motion ?: return false
+        if (now.far != Motion.Far.KEEP || m.far != Motion.Far.KEEP || m.until.isNotBlank() || now.until.isNotBlank() || !scroller.turn(m)) return false
+        chat.add(ChatLog.Who.TUC, "⚡ Now ${m.doing()}.")
+        if (live?.orderEnded("Now ${m.doing()}.") != true && live == null) showScrolling(m)
+        rest()
+        return true
+    }
+
+    private fun showScrolling(m: Motion) {
+        agentBar.show(stayOn = true)
+        agentBar.step("${tuc.settings.wakeName.uppercase()} ▸ SCROLLING ${m.direction.name}", (if (m.until.isNotBlank()) "Looking for ${m.until}. " else "") + "Say \"stop\", or touch the screen.")
+    }
+
+    /** Scrolls, and returns what there is to say about it: "" when the page itself shows it. */
+    private suspend fun scrolling(m: Motion): String {
+        val long = m.far == Motion.Far.KEEP || m.far == Motion.Far.END || m.times > 2
+        chat.state = ChatLog.State.ACTING
+        if (long && live == null) showScrolling(m) else if (live == null) status("${tuc.settings.wakeName.uppercase()} ▸ SCROLL ${m.direction.name}", m.doing().replaceFirstChar { it.uppercase() })
+        lastMotion = m
+        val end = try {
+            withContext(Dispatchers.IO) { scroller.go(m) { what -> onScreenNow(what) } }
+        } finally {
+            motionAt = android.os.SystemClock.elapsedRealtime()
+            if (long && live == null && agentCancel == null && !reader.running) agentBar.dismiss()
+        }
+        if (end is com.tuc6.app.agent.Scroller.Ended.Found) showScreen(listOf(end.mark))
+        // Stopped by the user or replaced by a new order: whoever did that has said so.
+        return if (end == com.tuc6.app.agent.Scroller.Ended.Stopped) "" else com.tuc6.app.agent.Scroller.tell(m, end)
+    }
+
+    /** [what], found by its name on the screen as it is now. In screen pixels. */
+    private fun onScreenNow(what: String): PlacedMark? {
+        val (nodes, pkg) = ScreenEyes.elements(this)
+        val m = resources.displayMetrics
+        return tuc.brain().quickPoint("show me $what", Frame(FrameSource.SCREEN, m.widthPixels, m.heightPixels, null, nodes, pkg))?.marks?.firstOrNull()
     }
 
     /** A yes/no question: in the chat when it is open, else on the HUD strip over the app. */
@@ -565,23 +794,27 @@ class TucAccessibilityService : AccessibilityService() {
         agentBar.ask("⚠ CONFIRM", question) { yes -> agentBar.dismiss(); onAnswer(yes) }
     }
 
-    private fun quickDone(name: String, say: String, spoken: Boolean) {
+    /** [aloud]: what of it is worth saying; a page that moved speaks for itself. */
+    private fun quickDone(name: String, say: String, spoken: Boolean, aloud: String = say) {
         chat.add(ChatLog.Who.TUC, "⚡ $say")
-        if (live?.orderEnded(say) == true) return
+        fun on() { reader.unhold(); scroller.unhold() } // what was held to listen goes on
+        if (live?.orderEnded(say) == true) { on(); return }
         status("$name ▸ ⚡ DONE", say)
-        if (reader.running) voice.say(say) { reader.unhold() } else if (aloud(spoken)) voice.say(say)
+        if (aloud.isNotBlank() && (reader.running || aloud(spoken))) voice.say(aloud) { on() } else on()
     }
 
     // ---- the agent: does what you order --------------------------------------------------------------
 
     /** [answer]: the user's reply to the question the agent stopped on. */
     fun runAgent(goal: String, spoken: Boolean, answer: String? = null, addUser: Boolean = true) {
-        job?.cancel(); agentCancel?.set(true)
+        val earlier = chat.history(3)
+        clearTheWay()
         reader.stop(silent = true)
         pendingGoal = null
+        agentGoal = goal
         lesson = null; marks.clear()
         if (addUser) chat.add(ChatLog.Who.USER, answer ?: goal)
-        val reply = chat.add(ChatLog.Who.TUC, "⟳ Working…")
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Working…").also { workMsg = it }
         chat.close()
         val cancel = AtomicBoolean(false).also { agentCancel = it }
         val name = tuc.settings.wakeName.uppercase()
@@ -593,10 +826,10 @@ class TucAccessibilityService : AccessibilityService() {
         val hands = AgentHands(cancel, spoken)
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { AgentLoop(tuc.client(), hands, tuc.settings.language, tuc.settings.agentMaxSteps).run(fullGoal) { cancel.get() } }
+                runCatching { AgentLoop(tuc.client(), hands, tuc.settings.language, tuc.settings.agentMaxSteps).run(fullGoal, earlier) { cancel.get() } }
                     .getOrElse { AgentResult(false, LlmErrors.friendly(it, tuc.settings.brain.model), 0) }
             }
-            if (cancel.get() && agentCancel !== cancel) return@launch // stopped or replaced: already reported
+            if (agentCancel !== cancel) return@launch // stopped or replaced: already reported
             agentCancel = null
             finishAgent(goal, result, reply, spoken)
             val at = result.pointAt
@@ -620,19 +853,11 @@ class TucAccessibilityService : AccessibilityService() {
 
     fun hush() { if (::voice.isInitialized) voice.hush() }
 
+    /** The STOP button: ends what is being done; with nothing to end, it ends Live. */
     fun stopAgent() {
-        hush()
-        if (reader.running) { reader.stop(); return }
-        if (player.running) { player.stop(); return }
-        val c = agentCancel ?: run { if (live != null) toggleLive(); return }
-        c.set(true)
-        agentCancel = null
-        agentBar.dismiss()
-        marks.clear()
-        chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
-        chat.add(ChatLog.Who.SYSTEM, "AGENT ▸ STOPPED BY YOU")
-        if (live?.orderEnded("The user stopped it.") == true) return
-        status("AGENT ▸ STOPPED", "Stopped.")
+        val was = stopAll()
+        if (was.isBlank()) { if (live != null) toggleLive(); return }
+        status("TUC ▸ STOPPED", "Stopped $was.")
     }
 
     /** The agent's eyes and hands on this phone. Called from the agent's background thread. */
@@ -648,7 +873,19 @@ class TucAccessibilityService : AccessibilityService() {
 
         override fun look(): Frame = runBlocking(Dispatchers.Main) {
             agentBar.hideForAWhile(true)
-            try { capture(hide = true, live = false).also { cap = it; last = it }.frame } finally { agentBar.hideForAWhile(false) }
+            try { capture(hide = true, live = false).also { cap = it; last = it }.frame }
+            catch (e: IllegalStateException) { blind()?.also { cap = it }?.frame ?: throw e }
+            finally { agentBar.hideForAWhile(false) }
+        }
+
+        /** The phone allows no picture of this app (a bank, a private tab): the names on the screen, when there are enough. */
+        private fun blind(): Captured? {
+            val m = resources.displayMetrics
+            val (fw, fh) = ImageBudget.sizeFor(tuc.settings.brain.kind, m.widthPixels, m.heightPixels, false, false)
+            val k = fw / m.widthPixels.toFloat()
+            val (nodes, pkg) = ScreenEyes.elements(this@TucAccessibilityService)
+            val f = Frame(FrameSource.SCREEN, fw, fh, null, nodes.map { it.copy(bounds = it.bounds.scale(k)) }, pkg)
+            return if (com.tuc6.core.agent.TextOnly.enough(f)) Captured(f, k, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)) else null
         }
 
         /** The accessibility tree only, scaled like the last look: no screenshot, no flicker, a few ms. */
@@ -661,7 +898,7 @@ class TucAccessibilityService : AccessibilityService() {
         override fun perform(action: AgentAction, frame: Frame): String {
             val c = cap ?: error("no screen yet")
             target(action, frame)?.let { r -> onMain { show(listOf(PlacedMark(MarkShape.ARROW, r, doing.take(40), Certainty.CONFIRMED)), c) }; Thread.sleep(260) }
-            if (cancel.get()) return "stopped"
+            if (cancel.get()) return "FAILED: the user stopped it"
             onMain { agentBar.hideForAWhile(true); marks.clear() }
             val before = Settle.signature(ScreenEyes.elements(this@TucAccessibilityService).first)
             try {
@@ -724,9 +961,9 @@ class TucAccessibilityService : AccessibilityService() {
     // ---- lessons (TutorialOverlay): steps that complete themselves --------------------------
 
     fun teach(goal: String) {
-        job?.cancel()
+        clearTheWay()
         chat.add(ChatLog.Who.USER, "Teach me: $goal")
-        val reply = chat.add(ChatLog.Who.TUC, "⟳ Making a lesson…")
+        val reply = chat.add(ChatLog.Who.TUC, "⟳ Making a lesson…").also { workMsg = it }
         chat.close()
         job = scope.launch {
             chat.state = ChatLog.State.THINKING
@@ -819,7 +1056,7 @@ class TucAccessibilityService : AccessibilityService() {
 
     val living: Boolean get() = live != null
     /** An order is being carried out, or its question waits for a yes. */
-    internal val busy: Boolean get() = agentCancel != null || agentBar.asking
+    internal val busy: Boolean get() = agentCancel != null || scroller.motion != null || agentBar.asking
 
     fun toggleLive() {
         if (live != null) { stopLive(); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ OFF"); return }
@@ -1053,7 +1290,10 @@ class TucAccessibilityService : AccessibilityService() {
         private val REPLIES = listOf("Yes?", "Yes, sir?", "Go ahead.")
 
         private val SKIP = setOf("next", "susunod", "laktaw", "skip", "sunod")
-        private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na")
+        /** How long the quick model may take to understand an order; then the words alone decide. */
+        private const val MIND_MS = 4_500L
+        /** How long after a scroll "pa" and "pataas naman" are about it. */
+        private const val FRESH_MS = 90_000L
         private val TEACH_PREFIX = Regex("^(turuan mo ako|turuan mo ko|turuan ako|teach me|ituro mo sa akin kung paano|ituro mo kung paano|ipakita mo kung paano|show me how)\\s*(kung paano |paano |how to |to |mag-?)?", RegexOption.IGNORE_CASE)
         /** How long the chat screen takes to step aside for the app behind it. */
         private const val LEAVE_MS = 650L

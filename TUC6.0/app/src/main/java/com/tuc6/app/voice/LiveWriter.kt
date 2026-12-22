@@ -43,7 +43,7 @@ internal class LiveWriter(private val ctx: Context, private val tape: Tape, priv
     private fun open() = synchronized(this) {
         if (dead) return@synchronized
         val s = ctx.tuc.settings
-        val hints = HearingHints(if (s.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), names.apps.take(70) + Hearing.SETTINGS + Hearing.WORDS)
+        val hints = HearingHints(if (s.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), Hearing.vocabulary(names.apps))
         line = LiveLine(GeminiSetup.server, s.brain.apiKey, LiveWire.write(model, hints, ladder.level), ::got, ::ended)
     }
 

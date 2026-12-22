@@ -23,6 +23,7 @@ import com.tuc6.app.agent.PowerSetup
 import com.tuc6.app.agent.Privileged
 import com.tuc6.app.agent.RootShell
 import com.tuc6.app.agent.ShizukuShell
+import com.tuc6.app.wake.VoiceTeacher
 import com.tuc6.app.wake.WakeService
 import com.tuc6.app.camera.CameraActivity
 import com.tuc6.app.overlay.Glyph
@@ -70,6 +71,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var picoKey: EditText
     private lateinit var shizukuState: TextView
     private lateinit var wakeState: TextView
+    private lateinit var teachButton: HudButton
+    private lateinit var forgetButton: HudButton
+    private lateinit var teachState: TextView
+    private var teachNote = ""
+    private val teacher by lazy { VoiceTeacher(this, ::lesson) }
     /** How the last order was heard, and how fast. */
     private lateinit var earsState: TextView
     private lateinit var sayReply: CheckBox
@@ -117,7 +123,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() { super.onResume(); voice.refresh(); window.decorView.post(ticker) }
     override fun onPause() { super.onPause(); window.decorView.removeCallbacks(ticker); save() }
-    override fun onStop() { link.onLeave(); super.onStop() }
+    override fun onStop() { link.onLeave(); if (teacher.running) { teacher.cancel(); teachNote = "" }; super.onStop() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) link.onFocus() }
 
     private fun onGoogle(st: GoogleLink.Status) {
@@ -196,6 +202,14 @@ class MainActivity : AppCompatActivity() {
             ear == null -> if (mic) "⟳ Starting to listen…" else "⚠ The microphone is not allowed yet: tap Turn off, then Turn on, and allow it."
             err.isNotBlank() -> "⚠ $err\nEar: ${ear.engine}" + levelLine(ear.level, ear.whisper) + heardLine(ear.lastHeard, ear.heardAt)
             else -> "✓ Listening with ${ear.engine}. Say: \"${s.wakeName}\"" + levelLine(ear.level, ear.whisper) + heardLine(ear.lastHeard, ear.heardAt)
+        }
+        val learned = s.learned
+        teachButton.text = if (teacher.running) "Cancel" else if (learned == null) "Teach it how I say the name" else "Teach it again"
+        teachButton.glyph = if (teacher.running) Glyph.CROSS else Glyph.PERSON
+        forgetButton.visibility = if (learned == null || teacher.running) View.GONE else View.VISIBLE
+        teachState.text = teachNote.ifBlank {
+            if (learned == null) "If it does not hear you well, do this once, about 30 seconds: say \"${s.wakeName}\" 3 times as you always do, then whisper it 3 times. TUC learns your accent on the phone itself; the recordings are not kept or sent."
+            else "✓ It knows how you say \"${s.wakeName}\": ${learned.spoken.size} ways aloud, ${learned.whispered.size} whispered. If it now wakes up by mistake, tap Forget."
         }
         for ((level, b) in sensitivityButtons) {
             val chosen = level == s.wakeSensitivity
@@ -362,6 +376,10 @@ class MainActivity : AppCompatActivity() {
             tick(c, "Hear me when I whisper", s.hearWhispers) { s.hearWhispers = it; refreshStates() }
             tick(c, "Answer softly when I whisper", s.answerSoftly) { s.answerSoftly = it }
             c.addView(note("Whisper \"${s.wakeName}\" and your order from about an arm's length or closer, in a quiet place. The mic level on this card moves and shows WHISPER while you do. With a fan or a TV on, hold the phone nearer to your mouth. When others whisper beside the phone it may wake by mistake; Low, or this switch off, stops that."))
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "TEACH IT YOUR VOICE"; setPadding(0, dp(10), 0, 0) })
+            teachButton = hudButton("Teach it how I say the name", Glyph.PERSON) { teachVoice() }.also { c.addView(it) }
+            forgetButton = hudButton("Forget what it learned", Glyph.CROSS, solid = false) { s.learned = null; teachNote = ""; refreshStates() }.also { c.addView(it) }
+            teachState = note("").also { c.addView(it) }
             sayReply = HudKit.check(CheckBox(this)).apply {
                 text = "Answer out loud (\"Yes?\") instead of the chime (slower)"
                 isChecked = s.wakeSayReply; setTextColor(Hud.TEXT)
@@ -553,6 +571,25 @@ class MainActivity : AppCompatActivity() {
         if (level < 0f) return ""
         val bars = kotlin.math.round(level * 10).toInt().coerceIn(0, 10)
         return "\nMic level: " + "▮".repeat(bars) + "▯".repeat(10 - bars) + if (whisper) " WHISPER" else ""
+    }
+
+    /** "Teach Jarvis your voice": prompts on this card, one take after the other. */
+    private fun teachVoice() {
+        if (teacher.running) { teacher.cancel(); teachNote = ""; refreshStates(); return }
+        s.wakeName = wakeName.text.toString().ifBlank { "Jarvis" }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4); return }
+        teacher.start()
+        refreshStates()
+    }
+
+    private fun lesson(step: VoiceTeacher.Step) {
+        teachNote = when (step) {
+            is VoiceTeacher.Step.Say -> (if (step.note.isBlank()) "" else step.note + "\n") + "${step.n} of ${step.of} ▸ After the chime, ${if (step.whisper) "WHISPER" else "say"}: \"${s.wakeName}\""
+            VoiceTeacher.Step.Learning -> "⟳ Learning how you say it…"
+            is VoiceTeacher.Step.Done -> if (step.spellings == 0) "✓ Done. It already knew how you say it, so nothing had to change." else ""
+            is VoiceTeacher.Step.Failed -> "⚠ ${step.why}"
+        }
+        refreshStates()
     }
 
     private fun toggleWake() {

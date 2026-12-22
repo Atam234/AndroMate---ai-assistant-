@@ -77,9 +77,13 @@ class TucBrain(
         return Answer("", listOf(PlacedMark(MarkShape.ARROW, e.bounds, e.text, Certainty.CONFIRMED, elementId = e.id)), quick = true)
     }
 
-    /** What the person said in [wav], in their own words; "" when nobody spoke. [apps]: names it may hear. */
-    fun hear(wav: ByteArray, apps: List<String>, how: Sound.How = Sound.How.VOICE): String =
-        said(ears.ask(VisionRequest("", Prompts.hear(apps, how), null, 0, 0, Thinking.MINIMAL, wav))).replace(Regex("\\s+"), " ")
+    /** What the person said in [wav], in their own words; "" when nobody spoke. [apps]: names it may hear; [doing]: what TUC does meanwhile. */
+    fun hear(wav: ByteArray, apps: List<String>, how: Sound.How = Sound.How.VOICE, doing: String = ""): String =
+        said(ears.ask(VisionRequest("", Prompts.hear(apps, how, doing), null, 0, 0, Thinking.MINIMAL, wav))).replace(Regex("\\s+"), " ")
+
+    /** What [said] wants, given what is going on ([Mind]); null when the model's reply makes no sense. */
+    fun understand(said: String, now: Now, apps: List<String>, how: Sound.How = Sound.How.VOICE): Mind.Wish? =
+        Mind.parse(talker.ask(VisionRequest("", Mind.prompt(said, now, apps, how == Sound.How.WHISPER), null, 0, 0, Thinking.MINIMAL)), said)?.let { Mind.check(it, said) }
 
     /** All the text in the picture, for reading aloud; "" when there is none. */
     fun copyText(frame: Frame): String =

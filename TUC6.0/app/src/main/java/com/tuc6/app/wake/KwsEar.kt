@@ -39,6 +39,10 @@ class KwsEar(
     private val onName: (Tape?) -> Unit,
     /** Asked at that moment, on the listening thread: record what follows? */
     private val keepOpen: () -> Boolean = { false },
+    /** Asked all the time: is TUC doing something that a plain "stop" should end? */
+    private val stoppable: () -> Boolean = { false },
+    /** "Stop" was said, without the name. */
+    private val onStop: () -> Unit = {},
     private val onBroken: (String) -> Unit,
 ) {
     /** How far your voice rises above the room right now, 0..1. */
@@ -68,14 +72,14 @@ class KwsEar(
     }
 
     /** Starts listening (loading the model first if needed). Call on the main thread. */
-    fun start(name: String, sensitivity: WakeSensitivity, whispers: Boolean) {
+    fun start(name: String, sensitivity: WakeSensitivity, whispers: Boolean, learned: Learned? = null) {
         if (running) return
         if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             lastError = "no microphone permission"; return
         }
         go = true
         val mine = ++generation
-        worker = Thread({ synchronized(lock) { run(name, sensitivity, whispers, mine) } }, "tuc-wake").apply { isDaemon = true; start() }
+        worker = Thread({ synchronized(lock) { run(name, sensitivity, whispers, learned, mine) } }, "tuc-wake").apply { isDaemon = true; start() }
     }
 
     /** Lets go of the microphone. Returns at once; the thread ends within one 100 ms read. */
@@ -89,7 +93,7 @@ class KwsEar(
 
     private fun current(mine: Int) = go && generation == mine
 
-    private fun run(name: String, sensitivity: WakeSensitivity, whispers: Boolean, mine: Int) {
+    private fun run(name: String, sensitivity: WakeSensitivity, whispers: Boolean, learned: Learned?, mine: Int) {
         if (!current(mine)) return
         val spot = try { spotterFor(sensitivity) } catch (t: Throwable) {
             // Also catches UnsatisfiedLinkError on a phone the native library does not support.
@@ -100,7 +104,10 @@ class KwsEar(
             main.post { onBroken(why) }
             return
         }
-        val lines = keywordsFor(name)
+        val known = keywordsFor(name)
+        // The user's own way to say it, on top of the usual spellings.
+        val own = learned?.spoken.orEmpty().map { "$it @${WakeWords.normalize(name).replace(' ', '_').ifEmpty { "JARVIS" }}" }
+        val lines = (listOf(known) + own).filter { it.isNotEmpty() }.joinToString("/")
         var stream = spot.createStream(lines)
         if (stream.ptr == 0L) {
             // The spotter refused the name's pieces: keep listening for "Jarvis" alone.
@@ -108,7 +115,7 @@ class KwsEar(
             stream = spot.createStream("")
         }
         // Turned down to Low, it woke by mistake: then the easily confused spellings of a whisper stay out.
-        val whispered = if (whispers && sensitivity != WakeSensitivity.LOW) WakeWords.whispered(name, vocab) else emptyList()
+        val whispered = if (whispers && sensitivity != WakeSensitivity.LOW) WakeWords.whispered(name, vocab) + learned?.whispered.orEmpty().map { "$it @${WakeWords.WHISPER}" } else emptyList()
         val ears = Ears(spot, stream, lines, (listOf(lines) + whispered).filter { it.isNotEmpty() }.joinToString("/").takeIf { whispered.isNotEmpty() })
         try {
             while (current(mine)) {
@@ -189,6 +196,18 @@ class KwsEar(
     private inner class Ears(private val spot: KeywordSpotter, private val stream: OnlineStream, private val spoken: String, private val whispered: String?) {
         val whispers: Boolean get() = whispered != null
         private var second: OnlineStream? = null
+        /** Listens for "stop" beside the name, while there is something to stop. */
+        private var third: OnlineStream? = null
+        private var stops = false
+
+        /** True when "stop" was in this piece. [now]: there is something to stop. */
+        fun stop(x: FloatArray, take: SecondLook.Take?, now: Boolean): Boolean {
+            if (!now) { if (stops) { third?.release(); third = null; stops = false }; return false }
+            // Starts over with each new voice, so that the word is never cut by the spotter's own restarts.
+            if (!stops || take != null) { third?.release(); third = spot.createStream(WakeWords.STOP_LINE).takeIf { it.ptr != 0L }; stops = true }
+            val s = third ?: return false
+            return spots(s, take?.sound ?: x) == WakeWords.STOP
+        }
 
         /** Hears one more piece, lifted already. True when the name was in it. */
         fun hear(x: FloatArray, take: SecondLook.Take?, look: SecondLook): Boolean {
@@ -224,7 +243,7 @@ class KwsEar(
 
         /** The second stream has done its work. */
         fun end() { second?.release(); second = null }
-        fun release() { end(); stream.release() }
+        fun release() { end(); third?.release(); third = null; stream.release() }
     }
 
     private fun hear(ears: Ears, rec: AudioRecord, mine: Int) {
@@ -256,6 +275,7 @@ class KwsEar(
                 val take = look.add(pcm, x, n)
                 level = level * 0.5f + (look.over / 30f).coerceIn(0f, 1f) * 0.5f
                 whisper = look.speaking && look.whispering()
+                if (ears.stop(x, take, stoppable())) main.post { onStop() }
                 if (!ears.hear(x, take, look)) continue
                 ears.end(); look.done()
                 if (now - heardAt <= REPEAT_MS) continue

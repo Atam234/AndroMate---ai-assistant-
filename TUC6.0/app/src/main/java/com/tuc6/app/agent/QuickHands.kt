@@ -18,6 +18,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import android.content.ComponentName
+import com.tuc6.app.tuc
 import com.tuc6.app.notify.TucNotifications
 import com.tuc6.core.agent.ShellCommands
 import com.tuc6.core.agent.ContactMatch
@@ -80,6 +81,9 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
         is QuickCommand.YouTube -> Outcome.Done(youtube(c.query))
         is QuickCommand.WebSearch -> Outcome.Done(webSearch(c.query))
         is QuickCommand.Navigate -> Outcome.Done(navigate(c.place))
+        // Only for a caller that cannot scroll or stop itself.
+        is QuickCommand.Scroll -> Outcome.Done(Scroller.tell(c.motion, ctx.tuc.scroller.go(c.motion)).ifBlank { "Scrolled ${c.motion.direction.name.lowercase()}." })
+        QuickCommand.Stop -> Outcome.Done(if (ctx.tuc.scroller.stop() == null) "Nothing is running." else "Stopped.")
         QuickCommand.Photo -> Outcome.Done(start(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Opened the camera."))
     }
 

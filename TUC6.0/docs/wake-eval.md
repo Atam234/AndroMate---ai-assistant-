@@ -102,6 +102,9 @@ Up to 7.1.0 nothing below -58 dB full scale counted as speech, and a whisper at 
 often heard and the order after it never was. In 60 pieces of 8 s with nobody speaking (still air, a fan that swings,
 clicks) no order was started and Live noticed nobody. All whispers were taken for whispers, and none of the voices.
 
+7.3.0 with its added spellings on the same scenes: whispers 33, 32, 25, 31 and 21 of 33 (in the order of the table), voice 32 and
+30; woken by mistake 2 times aloud and 8 times whispered, as before.
+
 What helped, and what did not:
 
 - Listening a second time from 0.6 s before each new voice found most of what the spotter's restarts had lost. Two streams side by
@@ -116,3 +119,34 @@ What this cannot tell: how well Gemini understands real Filipino whispers, what 
 own noise reduction leave of a whisper, and how much battery the second listening takes. A very soft whisper next to a fan is still
 often missed; people whispering near the phone can wake it. Low sensitivity, or the switch in card 4, turns the
 whispered spellings off.
+
+## A Filipino "Jarvis", and learning one voice
+
+Measured for 7.3.0 with `tools/kws-eval/teach.py`. Everything above was said the English way. Here the same three voices
+also say the name with a tapped *r* ("dʒaɾvis", "dʒaɾbis", "djaɾbis"), given to them as IPA. Each voice has a lesson of three
+takes for each way of saying it; the test uses other speeds and other rooms (voice 52 dB beside a fan, whisper 47 dB in quiet).
+
+| The name, heard | 7.2.0 | 7.3.0 | 7.3.0 after the lesson |
+|---|---|---|---|
+| voice, English *r* | 14 / 18 | 16 / 18 | 15 / 18 |
+| voice, Filipino *r* | 1 / 54 | 24 / 54 | 25 / 54 |
+| whisper, English *r* | 15 / 18 | 15 / 18 | 15 / 18 |
+| whisper, Filipino *r* | 18 / 54 | 32 / 54 | 35 / 54 |
+
+| Woken by mistake in 2.7 minutes of sound-alikes, per lesson | 7.2.0 | 7.3.0 | after the lesson |
+|---|---|---|---|
+| said aloud | 1.0 | 1.0 | 1.0 to 1.2 |
+| whispered | 3.0 | 3.0 | 3.3 to 3.7 |
+
+So up to 7.2.0 a name said the Filipino way was nearly always missed beside a fan. The gain comes from the eight spellings now
+built in. They were chosen on these same voices, so expect less from a voice it has never heard; the lesson is for that voice, and
+here it adds little because the built-in lines already hold what these voices teach. Each built-in line was tried alone first: "Javis"
+(6), "Javas" (13) and "job is" (2) set it off on sentences without the name and stayed out. Fewer than half of the calls beside a
+fan are heard even now.
+
+## Control words without the name
+
+`tools/kws-eval/control.py`, with boost 2.0 and threshold 0.05: "stop" was heard 36 to 37 of 45 times aloud and 36 of 45 whispered;
+"tigil" 4 to 8 of 27, "tama na" 2 to 4 of 18, "hinto" 0 to 3 of 18; "pataas" and "scroll up" 16 to 22 of 36; and "pababa" was taken for
+up 31 times. So only "stop" works without the name, and only while something runs. In 7 minutes of talk full of sound-alikes
+("shop", "top", "stopped") it was heard wrongly 10 times.

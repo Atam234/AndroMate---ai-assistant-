@@ -21,7 +21,14 @@ import com.tuc6.app.wake.WakeService
 import com.tuc6.core.agent.AgentEvent
 import com.tuc6.core.agent.AgentLoop
 import com.tuc6.core.agent.AgentResult
+import com.tuc6.app.agent.Scroller
+import com.tuc6.core.agent.Halt
+import com.tuc6.core.agent.Mind
+import com.tuc6.core.agent.Motion
+import com.tuc6.core.agent.Now
 import com.tuc6.core.agent.QuickCommand
+import com.tuc6.core.agent.YesNo
+import com.tuc6.core.hear.Sound
 import com.tuc6.core.agent.Router
 import com.tuc6.core.agent.Sentences
 import com.tuc6.core.agent.ShellCommands
@@ -36,8 +43,11 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -69,6 +79,17 @@ class Jarvis(private val app: TucApp) {
     /** The answer being read aloud, for its button. */
     fun reads(m: ChatLog.Msg) = readMsg === m
     val talking: Boolean get() = readMsg != null
+
+    /** What TUC is doing now, in words, wherever it does it; "" for nothing. */
+    fun doing(): String = TucAccessibilityService.instance?.doing() ?: when {
+        app.scroller.motion != null -> app.scroller.motion!!.doing()
+        agentCancel != null -> "carrying out an order"
+        talking -> "reading aloud"
+        else -> ""
+    }
+
+    /** No more talking, reading or answering. */
+    fun quiet() { talk++; reader.stop(); voice.hush() }
 
     /** The button under an answer: reads all of it, or stops. */
     fun readAloud(m: ChatLog.Msg) {
@@ -106,7 +127,7 @@ class Jarvis(private val app: TucApp) {
     private var talk = 0
 
     fun refreshVoice() { voice.refresh(); TucAccessibilityService.instance?.refreshVoice() }
-    private var agentCancel: AtomicBoolean? = null
+    @Volatile private var agentCancel: AtomicBoolean? = null
 
     // ---- hearing ---------------------------------------------------------------------------------------
 
@@ -130,6 +151,8 @@ class Jarvis(private val app: TucApp) {
             override fun onSpotted() { log.state = ChatLog.State.LISTENING }
             override fun onLost() { if (log.state == ChatLog.State.LISTENING) log.state = ChatLog.State.IDLE }
             override fun onHeard(command: String) = called(command)
+            override fun stoppable() = (agentCancel != null || app.scroller.motion != null) && !voice.speaking
+            override fun onStop() { if (doing().isNotBlank()) halted("stop", spoken = true) }
         }).also { ownEar = it }
         e.follow(s, listen = true)
     }
@@ -137,7 +160,7 @@ class Jarvis(private val app: TucApp) {
     private fun called(command: String) {
         hold()
         if (command.isNotBlank()) { ownEar?.resume(); send(Hearing.repair(command, Names.now()), spoken = true); return }
-        if (agentCancel != null) { stop(); voice.say("Stopped."); ownEar?.resume(); return }
+        if (agentCancel != null) { halted("", spoken = true); ownEar?.resume(); return }
         if (app.settings.wakeSayReply) voice.say("Yes?") { listen() } else listen()
     }
 
@@ -182,7 +205,7 @@ class Jarvis(private val app: TucApp) {
     fun send(text: String, spoken: Boolean = false) {
         val t = text.trim()
         if (!spoken) Softly.said(false)
-        if (t.isEmpty() || readerTook(t)) return
+        if (t.isEmpty() || Halt.parse(t) == null && readerTook(t)) return
         TucAccessibilityService.instance?.let { it.fromApp(t, spoken); return }
         scope.launch {
             // Allowed to (through Shizuku or root, once): turn TUC back on, then everything works as usual.
@@ -192,29 +215,54 @@ class Jarvis(private val app: TucApp) {
         }
     }
 
+    private var lastMotion: Motion? = null
+
     private fun withoutAccessibility(text: String, spoken: Boolean) {
-        val word = text.lowercase().trim().trimEnd('.', '!')
-        if (word in STOP && agentCancel != null) { log.add(ChatLog.Who.USER, text); stop(); return }
         val said = Wake.command(text, app.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
+        log.messages.lastOrNull { it.who == ChatLog.Who.TUC }?.takeIf { it.question != null }?.let { m -> YesNo.of(said)?.let { log.add(ChatLog.Who.USER, said); log.answer(m, it); return } }
+        (Halt.parse(said) ?: Halt().takeIf { doing().isNotBlank() && Halt.meant(said) })?.let { h ->
+            halted(if (h.then.isBlank()) said else "", spoken && h.then.isBlank())
+            if (h.then.isNotBlank()) withoutAccessibility(h.then, spoken)
+            return
+        }
         ReadIntent.parse(said)?.let {
             if (it.what == ReadIntent.What.ANSWER) { readAnswer(said); return }
             log.add(ChatLog.Who.USER, said)
             reply("To read other apps aloud, TUC must be on in Accessibility. To read something in front of you, open the camera here and tap \"Read\".", spoken)
             return
         }
-        QuickCommand.parse(said)?.let { quick(it, said, spoken); return }
-        when (Router.inApp(said) { onPhone(it) }) {
-            Router.Mode.CHAT -> chat(said, spoken)
-            Router.Mode.DO -> {
-                log.add(ChatLog.Who.USER, said)
+        QuickCommand.parse(said, app.scroller.motion ?: lastMotion)?.let { quick(it, said, spoken); return }
+        val mode = Router.inApp(said) { onPhone(it) }
+        val now = Now(doing(), turns = log.history(4))
+        log.add(ChatLog.Who.USER, said)
+        if (!app.settings.brainReady || !Mind.worthAsking(said, mode, now)) { follow(said, spoken, mode); return }
+        log.state = ChatLog.State.THINKING
+        scope.launch {
+            val asking = scope.async(Dispatchers.IO) { runCatching { app.brain().understand(said, now, Names.now().apps, if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE) }.getOrNull() }
+            val wish = withTimeoutOrNull(MIND_MS) { asking.await() }
+            log.state = ChatLog.State.IDLE
+            when (wish) {
+                is Mind.Wish.Do -> wish.orders.forEach { quick(it, said, spoken, addUser = false) }
+                is Mind.Wish.Work -> follow(wish.goal, spoken, Router.Mode.DO)
+                is Mind.Wish.Show, is Mind.Wish.See, is Mind.Wish.Read -> follow(said, spoken, Router.Mode.POINT)
+                is Mind.Wish.Talk -> follow(said, spoken, Router.Mode.CHAT)
+                is Mind.Wish.Ask -> reply(wish.question, spoken)
+                Mind.Wish.Stop -> halted("", spoken)
+                null -> follow(said, spoken, mode)
+            }
+        }
+    }
+
+    /** What the user said is in the chat already. */
+    private fun follow(said: String, spoken: Boolean, mode: Router.Mode) {
+        when (mode) {
+            Router.Mode.CHAT -> chat(said, spoken, addUser = false)
+            Router.Mode.DO ->
                 if (Privileged.ready()) agent(said, spoken)
                 else reply("To do this I need TUC on in Accessibility, or Shizuku (or root). Open ⚙ Settings.", spoken)
-            }
-            Router.Mode.POINT, Router.Mode.TEACH -> {
-                log.add(ChatLog.Who.USER, said)
+            Router.Mode.POINT, Router.Mode.TEACH ->
                 reply("To point on the screen, TUC must be on in Accessibility. ⚙ Settings ▸ \"Turn on TUC\"" +
                     if (Privileged.ready()) ", or tap \"Give TUC full control\" and I turn it on myself." else ".", spoken)
-            }
         }
     }
 
@@ -262,8 +310,10 @@ class Jarvis(private val app: TucApp) {
 
     // ---- instant commands ----------------------------------------------------------------------------
 
-    private fun quick(cmd: QuickCommand, said: String, spoken: Boolean) {
-        log.add(ChatLog.Who.USER, said)
+    private fun quick(cmd: QuickCommand, said: String, spoken: Boolean, addUser: Boolean = true) {
+        if (addUser) log.add(ChatLog.Who.USER, said)
+        if (cmd == QuickCommand.Stop) { halted("", spoken); return }
+        if (cmd is QuickCommand.Scroll) { scroll(cmd.motion, spoken); return }
         log.state = ChatLog.State.THINKING
         scope.launch {
             val out = withContext(Dispatchers.IO) { runCatching { quickHands.run(cmd) }.getOrElse { QuickHands.Outcome.Done("I could not do it: ${it.message}") } }
@@ -282,10 +332,31 @@ class Jarvis(private val app: TucApp) {
         }
     }
 
+    /** Through Shizuku or root: the page of the app behind the chat. */
+    private fun scroll(m: Motion, spoken: Boolean) {
+        lastMotion = m
+        if (app.scroller.motion?.far == Motion.Far.KEEP && m.far == Motion.Far.KEEP && m.until.isBlank() && app.scroller.turn(m)) { reply("⚡ Now ${m.doing()}.", spoken = false); return }
+        app.scroller.stop()
+        log.close()
+        log.state = ChatLog.State.ACTING
+        if (m.far != Motion.Far.PAGE && m.far != Motion.Far.LITTLE) AgentNotice.show(app, m.doing())
+        scope.launch {
+            val end = withContext(Dispatchers.IO) { Thread.sleep(700); app.scroller.go(m) }
+            if (app.scroller.motion != null || end == Scroller.Ended.Stopped) return@launch // told by whoever ended it
+            AgentNotice.hide(app)
+            log.state = ChatLog.State.IDLE
+            val say = Scroller.tell(m, end)
+            log.add(ChatLog.Who.TUC, "⚡ " + say.ifBlank { "Scrolled ${m.direction.name.lowercase()}." })
+            if (say.isNotBlank() && spoken) voice.say(say)
+        }
+    }
+
     // ---- the agent through Shizuku or root -------------------------------------------------------------
 
     private fun agent(goal: String, spoken: Boolean) {
+        val earlier = log.history(3)
         agentCancel?.set(true)
+        app.scroller.stop()
         val cancel = AtomicBoolean(false).also { agentCancel = it }
         val via = Privileged.via().label
         val reply = log.add(ChatLog.Who.TUC, "⟳ Working through $via…")
@@ -297,7 +368,7 @@ class Jarvis(private val app: TucApp) {
             val phone = ShellPhone(app, ask = { _, reason -> confirm(reason, cancel) }, progress = { e -> scope.launch { progress(e, cancel) } })
             val r = withContext(Dispatchers.IO) {
                 Thread.sleep(700) // the chat steps aside first: the agent must see the app behind it
-                runCatching { AgentLoop(app.client(), phone, app.settings.language, app.settings.agentMaxSteps).run(goal) { cancel.get() } }
+                runCatching { AgentLoop(app.client(), phone, app.settings.language, app.settings.agentMaxSteps).run(goal, earlier) { cancel.get() } }
                     .getOrElse { AgentResult(false, LlmErrors.friendly(it, app.settings.brain.model), 0) }
             }
             if (agentCancel !== cancel) return@launch // stopped or replaced: already reported
@@ -343,16 +414,36 @@ class Jarvis(private val app: TucApp) {
         Thread { Privileged.tryRun(ShellCommands.start("${app.packageName}/${ChatActivity::class.java.name}")) }.start()
     }
 
+    /** The STOP buttons: ends everything TUC is doing, wherever it does it. */
     fun stop() {
-        hold(); reader.stop()
+        stopOwn()
+        TucAccessibilityService.instance?.stopAgent()
+    }
+
+    /** What this class is doing itself (without Accessibility). Returns what it was, or "". */
+    private fun stopOwn(): String {
+        val was = if (TucAccessibilityService.instance == null) doing() else ""
+        quiet()
+        if (TucAccessibilityService.instance == null) app.scroller.stop()
         val c = agentCancel
         if (c != null) {
             c.set(true); agentCancel = null
-            AgentNotice.hide(app)
-            log.state = ChatLog.State.IDLE
             log.add(ChatLog.Who.SYSTEM, "AGENT ▸ STOPPED BY YOU")
+            log.messages.lastOrNull { it.who == ChatLog.Who.TUC && it.text.startsWith("⟳") }?.text = "Stopped."
         }
-        TucAccessibilityService.instance?.stopAgent()
+        if (was.isNotBlank()) { AgentNotice.hide(app); log.state = ChatLog.State.IDLE }
+        return was
+    }
+
+    /** "Stop" was said: it is said to have stopped once it has. */
+    private fun halted(said: String, spoken: Boolean) {
+        if (said.isNotBlank()) log.add(ChatLog.Who.USER, said)
+        val was = stopOwn()
+        scope.launch {
+            withTimeoutOrNull(3000) { while (app.scroller.moving) delay(30) }
+            log.add(ChatLog.Who.TUC, if (was.isBlank()) "I was not doing anything." else "Stopped $was.")
+            if (spoken) voice.say(if (was.isBlank()) "Nothing is running." else "Stopped.")
+        }
     }
 
     val working: Boolean get() = agentCancel != null
@@ -365,7 +456,7 @@ class Jarvis(private val app: TucApp) {
         /** Hints and notes TUC adds under an answer: for the eye, not the ear. */
         private val NOT_SAID = Regex("(?m)^(↗ tap to point again.*|\\(Say \"one by one\".*|READING ▸.*)$")
         private val NOWHERE = Rect(0f, 0f, 0f, 0f)
-        private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na", "hinto")
+        private const val MIND_MS = 4_500L
         private val SETTING_WORDS = Regex("\\b(wi-?fi|bluetooth|data|hotspot|airplane|display|sound|tunog|battery|baterya|storage|location|notification|settings?|dark mode|nfc|brightness|liwanag|volume|vpn|password|security|wallpaper|font)\\b")
     }
 }

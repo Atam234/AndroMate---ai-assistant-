@@ -168,7 +168,7 @@ object TourIntent {
         "balik", "bumalik", "nakaraan", "back", "previous", "prev" -> Command.PREVIOUS
         "ulit", "ulitin", "isa pa", "again", "repeat", "ano ulit" -> Command.REPEAT
         "tigil", "itigil", "tama na", "hinto", "huminto", "stop", "tapos na", "ok na" -> Command.STOP
-        else -> null
+        else -> if (com.tuc6.core.agent.Halt.meant(text)) Command.STOP else null
     }
 }
 
