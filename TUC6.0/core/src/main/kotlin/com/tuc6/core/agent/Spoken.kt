@@ -32,6 +32,9 @@ object Spoken {
         return if (fil == eng) null else fil > eng
     }
 
+    /** An everyday word of either language, so not a name spelled by ear. */
+    fun known(word: String): Boolean = word.lowercase().let { it in FILIPINO || it in ENGLISH }
+
     /** The answer language in the settings is Filipino, however it was typed. */
     fun wantsFilipino(language: String): Boolean = listOf("filipino", "pilipino", "tagalog", "taglish").any { it in language.lowercase() }
 

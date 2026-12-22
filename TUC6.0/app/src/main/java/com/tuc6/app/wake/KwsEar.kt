@@ -18,6 +18,8 @@ import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import com.tuc6.core.hear.NoiseFloor
+import com.tuc6.core.hear.Tape
 import com.tuc6.core.wake.Agc
 import com.tuc6.core.wake.WakeSensitivity
 import com.tuc6.core.wake.WakeWords
@@ -32,7 +34,10 @@ import kotlin.math.abs
  */
 class KwsEar(
     private val ctx: Context,
-    private val onName: () -> Unit,
+    /** The name was heard. With a tape, the microphone stays open and what follows is recorded on it. */
+    private val onName: (Tape?) -> Unit,
+    /** Asked at that moment, on the listening thread: record what follows? */
+    private val keepOpen: () -> Boolean = { false },
     private val onBroken: (String) -> Unit,
 ) {
     /** How loud the microphone hears you right now, 0..1, before the gain. */
@@ -170,6 +175,11 @@ class KwsEar(
     private fun hear(spot: KeywordSpotter, stream: OnlineStream, rec: AudioRecord, mine: Int) {
         val pcm = ShortArray(CHUNK)
         val agc = Agc()
+        val floor = NoiseFloor()
+        var tape: Tape? = null
+        /** The last moment, which holds the end of the name and what was said before the spotter was sure of it. */
+        val recent = ShortArray(HEAD); var filled = 0
+        try {
         var silentSince = SystemClock.elapsedRealtime()
         while (current(mine)) {
             val n = rec.read(pcm, 0, CHUNK)
@@ -179,6 +189,10 @@ class KwsEar(
             var peak = 0f
             for (i in 0 until n) { val v = pcm[i] / 32768f; x[i] = v; val a = abs(v); if (a > peak) peak = a }
             level = level * 0.5f + peak * 0.5f
+            if (tape?.add(pcm, n) == false) tape = null
+            if (tape != null) continue // an order is being said: the name is not listened for
+            recent.copyInto(recent, 0, n); pcm.copyInto(recent, HEAD - n, 0, n); filled = minOf(HEAD, filled + n)
+            floor.add(NoiseFloor.loudness(pcm, 0, n), n * 1000 / RATE)
             // Exact zeros for seconds: Android is giving the microphone to someone else (a call, a recording).
             val now = SystemClock.elapsedRealtime()
             if (peak > 0f) { silentSince = now; if (lastError.startsWith(MUTED)) lastError = "" }
@@ -189,10 +203,17 @@ class KwsEar(
                 spot.decode(stream)
                 if (spot.getResult(stream).keyword.isNotBlank()) {
                     spot.reset(stream)
-                    if (now - heardAt > REPEAT_MS) { heardAt = now; main.post(onName) }
+                    if (now - heardAt > REPEAT_MS) {
+                        heardAt = now
+                        tape = if (runCatching(keepOpen).getOrDefault(false)) Tape(floor, recent.copyOfRange(HEAD - filled, HEAD)) else null
+                        val t = tape
+                        main.post { onName(t) }
+                        filled = 0
+                    }
                 }
             }
         }
+        } finally { tape?.cut() }
     }
 
     companion object {
@@ -200,6 +221,7 @@ class KwsEar(
         private const val RATE = 16000
         /** 100 ms of sound per read. */
         private const val CHUNK = 1600
+        private const val HEAD = 8 * CHUNK
         private const val RETRY_MS = 2000L
         /** One "Jarvis" is one call, even if the model hears it twice. */
         private const val REPEAT_MS = 1500L

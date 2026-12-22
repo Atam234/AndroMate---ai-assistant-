@@ -11,6 +11,8 @@ import com.tuc6.app.agent.Privileged
 import com.tuc6.app.agent.QuickHands
 import com.tuc6.app.agent.ShellPhone
 import com.tuc6.app.brain.GeminiSetup
+import com.tuc6.app.read.Reader
+import com.tuc6.app.voice.Names
 import com.tuc6.app.voice.Voice
 import com.tuc6.app.wake.Chime
 import com.tuc6.app.wake.WakeEar
@@ -23,7 +25,12 @@ import com.tuc6.core.agent.Router
 import com.tuc6.core.agent.Sentences
 import com.tuc6.core.agent.ShellCommands
 import com.tuc6.core.agent.Wake
+import com.tuc6.core.hear.Hearing
 import com.tuc6.core.llm.LlmErrors
+import com.tuc6.core.model.Rect
+import com.tuc6.core.read.PageText
+import com.tuc6.core.read.ReadIntent
+import com.tuc6.core.read.Reading
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +59,51 @@ class Jarvis(private val app: TucApp) {
     private val voice by lazy { Voice(app) }
 
     /** Back in the chat: a Filipino voice may have been added to the phone, or another one chosen. */
+    // ---- reading an answer aloud ---------------------------------------------------------------------
+
+    private var readMsg: ChatLog.Msg? = null
+    private val reader: Reader by lazy {
+        Reader(voice, show = {}, caption = { h, _ -> log.setStatus(h) }, onEnd = { _, _ -> log.setStatus(""); readMsg.also { readMsg = null }?.touch() })
+    }
+    /** The answer being read aloud, for its button. */
+    fun reads(m: ChatLog.Msg) = readMsg === m
+    val talking: Boolean get() = readMsg != null
+
+    /** The button under an answer: reads all of it, or stops. */
+    fun readAloud(m: ChatLog.Msg) {
+        if (readMsg === m) { reader.stop(); return }
+        hold(); reader.stop()
+        TucAccessibilityService.instance?.hush()
+        val r = Reading(PageText.fromText(m.text.replace(NOT_SAID, ""), NOWHERE))
+        if (r.size == 0) return
+        readMsg = m
+        reader.start(r)
+        m.touch()
+    }
+
+    /** "Basahin mo ang sagot mo." */
+    fun readAnswer(said: String) {
+        val m = log.messages.lastOrNull { it.who == ChatLog.Who.TUC && it.question == null && !it.text.startsWith("⟳") }
+        log.add(ChatLog.Who.USER, said)
+        if (m == null) reply("I have not answered anything yet.", spoken = true) else if (!reads(m)) readAloud(m)
+    }
+
+    /** "Pause", "continue", "again", "stop"... while an answer is read aloud. True when it was one of those. */
+    fun readerTook(said: String): Boolean {
+        if (!reader.running) return false
+        val c = ReadIntent.command(said) ?: run { reader.stop(); return false }
+        log.add(ChatLog.Who.USER, said)
+        reader.command(c)
+        return true
+    }
+
+    /** The name was called: no more talking, listen. */
+    fun hold() { talk++; reader.hold(); voice.hush() }
+    /** Nothing was asked after all. */
+    fun unhold() = reader.unhold()
+    /** Each spoken answer has its number; [hold] makes the rest of an older one stay silent. */
+    private var talk = 0
+
     fun refreshVoice() { voice.refresh(); TucAccessibilityService.instance?.refreshVoice() }
     private var agentCancel: AtomicBoolean? = null
 
@@ -82,9 +134,9 @@ class Jarvis(private val app: TucApp) {
     }
 
     private fun called(command: String) {
-        if (command.isNotBlank()) { ownEar?.resume(); send(command, spoken = true); return }
+        hold()
+        if (command.isNotBlank()) { ownEar?.resume(); send(Hearing.repair(command, Names.now()), spoken = true); return }
         if (agentCancel != null) { stop(); voice.say("Stopped."); ownEar?.resume(); return }
-        voice.hush()
         if (app.settings.wakeSayReply) voice.say("Yes?") { listen() } else listen()
     }
 
@@ -95,17 +147,21 @@ class Jarvis(private val app: TucApp) {
     /** The microphone button, or the name was called: hears one order and does it. */
     fun listen() {
         TucAccessibilityService.instance?.let { it.askByVoice(inApp = log.isOpen); return }
-        hear(voice, ownEar, onNothing = { log.setStatus(it) }) { send(it, spoken = true) }
+        hold()
+        hear(voice, ownEar, onNothing = { log.setStatus(it); unhold() }) { send(it, spoken = true) }
     }
 
     /**
      * One spoken order into [onText]. The name ear lets go of the microphone first, and the chime
-     * sounds when the microphone is really open: what you say after it is not lost.
+     * sounds when the microphone is really open: what you say after it is not lost. An order said in
+     * the same breath as the name is already being recorded by that ear, and is taken over from it.
      */
     fun hear(voice: Voice, ear: WakeEar?, onPartial: (String) -> Unit = {}, onNothing: (String) -> Unit, onText: (String) -> Unit) {
         val had = ear?.running == true // also when it just let go, having heard the name
-        ear?.pause()
+        val tape = ear?.takeTape()
+        if (tape == null) ear?.pause()
         GeminiSetup.warm(app.settings) // while you speak, the line to Gemini is opened
+        Names.warm(app)
         log.state = ChatLog.State.LISTENING
         fun over() { if (log.state == ChatLog.State.LISTENING) log.state = ChatLog.State.IDLE; ear?.resume() }
         voice.listen(
@@ -114,6 +170,8 @@ class Jarvis(private val app: TucApp) {
             onLevel = { log.level = it },
             onError = { over(); onNothing(it) },
             afterMs = if (had) MIC_FREE_MS else 0,
+            tape = tape,
+            onAgain = { ear?.pause() }, // the phone's recognizer needs the microphone
         ) { over(); onText(it) }
     }
 
@@ -122,7 +180,7 @@ class Jarvis(private val app: TucApp) {
     /** Everything typed or said in the chat screen. */
     fun send(text: String, spoken: Boolean = false) {
         val t = text.trim()
-        if (t.isEmpty()) return
+        if (t.isEmpty() || readerTook(t)) return
         TucAccessibilityService.instance?.let { it.fromApp(t, spoken); return }
         scope.launch {
             // Allowed to (through Shizuku or root, once): turn TUC back on, then everything works as usual.
@@ -136,6 +194,12 @@ class Jarvis(private val app: TucApp) {
         val word = text.lowercase().trim().trimEnd('.', '!')
         if (word in STOP && agentCancel != null) { log.add(ChatLog.Who.USER, text); stop(); return }
         val said = Wake.command(text, app.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
+        ReadIntent.parse(said)?.let {
+            if (it.what == ReadIntent.What.ANSWER) { readAnswer(said); return }
+            log.add(ChatLog.Who.USER, said)
+            reply("To read other apps aloud, TUC must be on in Accessibility. To read something in front of you, open the camera here and tap \"Read\".", spoken)
+            return
+        }
         QuickCommand.parse(said)?.let { quick(it, said, spoken); return }
         when (Router.inApp(said) { onPhone(it) }) {
             Router.Mode.CHAT -> chat(said, spoken)
@@ -163,7 +227,8 @@ class Jarvis(private val app: TucApp) {
         // The answer shows, and is spoken, sentence by sentence while Gemini is still writing it.
         val aloud = if (spoken || app.settings.speak) Sentences() else null
         var first = true
-        fun speak(soFar: String, done: Boolean) = aloud?.next(soFar, done)?.forEach { voice.say(it, add = !first); first = false }
+        val mine = ++talk
+        fun speak(soFar: String, done: Boolean) = aloud?.next(soFar, done)?.forEach { if (mine == talk) { voice.say(it, add = !first); first = false } }
         scope.launch {
             val r = withContext(Dispatchers.IO) {
                 runCatching { app.brain().chat(question, history, about()) { soFar -> scope.launch { reply.text = soFar; speak(soFar, done = false) } } }
@@ -277,6 +342,7 @@ class Jarvis(private val app: TucApp) {
     }
 
     fun stop() {
+        hold(); reader.stop()
         val c = agentCancel
         if (c != null) {
             c.set(true); agentCancel = null
@@ -294,6 +360,9 @@ class Jarvis(private val app: TucApp) {
     companion object {
         /** The name ear reads 100 ms at a time; after this it has let go of the microphone. */
         private const val MIC_FREE_MS = 180L
+        /** Hints and notes TUC adds under an answer: for the eye, not the ear. */
+        private val NOT_SAID = Regex("(?m)^(↗ tap to point again.*|\\(Say \"one by one\".*|READING ▸.*)$")
+        private val NOWHERE = Rect(0f, 0f, 0f, 0f)
         private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na", "hinto")
         private val SETTING_WORDS = Regex("\\b(wi-?fi|bluetooth|data|hotspot|airplane|display|sound|tunog|battery|baterya|storage|location|notification|settings?|dark mode|nfc|brightness|liwanag|volume|vpn|password|security|wallpaper|font)\\b")
     }

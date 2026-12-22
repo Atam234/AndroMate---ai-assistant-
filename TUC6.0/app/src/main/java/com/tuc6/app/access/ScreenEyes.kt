@@ -32,6 +32,61 @@ object ScreenEyes {
         return out to pkg
     }
 
+    /** The text of the app in front only (no keyboard, no bars): for reading it aloud. */
+    fun page(service: AccessibilityService): List<UiElement> {
+        val root = front(service) ?: return emptyList()
+        return mutableListOf<UiElement>().also { walk(root, it) }
+    }
+
+    private fun front(service: AccessibilityService): AccessibilityNodeInfo? =
+        service.rootInActiveWindow?.takeIf { it.packageName?.toString() != service.packageName }
+            ?: service.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                .mapNotNull { it.root }.firstOrNull { it.packageName?.toString() != service.packageName }
+
+    /** The app in front. Touching one of TUC's own strips over an app does not put TUC in front. */
+    fun frontApp(service: AccessibilityService): String {
+        val active = service.rootInActiveWindow?.packageName?.toString()
+        if (active != null && active != service.packageName) return active
+        return service.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            .firstNotNullOfOrNull { it.root?.packageName?.toString() }.orEmpty()
+    }
+
+    fun canScroll(service: AccessibilityService): Boolean = scroller(service) != null
+
+    /** One page further down, by the app's own scrolling (nothing is touched). False at the end. */
+    fun scrollDown(service: AccessibilityService): Boolean {
+        val (node, action) = scroller(service) ?: return false
+        return node.performAction(action)
+    }
+
+    /** The biggest list or page that can still go down. One that also goes sideways is a row of tabs: turning it would leave the page. */
+    private fun scroller(service: AccessibilityService): Pair<AccessibilityNodeInfo, Int>? {
+        val down = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+        val forward = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
+        val sideways = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
+        var best: Pair<AccessibilityNodeInfo, Int>? = null
+        var area = 0L
+        var seen = 0
+        fun look(n: AccessibilityNodeInfo) {
+            if (++seen > MAX_NODES * 4 || !n.isVisibleToUser) return
+            val can = n.actionList
+            val kind = n.className?.toString().orEmpty()
+            val action = when {
+                down in can -> down.id
+                forward in can && sideways !in can && "Pager" !in kind && "Horizontal" !in kind && "SeekBar" !in kind -> forward.id
+                else -> null
+            }
+            if (action != null) {
+                val r = ARect().also { n.getBoundsInScreen(it) }
+                val a = r.width().toLong() * r.height()
+                if (a > area) { area = a; best = n to action }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let(::look)
+        }
+        front(service)?.let(::look)
+        return best
+    }
+
     private fun walk(node: AccessibilityNodeInfo, out: MutableList<UiElement>) {
         if (out.size >= MAX_NODES || !node.isVisibleToUser) return
         val label = listOf(node.text, node.contentDescription, node.hintText, node.paneTitle)

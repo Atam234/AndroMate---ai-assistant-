@@ -14,10 +14,11 @@ object ImageBudget {
     const val CLAUDE_MAX_EDGE = 2576
     const val CLAUDE_MAX_TOKENS = 4784
 
-    fun sizeFor(kind: ProviderKind, w: Int, h: Int, live: Boolean): Pair<Int, Int> = when {
+    /** [sharp]: small print matters (reading a page, "look closer"). */
+    fun sizeFor(kind: ProviderKind, w: Int, h: Int, live: Boolean, sharp: Boolean = false): Pair<Int, Int> = when {
         live -> FramePacer.fit(w, h, 768)
         kind == ProviderKind.ANTHROPIC -> claudeSize(w, h, CLAUDE_MAX_EDGE, CLAUDE_MAX_TOKENS)
-        else -> FramePacer.fit(w, h, 1280)
+        else -> FramePacer.fit(w, h, if (sharp) 2048 else 1280)
     }
 
     /** The largest aspect-preserving size that fits both Claude limits (rounding halves to even, as the API does). */

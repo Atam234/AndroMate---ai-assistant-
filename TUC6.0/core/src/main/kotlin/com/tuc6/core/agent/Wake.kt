@@ -44,7 +44,7 @@ object Router {
     private val SHOW = setOf(
         "ituro", "turo", "ituturo", "pakituro", "turuan", "ipakita", "pakita", "ipapakita", "pakipakita",
         "saan", "nasaan", "asan", "nasan", "san", "where", "wheres", "show", "point", "locate", "nakikita",
-        "ano", "anong", "what", "which", "alin", "paano", "pano", "how", "bakit", "why", "explain", "ipaliwanag",
+        "basahin", "basa", "pakibasa", "read", "ano", "anong", "what", "which", "alin", "paano", "pano", "how", "bakit", "why", "explain", "ipaliwanag",
     )
 
     /** Order verbs (with the Tagalog i-/mag-/paki- forms folded away). */
@@ -66,7 +66,7 @@ object Router {
     }
 
     /** Pointing words that leave no doubt: the arrow is wanted, not words. */
-    private val POINT_ONLY = setOf("ituro", "turo", "ituturo", "pakituro", "ipakita", "pakita", "ipapakita", "pakipakita", "show", "point", "locate")
+    private val POINT_ONLY = setOf("basahin", "pakibasa", "ituro", "turo", "ituturo", "pakituro", "ipakita", "pakita", "ipapakita", "pakipakita", "show", "point", "locate")
     private val WHERE = setOf("saan", "nasaan", "asan", "nasan", "where", "wheres")
     /** "Ano ito?", "what is this button", "dito sa screen": about what is on the screen. */
     private val DEICTIC = Regex("\\b(ito|iyan|yan|dito|diyan|this|that|here|screen|nakikita mo|see)\\b")

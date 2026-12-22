@@ -11,7 +11,10 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.tuc6.app.tuc
+import com.tuc6.app.voice.SmartEars
 import com.tuc6.core.agent.Wake
+import com.tuc6.core.hear.Tape
 import com.tuc6.core.wake.WakeSensitivity
 
 /**
@@ -57,7 +60,9 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
     val level: Float get() = if (usingKws && kws.running) kws.level else -1f
 
     private val main = Handler(Looper.getMainLooper())
-    private val kws = KwsEar(ctx, onName = { lastHeard = name; heard("") }, onBroken = ::kwsFailed)
+    private val kws = KwsEar(ctx, onName = { t -> lastHeard = name; heard("", t) }, keepOpen = { !ctx.tuc.settings.wakeSayReply && SmartEars.usable(ctx) }, onBroken = ::kwsFailed)
+    /** What is being said right after the name, until [takeTape] or the next pause or resume. */
+    private var tape: Tape? = null
     /** Why the on-device ear cannot run here; null while it can. */
     private var kwsBroken: String? = null
     private val usingKws: Boolean get() = porcupine == null && kwsBroken == null && !(accessKey.isNotBlank() && builtIn(name) != null)
@@ -93,12 +98,16 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
     /** Lets go of the microphone (TUC is listening for the order, or Live mode is on). */
     fun pause() { paused = true; quiet() }
 
-    fun resume() { if (!on || !paused) return; paused = false; main.postDelayed({ if (on && !paused) listen() }, 300) }
+    /** The recording of the order, when there is one: the microphone then stays with this ear. */
+    fun takeTape(): Tape? = tape.also { tape = null }
+
+    fun resume() { tape?.close(); tape = null; if (!on || !paused) return; paused = false; main.postDelayed({ if (on && !paused) listen() }, 300) }
 
     /** New name or key: start over with them. */
     fun restart() { if (on) { stop(); start() } }
 
     private fun quiet() {
+        tape?.close(); tape = null
         runCatching { porcupine?.stop() }
         kws.stop()
         recognizer?.cancel()
@@ -229,10 +238,10 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         if (on && !paused) main.postDelayed(::recognize, ms)
     }
 
-    private fun heard(command: String) {
-        if (paused || !on) return
+    private fun heard(command: String, recording: Tape? = null) {
+        if (paused || !on) { recording?.close(); return }
         heardAt = android.os.SystemClock.elapsedRealtime()
-        pause()
+        if (recording != null) { paused = true; tape = recording } else pause()
         callbacks.onHeard(command)
     }
 

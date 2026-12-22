@@ -2,20 +2,19 @@ package com.tuc6.core.agent
 
 /**
  * Cuts an answer that is still being written into whole sentences, so Jarvis starts speaking with
- * the first one instead of waiting for the last. Only the first paragraph is spoken, and Markdown
- * signs are left out.
+ * the first one instead of waiting for the last. The whole answer is spoken, however long, and
+ * Markdown signs are left out.
  */
 class Sentences {
     private var said = 0
 
     /** The sentences that became complete since the last call; [done]: the answer is finished, the rest counts too. */
     fun next(answer: String, done: Boolean = false): List<String> {
-        val para = answer.trimStart().substringBefore("\n\n")
-        val closed = done || "\n\n" in answer.trimStart()
+        val text = answer.trimStart()
         val out = mutableListOf<String>()
-        while (said < para.length) {
-            val end = END.find(para, said)?.range?.last?.plus(1) ?: if (closed) para.length else break
-            plain(para.substring(said, end)).takeIf { it.isNotBlank() }?.let { out += it }
+        while (said < text.length) {
+            val end = END.find(text, said)?.range?.last?.plus(1) ?: if (done) text.length else break
+            plain(text.substring(said, end)).takeIf { t -> t.any { it.isLetterOrDigit() } }?.let { out += it }
             said = end
         }
         return out

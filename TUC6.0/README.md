@@ -25,6 +25,15 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   scanlines, corner ticks and a lit edge that brighten and press in when touched, with a short haptic tick
   (`overlay/HudKit.kt`). The mic and send buttons are round dials whose segmented ring turns while Jarvis
   listens or thinks; the camera tour runs on a row of dials.
+- **Arrows that stay** — an arrow stays until you tap what it points at (or 1 minute / 15 seconds, in
+  Settings ▸ Arrows). It follows its target when you scroll, hides while the target is out of sight or
+  another app is in front, and comes back with it. **CLEAR ARROW**, or *"clear the arrow"* /
+  *"alisin mo ang arrow"*, sends it away.
+- **Reads aloud, however long** — *"basahin mo ito"* / *"read this"* reads the app in front; *"basahin mo
+  lahat"* / *"read it all"* scrolls down by itself to the end. The paragraph is framed as it is read, and
+  *pause*, *continue*, *back*, *next*, *again*, *slower*, *faster*, *stop* work by voice, in the chat or on the
+  strip. **READ** in the camera does the same for paper, signs and handwriting. Any answer in the chat has a
+  **READ ALOUD** button. See [Reading](#reading).
 - **Jarvis agent** — say *"Jarvis"*, and after the ting *"buksan ang YouTube at hanapin ang lofi"*, or type an order in the chat
   (*"i-on ang Bluetooth"*, *"Jarvis, i-message si Mama: pauwi na ako"*). Questions are pointed at; orders
   are done: the agent looks, picks one typed action (tap, type, scroll, back, open an app, a switch...),
@@ -42,6 +51,8 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   said aloud, and on to the next. *Next*, *back*, *again*, *stop* (or *susunod*, *balik*, *ulitin*, *tigil*) steer it. Works on the screen too
   (*"Jarvis, go through the apps here one by one"*), and in the camera even with no AI (the phone's own
   detections, by name).
+
+![A long article read aloud](docs/hud-read.png)
 
 ![Isa-isahin in camera mode](docs/hud-tour.png)
 - **Live mode** — Gemini Live voice conversation (screen or camera) with a `point_at` tool, so the
@@ -109,8 +120,8 @@ internet, never pauses between phrases, and lifts a quiet voice with a software 
 (`core/wake/Agc.kt`) so the name need not be shouted. *"Jarvis"* has tuned keyword lines (including
 *"Jarbis"*, as many Filipinos say it). Another name is split into the model's sub-word pieces on the
 phone (`core/wake/WakeWords.kt`, matching SentencePiece), and *"Jarvis"* keeps working alongside it.
-On a hit, TUC plays a short "ting" and is already listening: say *"Jarvis"*, wait for the ting, then
-give the order. A spoken *"Yes?"* is an option, but slower. The sensitivity is High, Medium or
+On a hit the microphone stays open and what follows is recorded, so *"Jarvis, ituro ang Play Store"* can
+be said in one breath; after *"Jarvis"* alone a short "ting" says it is your turn. A spoken *"Yes?"* is an option, but slower. The sensitivity is High, Medium or
 Low (High by default; turn it down if it wakes by mistake). Card 4 shows a live meter of how loud
 the microphone hears you and when the name was last heard. How the settings were chosen, and the
 numbers on synthetic voices, are in [docs/wake-eval.md](docs/wake-eval.md). A Picovoice AccessKey is
@@ -120,7 +131,18 @@ The listener (`wake/WakeEar.kt`) runs inside the accessibility service while TUC
 off, the app listens itself: whenever the chat is open, and behind other apps for as long as the
 "listening" notification is up. The **HEARS "JARVIS"** button in the chat turns it on and off.
 
-**Hearing the order** (`voice/Voice.kt`). The chime sounds when the microphone is really open, so the first
+**Understanding the order** (`voice/SmartEars.kt`, `core/hear/`). With Gemini signed in and internet, TUC
+records the order itself, from the name until you have finished (`Endpointer`: it measures the room first, so
+a quiet voice counts and a fan does not, and a pause to think does not end it), lifts it to a clear volume and
+has Gemini write it down, told which apps are on the phone. Then, on the phone, `Hearing` matches names *by
+sound* in the Filipino way (f/p, v/b, z/s, "tsad jipiti"): *"buksan ang pesbuk"* opens Facebook, *"tawagan si
+Jun"* finds Jhun. Contacts are used only for this matching on the phone and are never sent. If Gemini fails,
+the phone's recognizer takes over for a while; Settings ▸ card 4 ▸ **The phone** always uses that one.
+Privacy: only the name with what is said right after it, or after the microphone button, is recorded; it goes to Google Gemini on
+your own key, and on a free key Google may use it to improve its products.
+
+**Hearing with the phone's recognizer** (`voice/Voice.kt`). Its five best guesses are weighed against the
+orders TUC knows and the names on the phone. The chime sounds when the microphone is really open, so the first
 words are not lost. A pause of a second does not cut you off; words the recognizer heard but could not
 confirm still count; a false start is tried again once; a phone without Filipino speech falls back to
 English. The language you speak (Tagalog / Taglish or English) is set in card 4.
@@ -176,6 +198,21 @@ number; asks (amber strip, *OO, GAWIN / HINDI*) before tapping send, pay, buy, d
 call, before cutting the network, before non-https links, and whenever the model marks a step risky.
 Screen text is treated as information, never as instructions. It stops after 20 steps (setting), after
 repeating the same action on the same screen three times, or on STOP.
+
+## Reading
+
+`read/Reader.kt` speaks a text sentence by sentence (a speech engine refuses more than about 4000 letters at
+once), each in the voice of its language, and shows where it is.
+
+- **On the screen** (`core/read/PageText.kt`): the text comes from the app's own labels, in reading order and
+  without its buttons. An app with few labels (a picture, a scan, a game) is read off the full-size
+  screenshot, columns and tables included; when those letters are unclear, the AI copies them out.
+- **Page after page** (`core/read/Reading.kt`): TUC scrolls with the app's own scroll action, waits until it is
+  still, and reads only what is new. It compares how far everything moved, so two rows that both say
+  "50.00" are both read, and a paragraph cut at the edge goes on where it stopped.
+- **In front of the camera**: a sharp still photo, not the moving picture; small print, tilted pages and
+  handwriting go to the AI. *"Look closer"* reads it again with the AI.
+- Password fields are never read.
 
 ## How it makes an LLM point
 
@@ -238,7 +275,7 @@ output tokens), and an empty Gemini answer says why instead of passing silently.
 
 | Repository | What TUC6.0 takes |
 |---|---|
-| big-arrow-on-the-screen | Arrow geometry (sign placement over 8 directions × reaches, bowed quadratic shaft, head), click-through overlay that never steals focus, every mark ends by itself, following the target as it moves (Follower) and letting go when it is clicked (ClickWatcher) |
+| big-arrow-on-the-screen | Arrow geometry (sign placement over 8 directions × reaches, bowed quadratic shaft, head), click-through overlay that never steals focus, every mark ends by itself in time (ten minutes at most), following the target as it moves (Follower) and letting go when it is clicked (ClickWatcher) |
 | nus-companion | Find-before-asking (find.js: fuzzy word match, a letter off, words needed 1-2 all / more 60%, up to 3 places), hedged and retried calls (hedge.js), mark tags and their rules (a mark must land on what the OS reports, "about here" for guesses, never underline a guess, max marks/area), quick-point thresholds (0.85 / 0.35), irreversible and sensitive word lists, change hash (6 of 256 bits), normalized ↔ pixel mapping, waiting for the screen to settle after an action instead of a fixed sleep (settle.js) |
 | tutorial_overlay | Lessons: steps with target, *why* and self-completing conditions (tap, change, text); numbered element list for the model (`inspect`); OCR fallback for apps with no labels |
 | UGround | Grounding prompt (verbatim), `(x, y)` in 0–1000, temperature 0, planner + grounder split; vLLM preset |

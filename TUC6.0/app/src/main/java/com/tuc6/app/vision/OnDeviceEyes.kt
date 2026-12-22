@@ -23,7 +23,7 @@ class OnDeviceEyes {
         var id = firstId
         for (block in result.textBlocks) for (line in block.lines) {
             val box = line.boundingBox ?: continue
-            out += UiElement(id++, line.text, "Text", box.toRect(), UiElement.Kind.OCR_LINE)
+            out += UiElement(id++, line.text, "Text", box.toRect(), UiElement.Kind.OCR_LINE, confidence = line.confidence.takeIf { it > 0f } ?: 1f)
             if (words && line.elements.size > 1) for (w in line.elements) {
                 val wb = w.boundingBox ?: continue
                 out += UiElement(id++, w.text, "Word", wb.toRect(), UiElement.Kind.OCR_WORD)

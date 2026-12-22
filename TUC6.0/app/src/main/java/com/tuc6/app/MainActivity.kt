@@ -64,7 +64,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var liveKey: EditText
     private lateinit var liveModel: EditText
     private lateinit var language: EditText
-    private lateinit var seconds: EditText
     private lateinit var speak: CheckBox
     private lateinit var wakeSwitch: HudButton
     private lateinit var wakeName: EditText
@@ -79,6 +78,8 @@ class MainActivity : AppCompatActivity() {
     private val voiceButtons = mutableListOf<Pair<String, HudButton>>()
     private lateinit var voice: com.tuc6.app.voice.Voice
     private val languageButtons = mutableListOf<Pair<String, HudButton>>()
+    private val earsButtons = mutableListOf<Pair<Boolean, HudButton>>()
+    private val holdButtons = mutableListOf<Pair<Int, HudButton>>()
     private val stoppedWhy by lazy { com.tuc6.app.agent.WhyOff.last(this) }
     private val sensitivityButtons = mutableListOf<Pair<com.tuc6.core.wake.WakeSensitivity, HudButton>>()
     private lateinit var crashState: TextView
@@ -198,6 +199,16 @@ class MainActivity : AppCompatActivity() {
             val chosen = level == s.wakeSensitivity
             b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
             b.text = level.label
+            b.glyph = if (chosen) Glyph.DOT else Glyph.RING
+        }
+        for ((smart, b) in earsButtons) {
+            val chosen = smart == s.smartEars
+            b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
+            b.glyph = if (chosen) Glyph.DOT else Glyph.RING
+        }
+        for ((hold, b) in holdButtons) {
+            val chosen = hold == s.markHold
+            b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
             b.glyph = if (chosen) Glyph.DOT else Glyph.RING
         }
         for ((code, b) in languageButtons) {
@@ -328,7 +339,7 @@ class MainActivity : AppCompatActivity() {
         col.addView(card("4 ▸ JARVIS AGENT: DOES IT FOR YOU", Glyph.MIC) { c ->
             c.addView(note("Say \"Jarvis\" or type an order in the chat: \"Jarvis, open YouTube and search lofi\", \"turn on Bluetooth\". Before it sends, pays, deletes or calls, it asks you first. It never types passwords or one-time codes. A STOP button stays at the top while it works."))
             wakeName = field(c, "Name that wakes it", s.wakeName)
-            c.addView(note("TUC listens on the phone itself: no key, no internet, and it boosts a quiet voice. Say \"Jarvis\", wait for the chime, then say the order."))
+            c.addView(note("TUC listens on the phone itself: no key, no internet, and it boosts a quiet voice. Say it in one breath, \"Jarvis, open YouTube\", or say \"Jarvis\", wait for the chime, and then the order."))
             c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "HOW EASILY IT HEARS YOU"; setPadding(0, dp(10), 0, 0) })
             c.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -347,7 +358,10 @@ class MainActivity : AppCompatActivity() {
                 isChecked = s.wakeSayReply; setTextColor(Hud.TEXT)
                 setOnCheckedChangeListener { _, on -> s.wakeSayReply = on }
             }.also { c.addView(it) }
-            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE LANGUAGE YOU SPEAK"; setPadding(0, dp(10), 0, 0) })
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "WHO UNDERSTANDS YOUR ORDER"; setPadding(0, dp(10), 0, 0) })
+            c.addView(choices(earsButtons, listOf(true to "Gemini (smartest)", false to "The phone")) { s.smartEars = it; com.tuc6.app.voice.SmartEars.forgive() })
+            c.addView(note("Gemini knows Tagalog, Taglish and app names by their sound (\"pesbuk\" is Facebook). Only the name with what you say right after it, or after the microphone button, is recorded, and it goes to Google Gemini on your account; with a free key Google may use it to improve its products. The phone's recognizer takes over when Gemini cannot listen."))
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE LANGUAGE YOU SPEAK (THE PHONE'S RECOGNIZER)"; setPadding(0, dp(10), 0, 0) })
             c.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 languageButtons.clear()
@@ -367,6 +381,12 @@ class MainActivity : AppCompatActivity() {
                 requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE), 4)
             }.also { c.addView(it) }
             crashState = note("").also { it.setTextColor(Hud.AMBER); c.addView(it) }
+        })
+
+        col.addView(card("ARROWS", Glyph.TARGET) { c ->
+            c.addView(note("How long an arrow stays. It follows its target when you scroll, hides while the target is out of sight, and comes back with it."))
+            c.addView(choices(holdButtons, listOf(0 to "Until I tap it", 60 to "1 minute", 15 to "15 seconds")) { s.markHold = it })
+            c.addView(note("To send it away: tap what it points at, tap CLEAR ARROW, or say \"clear the arrow\"."))
         })
 
         // Advanced: hidden until asked for.
@@ -403,12 +423,11 @@ class MainActivity : AppCompatActivity() {
         })
         advanced.addView(card("BEHAVIOUR", Glyph.GEAR) { c ->
             language = field(c, "Answer language", s.language)
-            seconds = field(c, "Seconds before a mark goes away", s.markSeconds.toString()).apply { inputType = InputType.TYPE_CLASS_NUMBER }
             speak = HudKit.check(CheckBox(this)).apply { text = "Also read answers to typed questions out loud"; isChecked = s.speak; setTextColor(Hud.TEXT) }
             c.addView(speak)
         })
         col.addView(advanced)
-        col.addView(note("Privacy: the screenshot and the screen's labels go only to the AI you chose, and only when you ask. Password fields are never sent.").apply { setPadding(dp(4), dp(20), dp(4), 0) })
+        col.addView(note("Privacy: the screenshot and the screen's labels go only to the AI you chose, and only when you ask. Password fields are never sent. Your contacts are compared with what you say on the phone itself and never sent.").apply { setPadding(dp(4), dp(20), dp(4), 0) })
 
         // Picking a preset fills the advanced fields; the current settings pick the initial preset.
         val current = presetNames.indexOfFirst { ProviderConfig.PRESETS[it]?.baseUrl == s.brain.baseUrl }.coerceAtLeast(0)
@@ -442,7 +461,6 @@ class MainActivity : AppCompatActivity() {
         val live = liveKey.text.toString().trim() to liveModel.text.toString().trim().ifBlank { Settings.DEFAULT_LIVE_MODEL }
         if (live != shownLive) { s.geminiLiveKey = live.first; s.geminiLiveModel = live.second; shownLive = live }
         s.language = language.text.toString().trim().ifBlank { s.language }
-        s.markSeconds = seconds.text.toString().toIntOrNull() ?: 12
         s.speak = speak.isChecked
         s.wakeName = wakeName.text.toString().ifBlank { "Jarvis" }
         s.picovoiceKey = picoKey.text.toString()
@@ -566,6 +584,19 @@ class MainActivity : AppCompatActivity() {
             compoundDrawablePadding = dp(8)
         })
         content(this)
+    }
+
+    /** One of several: a row of buttons, the chosen one lit. */
+    private fun <T> choices(into: MutableList<Pair<T, HudButton>>, options: List<Pair<T, String>>, onPick: (T) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        into.clear()
+        for ((value, name) in options) {
+            val b = hudButton(name, Glyph.RING, solid = false) { onPick(value); refreshStates() }
+            if (options.size > 2) { b.textSize = 11f; b.letterSpacing = 0f; b.setPadding(dp(8), dp(12), dp(8), dp(12)) }
+            b.layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { topMargin = dp(6); marginEnd = dp(6) }
+            into += value to b
+            addView(b)
+        }
     }
 
     private fun note(t: String) = Hud.label(HudTextView(this), sizeSp = 14f, color = Hud.TEXT_DIM).apply { text = t; setPadding(0, dp(4), 0, dp(4)) }

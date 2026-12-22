@@ -46,6 +46,21 @@ object Follow {
             .minByOrNull { hypot(it.center.x - from.x, it.center.y - from.y) }
     }
 
+    /**
+     * How the page moved round [mark], for a mark on pixels only (a picture, a guess): the named
+     * things nearest to it, found again. Null when they are gone, and the mark's place with them.
+     */
+    fun near(mark: Rect, then: List<UiElement>, now: List<UiElement>): Pair<Float, Float>? {
+        val once = then.filter { it.kind == UiElement.Kind.NODE && it.text.isNotBlank() }.groupBy { it.text to it.role }.filter { it.value.size == 1 }.values.map { it[0] }
+        val nearest = once.sortedBy { hypot(it.bounds.center.x - mark.center.x, it.bounds.center.y - mark.center.y) }.take(NEIGHBOURS)
+        val moves = nearest.mapNotNull { e -> find(Anchor(e.text, e.role, e.bounds), now)?.let { shift(e.bounds, it) } }
+        return if (moves.size * 2 >= nearest.size) median(moves) else null
+    }
+    private const val NEIGHBOURS = 6
+
+    /** Too few names on the page to tell whether it moved (a game, a picture). */
+    fun blind(elements: List<UiElement>): Boolean = elements.count { it.kind == UiElement.Kind.NODE && it.text.isNotBlank() } < 3
+
     /** How far the anchor moved, as (dx, dy). */
     fun shift(was: Rect, now: Rect): Pair<Float, Float> = (now.center.x - was.center.x) to (now.center.y - was.center.y)
 
@@ -60,8 +75,10 @@ object Follow {
      * Which mark the human just tapped, given the tapped control's bounds: the tap landed on the mark,
      * or the mark sits inside what was tapped (a list row around its label). -1 when none.
      */
-    fun tapped(tap: Rect, marks: List<Rect>): Int {
+    fun tapped(tap: Rect, marks: List<Rect>, screen: Rect? = null): Int {
         if (tap.area <= 0f) return -1
+        // Some apps report a tap anywhere as a tap on the whole page: that says nothing about the mark.
+        if (screen != null && tap.area > screen.area / 4f) return -1
         return marks.indices
             .filter { i -> tap.contains(marks[i].center) || marks[i].contains(tap.center) }
             .minByOrNull { i -> marks[i].area }

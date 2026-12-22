@@ -33,6 +33,8 @@ class ChatLog(private val ctx: Context) {
         var answered: Boolean? = null
             internal set
         fun append(s: String) { text += s }
+        /** Show it anew (its buttons changed). */
+        fun touch() = changed(this)
     }
 
     interface Listener {

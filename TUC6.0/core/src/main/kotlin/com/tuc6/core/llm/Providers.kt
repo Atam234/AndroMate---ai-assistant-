@@ -51,6 +51,8 @@ class VisionRequest(
     val imageWidth: Int,
     val imageHeight: Int,
     val thinking: Thinking = Thinking.LOW,
+    /** Sound to listen to, as a WAV file (Gemini only). */
+    val wav: ByteArray? = null,
 )
 
 fun interface HttpTransport {
@@ -136,6 +138,7 @@ object Wire {
                     put("role", "user")
                     putJsonArray("parts") {
                         req.jpeg?.let { j -> addJsonObject { putJsonObject("inline_data") { put("mime_type", "image/jpeg"); put("data", b64(j)) } } }
+                        req.wav?.let { w -> addJsonObject { putJsonObject("inline_data") { put("mime_type", "audio/wav"); put("data", b64(w)) } } }
                         addJsonObject { put("text", req.userText) }
                     }
                 }

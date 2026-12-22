@@ -185,6 +185,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(6), dp(10), dp(2)) }
         earChip = chip("Jarvis", Glyph.MIC) { toggleEar() }.also { row.addView(it) }
         row.addView(chip("Point on screen", Glyph.TARGET) { prefill("show me the ") })
+        row.addView(chip("Read the screen", Glyph.READ) { tuc.jarvis.send("read the whole screen") })
         row.addView(chip("Go through the screen", Glyph.LIST) { tuc.jarvis.send("go through the screen one by one") })
         row.addView(chip("Teach me", Glyph.TEACH) { prefill("teach me how to ") })
         row.addView(chip("Camera", Glyph.CAMERA) { startActivity(Intent(this@ChatActivity, CameraActivity::class.java)) })
@@ -290,6 +291,11 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             extra.addView(chip("No", Glyph.CROSS, Hud.AMBER) { log.answer(m, false) })
         }
         m.answered?.let { extra.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it) "✓ Yes" else "✗ No"; setPadding(0, dp(6), 0, 0) }) }
+        // Any answer longer than a line can be read aloud, to its end.
+        if (m.who == ChatLog.Who.TUC && m.question == null && m.text.length >= READABLE && !m.text.startsWith("⟳")) {
+            val on = tuc.jarvis.reads(m)
+            extra.addView(chip(if (on) "Stop reading" else "Read aloud", if (on) Glyph.STOP else Glyph.SOUND, if (on) Hud.AMBER else Hud.CYAN) { tuc.jarvis.readAloud(m) })
+        }
         m.replay?.let { i ->
             extra.addView(chip("Point again on screen", Glyph.POINT) { TucAccessibilityService.instance?.replay(i) })
         }
@@ -379,7 +385,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             input.hint = when { log.state != ChatLog.State.LISTENING -> "Message Jarvis…"; log.heard.isBlank() -> "Listening…"; else -> log.heard }
             sendDial.active = log.state == ChatLog.State.THINKING || log.state == ChatLog.State.ACTING
         }
-        stopChip.visibility = if (log.state == ChatLog.State.ACTING || tuc.jarvis.working) View.VISIBLE else View.GONE
+        stopChip.visibility = if (log.state == ChatLog.State.ACTING || tuc.jarvis.working || tuc.jarvis.talking) View.VISIBLE else View.GONE
     }
 
     private fun refreshPower() {
@@ -419,11 +425,12 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
 
     companion object {
         private const val PAGE = 60
+        private const val READABLE = 60
         private val BG = Color.rgb(3, 9, 18)
         private val EXAMPLES = listOf(
             "Turn on the flashlight" to Glyph.BOLT, "Open YouTube and search lofi" to Glyph.PLAY,
             "Show me the Play Store" to Glyph.TARGET, "Read my notifications" to Glyph.BELL,
-            "Turn on dark mode" to Glyph.GEAR, "Close all apps" to Glyph.CROSS,
+            "Turn on dark mode" to Glyph.GEAR, "Read the whole screen" to Glyph.READ,
             "Call Mom" to Glyph.PERSON, "What should I cook for dinner tonight?" to Glyph.LIST,
         )
     }

@@ -2,6 +2,7 @@ package com.tuc6.core.agent
 
 import com.tuc6.core.grounding.GroundingParser
 import com.tuc6.core.grounding.Prompts
+import com.tuc6.core.hear.Hearing
 import com.tuc6.core.llm.LlmClient
 import com.tuc6.core.llm.Thinking
 import com.tuc6.core.llm.VisionRequest
@@ -13,6 +14,7 @@ import com.tuc6.core.model.MarkTarget
 import com.tuc6.core.model.PlacedMark
 import com.tuc6.core.model.RawMark
 import com.tuc6.core.model.UiElement
+import com.tuc6.core.safety.Guard
 import com.tuc6.core.snap.FastPointer
 import com.tuc6.core.snap.Mentions
 import com.tuc6.core.snap.PhraseFinder
@@ -41,6 +43,8 @@ class TucBrain(
     private val language: String = "the language of the question",
     /** Answers the chat's questions in words; a quicker model than the one that points, if there is one. */
     private val talker: LlmClient = brain,
+    /** Listens to what was said; must be a model that takes sound (Gemini). */
+    private val ears: LlmClient = talker,
 ) {
     private val maxMarks = 4
 
@@ -56,10 +60,31 @@ class TucBrain(
         }
         val subject = FastPointer.subject(question) ?: return null
         val hits = PhraseFinder.find(subject, frame).filter { it.complete }
-        if (hits.isEmpty()) return null
+        if (hits.isEmpty()) return byEar(subject, frame)
         val shape = if (hits.size == 1) MarkShape.ARROW else MarkShape.CIRCLE
         return Answer("", hits.map { PlacedMark(shape, it.rect, it.text.take(40), Certainty.CONFIRMED, elementId = it.element?.id) }, quick = true)
     }
+
+    /** The name was heard, not read: "pesbuk" still finds the label that sounds like it, if only one does. */
+    private fun byEar(subject: String, frame: Frame): Answer? {
+        val labels = frame.elements.filter {
+            (it.kind == UiElement.Kind.NODE || it.kind == UiElement.Kind.OCR_LINE) && !it.password && it.text.length in 3..30 &&
+                !Guard.sensitive(it.text) && !Guard.irreversible(it.text)
+        }
+        val name = Hearing.closest(subject, labels.map { it.text }) ?: return null
+        val e = labels.first { it.text == name }
+        return Answer("", listOf(PlacedMark(MarkShape.ARROW, e.bounds, e.text, Certainty.CONFIRMED, elementId = e.id)), quick = true)
+    }
+
+    /** What the person said in [wav], in their own words; "" when nobody spoke. [apps]: names it may hear. */
+    fun hear(wav: ByteArray, apps: List<String>): String =
+        said(ears.ask(VisionRequest("", Prompts.hear(apps), null, 0, 0, Thinking.MINIMAL, wav))).replace(Regex("\\s+"), " ")
+
+    /** All the text in the picture, for reading aloud; "" when there is none. */
+    fun copyText(frame: Frame): String =
+        said(brain.ask(VisionRequest("", Prompts.TRANSCRIBE, frame.jpeg, frame.width, frame.height, Thinking.MINIMAL)))
+
+    private fun said(reply: String) = reply.trim().trim('"', '\u201c', '\u201d').trim().let { if (it.trimEnd('.').equals("(nothing)", ignoreCase = true)) "" else it }
 
     /**
      * The quick arrow answers [question] by itself: a plain "show me X", and X was found by name.
@@ -84,7 +109,7 @@ class TucBrain(
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
         val many = Mentions.wantsMany(question)
         val reply = brain.ask(
-            VisionRequest(Prompts.system(frame.source, space, language, many), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, Thinking.MINIMAL),
+            VisionRequest(Prompts.system(frame.source, space, language, many), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, thinking(question)),
         )
         val limit = if (many) Mentions.MAX_MANY else maxMarks
         val marks = dedupe(GroundingParser.parse(reply, space).take(limit).mapNotNull { place(it, frame) })
@@ -120,9 +145,12 @@ class TucBrain(
      */
     fun chat(question: String, history: List<Pair<String, String>> = emptyList(), about: String = "", onText: (String) -> Unit = {}): String {
         fun clean(t: String) = GroundingParser.speakable(t).ifBlank { t.trim() }
-        val req = VisionRequest(Prompts.chat(language, about), Prompts.chatTurns(question, history), null, 0, 0, Thinking.MINIMAL)
-        return clean(talker.stream(req) { onText(clean(it)) })
+        val req = VisionRequest(Prompts.chat(language, about), Prompts.chatTurns(question, history), null, 0, 0, thinking(question))
+        // A hard question goes to the better model, which may think for a moment; it still writes as it goes.
+        return clean((if (Depth.hard(question)) brain else talker).stream(req) { onText(clean(it)) })
     }
+
+    private fun thinking(question: String) = if (Depth.hard(question)) Thinking.LOW else Thinking.MINIMAL
 
     /** Checks the key and model with a text-only call; returns the model's short reply. */
     fun ping(): String = brain.ask(VisionRequest("", "Reply with exactly: OK", null, 0, 0, Thinking.MINIMAL)).trim()

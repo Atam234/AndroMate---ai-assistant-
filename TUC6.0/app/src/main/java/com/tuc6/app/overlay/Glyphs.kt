@@ -17,7 +17,7 @@ import kotlin.math.sin
 /** TUC's own line icons, drawn in light like the rest of the HUD (no emoji, no icon font). */
 enum class Glyph {
     MIC, SEND, GEAR, PLUS, CAMERA, TARGET, LIST, TEACH, LIVE, STOP, CHECK, CROSS, WARN, BOLT, SPIN, POINT,
-    BACK, NEXT, PLAY, PAUSE, SOUND, MUTE, POWER, DOT, RING, BLOCK, KEY, BELL, BATTERY, PERSON, SHIELD,
+    BACK, NEXT, PLAY, PAUSE, SOUND, MUTE, POWER, DOT, RING, BLOCK, KEY, BELL, BATTERY, PERSON, SHIELD, READ,
 }
 
 /**
@@ -76,6 +76,10 @@ object Glyphs {
                 fl.addCircle(0f, 0f, 0.06f, Path.Direction.CW)
             }
             Glyph.LIST -> for (y in listOf(-0.26f, 0f, 0.26f)) { fl.addRect(-0.42f, y - 0.05f, -0.32f, y + 0.05f, Path.Direction.CW); seg(st, -0.18f, y, 0.42f, y) }
+            Glyph.READ -> { // a page of text
+                st.moveTo(0.16f, -0.42f); st.lineTo(-0.32f, -0.42f); st.lineTo(-0.32f, 0.42f); st.lineTo(0.32f, 0.42f); st.lineTo(0.32f, -0.26f); st.close()
+                seg(st, -0.16f, -0.14f, 0.16f, -0.14f); seg(st, -0.16f, 0.04f, 0.16f, 0.04f); seg(st, -0.16f, 0.22f, 0.06f, 0.22f)
+            }
             Glyph.TEACH -> {
                 st.moveTo(0f, -0.2f); st.lineTo(-0.42f, -0.3f); st.lineTo(-0.42f, 0.26f); st.lineTo(0f, 0.34f); st.close()
                 st.moveTo(0f, -0.2f); st.lineTo(0.42f, -0.3f); st.lineTo(0.42f, 0.26f); st.lineTo(0f, 0.34f)

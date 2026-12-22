@@ -145,6 +145,55 @@ class HudPreviewTest {
         save(ask, "hud-agent-confirm.png")
     }
 
+    /** A long article read aloud: the paragraph is framed, the strip at the bottom has the sentence and its dials. */
+    @Test fun readingAloud() {
+        val shot = article()
+        val c = Canvas(shot)
+        render(MarkView(ctx).apply { showReading(Rect(60f, 1010f, 1110f, 330f), MarkView.Mapping.IDENTITY) }, c, w, h)
+        val bar = AgentBar(ctx, ctx.getSystemService(WindowManager::class.java)) {}
+            .apply { reading("READING ▸ 4/38", "The farmers planted the first seedlings in June, when the rain had softened the ground.", paused = false) }
+        val spec = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY)
+        bar.view.measure(spec, View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST))
+        c.save(); c.translate(0f, h - 190f - bar.view.measuredHeight); renderWrap(bar.view, c); c.restore()
+        save(shot, "hud-read.png")
+    }
+
+    private fun article(): Bitmap {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawColor(Color.rgb(250, 250, 248))
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = Color.rgb(24, 24, 28); p.textSize = 84f; c.drawText("A year in the rice fields", 60f, 280f, p)
+        p.textSize = 46f; p.color = Color.rgb(60, 60, 68)
+        val paragraphs = listOf(
+            listOf("The village wakes before the sun does. By five", "the kettles are on, and the dogs have already", "gone down to look at the water. Nobody hurries;", "the day is long enough for all of it.", "The old canal still feeds every field."),
+            listOf("The farmers planted the first seedlings in June,", "when the rain had softened the ground. A row takes", "a family of four most of a morning, and there are", "sixty rows between the road and the river.", "By July the whole valley is green."),
+            listOf("Then comes the waiting. The water has to stay at", "the height of a hand, so somebody walks the edges", "twice a day with a small spade, closing one gap", "and opening another.", "In October the colour turns."),
+        )
+        var y = 420f
+        for (lines in paragraphs) { y += 40f; for (l in lines) { c.drawText(l, 60f, y + 20f, p); y += 66f }; y += 230f }
+        return b
+    }
+
+    /** The new choices in Settings: who listens to an order, and how long an arrow stays. */
+    @Test fun hearingAndArrowCards() {
+        for ((words, name) in listOf("Gemini knows Tagalog" to "app-hearing.png", "How long an arrow stays" to "app-arrows.png")) {
+            val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            render(a.window.decorView, Canvas(b), w, h)
+            val found = ArrayList<View>()
+            a.window.decorView.findViewsWithText(found, words, View.FIND_VIEWS_WITH_TEXT)
+            val note = found.single()
+            val scroll = generateSequence(note.parent) { it.parent }.first { it is android.widget.ScrollView } as android.widget.ScrollView
+            val r = android.graphics.Rect(); note.getDrawingRect(r); scroll.offsetDescendantRectToMyCoords(note, r)
+            scroll.scrollTo(0, r.top - 900)
+            render(a.window.decorView, Canvas(b), w, h)
+            save(b, name)
+            a.finish()
+        }
+    }
+
     /** Camera ONE BY ONE: every thing numbered, the second one locked on, with the caption and the tour bar. */
     @Test fun cameraTour() {
         val shot = desk()

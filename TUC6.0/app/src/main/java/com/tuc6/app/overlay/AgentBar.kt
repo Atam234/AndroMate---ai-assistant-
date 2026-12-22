@@ -15,7 +15,12 @@ import android.widget.LinearLayout
  * It hides itself while the agent looks at or touches the screen, so it never gets in the way.
  */
 @SuppressLint("SetTextI18n")
-class AgentBar(private val ctx: Context, private val wm: WindowManager, private val onStop: () -> Unit) {
+class AgentBar(
+    private val ctx: Context, private val wm: WindowManager,
+    /** Back, pause or go on, and next, while a text is read aloud. */
+    private val onRead: (com.tuc6.core.read.ReadIntent.Command) -> Unit = {},
+    private val onStop: () -> Unit,
+) {
     private val d = ctx.resources.displayMetrics.density
     private val root = FrameLayout(ctx)
     private val panel = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)) }
@@ -23,6 +28,11 @@ class AgentBar(private val ctx: Context, private val wm: WindowManager, private 
     private val body = Hud.label(HudTextView(ctx), sizeSp = 14.5f).apply { maxLines = 3 }
     private val stop = button("Stop", Glyph.STOP, Hud.RED) { onStop() }
     private val answers = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END; visibility = View.GONE }
+    private val controls = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; visibility = View.GONE }
+    private val pause = HudKit.dial(ctx, Glyph.PAUSE, "Pause") {
+        onRead(if (paused) com.tuc6.core.read.ReadIntent.Command.GO_ON else com.tuc6.core.read.ReadIntent.Command.PAUSE)
+    }
+    private var paused = false
     private var answer: ((Boolean) -> Unit)? = null
     var isShown = false
         private set
@@ -43,6 +53,11 @@ class AgentBar(private val ctx: Context, private val wm: WindowManager, private 
         answers.addView(button("No", Glyph.CROSS, Hud.TEXT_DIM) { reply(false) })
         answers.addView(button("Yes, do it", Glyph.CHECK, Hud.AMBER) { reply(true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
         panel.addView(answers, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        fun control(v: View) = controls.addView(v, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12); marginEnd = dp(12) })
+        control(HudKit.dial(ctx, Glyph.BACK, "Back") { onRead(com.tuc6.core.read.ReadIntent.Command.BACK) })
+        control(pause)
+        control(HudKit.dial(ctx, Glyph.NEXT, "Next") { onRead(com.tuc6.core.read.ReadIntent.Command.NEXT) })
+        panel.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         root.addView(panel, FrameLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), 0, dp(10), 0) })
         style(Hud.CYAN)
     }
@@ -50,7 +65,28 @@ class AgentBar(private val ctx: Context, private val wm: WindowManager, private 
     /** The bar's view, for previews and tests. */
     val view: View get() = root
 
-    fun show() { if (!isShown) { wm.addView(root, lp); isShown = true } }
+    /** [low]: at the bottom, out of the way of the text being read. */
+    fun show(low: Boolean = false) {
+        val at = if (low) Gravity.BOTTOM else Gravity.TOP
+        if (isShown && lp.gravity == at) return
+        if (isShown) runCatching { wm.removeView(root) }
+        lp.gravity = at; lp.y = dp(if (low) 64 else 34)
+        body.maxLines = if (low) 8 else 3
+        controls.visibility = if (low) View.VISIBLE else View.GONE
+        // A long text takes longer than the screen's own time-out.
+        val awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        lp.flags = if (low) lp.flags or awake else lp.flags and awake.inv()
+        wm.addView(root, lp); isShown = true
+    }
+
+    /** One line of a text being read aloud. */
+    fun reading(headline: String, text: String, paused: Boolean) {
+        this.paused = paused
+        pause.glyph = if (paused) Glyph.PLAY else Glyph.PAUSE
+        show(low = true)
+        step(headline, text)
+    }
+
     fun dismiss() { if (isShown) { runCatching { wm.removeView(root) }; isShown = false }; reply(false) }
 
     /** Out of the way while the agent takes a screenshot or touches the screen. */

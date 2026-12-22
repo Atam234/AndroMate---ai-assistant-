@@ -48,3 +48,11 @@ The shipped setting is **Mataas**: boost 2.0, threshold 0.05, the four "Jarvis" 
 
 Card 4 in the app shows a live meter of how loud the microphone hears you. It also shows when the
 name was last heard, so a missed call can be checked on the phone itself.
+
+## How late the name is reported
+
+With the settings of High, the same 99 clips of the name, each alone and followed at once by other words
+(1188 scenes, 1080 heard): the spotter reports the name 0.24 s after its end in the middle case, 0.49 s in
+one of ten, 0.62 s at the latest. So the recording of the order (`core/hear/Tape.kt`) starts with the last
+0.8 s before the report; with 0.5 s, 79 of the 1080 could have lost the first syllable of an order said in
+the same breath.

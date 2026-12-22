@@ -81,10 +81,13 @@ class Settings(context: Context) {
         get() = p.getString("language", null)?.takeUnless { it.startsWith("the language of the question") } ?: "English"
         set(v) = p.edit().putString("language", v).apply()
 
-    /** Seconds before marks remove themselves (bigarrow: every arrow ends by itself). */
-    var markSeconds: Int
-        get() = p.getInt("mark.seconds", 12)
-        set(v) = p.edit().putInt("mark.seconds", v.coerceIn(3, 120)).apply()
+    /** How long arrows stay, in seconds; 0 = until you tap what they point at (or clear them). */
+    var markHold: Int
+        get() = p.getInt("mark.hold", 0)
+        set(v) = p.edit().putInt("mark.hold", v.coerceIn(0, 600)).apply()
+
+    /** [markHold] in milliseconds. Even "until I tap it" ends: an arrow forgotten for ten minutes goes. */
+    val markMs: Long get() = if (markHold == 0) MARK_LIMIT_MS else markHold * 1000L
 
     /** Read typed answers aloud too (voice questions are always answered aloud). */
     var speak: Boolean
@@ -95,6 +98,11 @@ class Settings(context: Context) {
     var voiceLanguage: String
         get() = p.getString("voice.language", "fil-PH")!!
         set(v) = p.edit().putString("voice.language", v).apply()
+
+    /** Orders are heard by Gemini (it knows Taglish and app names) instead of the phone's speech recognizer. */
+    var smartEars: Boolean
+        get() = p.getBoolean("voice.smart", true)
+        set(v) = p.edit().putBoolean("voice.smart", v).apply()
 
     /** The phone's voice that reads Tagalog ("" = the best one it has). */
     var filipinoVoice: String
@@ -170,6 +178,7 @@ class Settings(context: Context) {
     }
 
     companion object {
+        const val MARK_LIMIT_MS = 10 * 60_000L
         /** Until the model list has been read; then the newest live model the key can use. */
         const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-09-2025"
     }

@@ -9,13 +9,17 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import com.tuc6.app.tuc
 import com.tuc6.core.agent.Spoken
+import com.tuc6.core.hear.Hearing
+import com.tuc6.core.hear.Tape
+import com.tuc6.core.read.Reading
 import java.util.Locale
 
 /**
  * Ears and mouth, on the phone's own engines (AndroMate used termux-speech-to-text and
  * termux-tts-speak; this is the same pair as Android APIs). A Filipino voice reads Tagalog and Taglish,
- * an English one reads English ([Spoken]); hears Filipino, English and Taglish.
- * Call from the main thread.
+ * an English one reads English ([Spoken]). Hears Filipino, English and Taglish: with Gemini's ears
+ * when it can ([SmartEars]), else with the phone's recognizer, whose several guesses are weighed
+ * against what is on this phone ([Hearing]). Call from the main thread.
  */
 class Voice(private val context: Context) {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -66,9 +70,9 @@ class Voice(private val context: Context) {
     /** An online voice failed: until then the phone's own voices speak. */
     private var offlineUntil = 0L
 
-    /** The voice for [s]. With the answer language set to Filipino, one voice says everything, "Yes?" too. */
-    private fun tune(t: TextToSpeech, s: String, add: Boolean) {
-        inFilipino = Spoken.wantsFilipino(context.tuc.settings.language) || (add && inFilipino) || Spoken.filipino(s) == true
+    /** The voice for [s]: [filipino] when it is known, else by the words. With the answer language set to Filipino, one voice says everything, "Yes?" too. */
+    private fun tune(t: TextToSpeech, s: String, add: Boolean, filipino: Boolean?) {
+        inFilipino = filipino ?: (Spoken.wantsFilipino(context.tuc.settings.language) || (add && inFilipino) || Spoken.filipino(s) == true)
         if (inFilipino) {
             val usable = filipinoVoices.filter { !it.isNetworkConnectionRequired || android.os.SystemClock.elapsedRealtime() >= offlineUntil }
             val v = usable.firstOrNull { it.name == context.tuc.settings.filipinoVoice } ?: usable.firstOrNull()
@@ -79,17 +83,30 @@ class Voice(private val context: Context) {
     }
 
     private var session: Session? = null
+    private val smart by lazy { SmartEars(context) }
 
     /**
      * Hears one sentence. [onReady] runs when the microphone is really open (speak from here on),
      * [onPartial] gets the words so far, [onLevel] how loud they are (0..1), [onText] the sentence,
      * [onError] a short reason. [afterMs]: wait first, for another listener to let the microphone go.
+     * [tape]: the wake ear is recording already. [onAgain]: Gemini could not listen, so the phone's
+     * recognizer is about to: the microphone must be free, and the sentence said once more.
      */
     fun listen(
         onReady: () -> Unit = {}, onPartial: (String) -> Unit = {}, onLevel: (Float) -> Unit = {},
-        onError: (String) -> Unit = {}, afterMs: Long = 0, onText: (String) -> Unit,
+        onError: (String) -> Unit = {}, afterMs: Long = 0, tape: Tape? = null, onAgain: () -> Unit = {}, onText: (String) -> Unit,
     ) {
         session?.drop()
+        if (tape == null && !SmartEars.usable(context)) { smart.drop(); phone(onReady, onPartial, onLevel, onError, afterMs, onText); return }
+        smart.listen(tape, afterMs, onReady, onPartial, onLevel, onNothing = onError, onBroken = { why ->
+            onAgain()
+            onPartial("$why Say it again after the chime.")
+            phone(onReady, onPartial, onLevel, onError, MIC_FREE_MS, onText)
+        }, onText = onText)
+    }
+
+    /** With the phone's own recognizer. */
+    private fun phone(onReady: () -> Unit, onPartial: (String) -> Unit, onLevel: (Float) -> Unit, onError: (String) -> Unit, afterMs: Long, onText: (String) -> Unit) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) { onError("This phone has no speech recognizer. Install or turn on the Google app."); return }
         session = Session(onReady, onPartial, onLevel, onError, onText).also { it.open(afterMs) }
     }
@@ -127,6 +144,10 @@ class Voice(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
             putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", if (lang == ENGLISH) arrayOf("en-PH", "fil-PH") else arrayOf("en-US", "en-PH"))
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // Its other guesses too: the right one is often the second ("iyon ang ilaw" / "i-on ang ilaw").
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            if (android.os.Build.VERSION.SDK_INT >= 33)
+                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(Names.now().apps.take(60) + Hearing.SETTINGS))
             // Long enough to breathe in the middle of a sentence without being cut off.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
@@ -136,13 +157,14 @@ class Voice(private val context: Context) {
         private fun alive(ms: Long) { main.removeCallbacks(giveUp); main.postDelayed(giveUp, ms) }
 
         private fun settle(why: String) { if (partial.isNotBlank()) finish(partial) else fail(why) }
-        private fun finish(text: String) { if (over) return; drop(); onText(text) }
+        private fun finish(vararg guesses: String) { if (over) return; drop(); onText(Hearing.best(guesses.toList(), Names.now(), context.tuc.settings.wakeName)) }
         fun fail(why: String) { if (over) return; drop(); onError(why) }
 
         /** Ends without telling anyone. */
         fun drop() { over = true; main.removeCallbacks(giveUp); runCatching { recognizer?.cancel() } }
 
-        private fun words(b: Bundle) = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull { it.isNotBlank() }.orEmpty()
+        private fun guesses(b: Bundle) = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
+        private fun words(b: Bundle) = guesses(b).firstOrNull().orEmpty()
 
         override fun onReadyForSpeech(params: Bundle?) { if (!over && !told) { told = true; onReady() } }
         override fun onRmsChanged(rmsdB: Float) { if (!over) onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f)) }
@@ -153,7 +175,7 @@ class Voice(private val context: Context) {
         }
         /** The sentence is over; the final wording should follow at once, else the words so far are it. */
         override fun onEndOfSpeech() { if (!over && partial.isNotBlank()) alive(FINAL_MS) }
-        override fun onResults(results: Bundle) { val w = words(results); if (w.isNotBlank()) finish(w) else settle(NOTHING) }
+        override fun onResults(results: Bundle) { val g = guesses(results); if (g.isNotEmpty()) finish(*g.toTypedArray()) else settle(NOTHING) }
 
         override fun onError(error: Int) {
             if (over) return
@@ -185,16 +207,27 @@ class Voice(private val context: Context) {
 
     /**
      * Speaks [text], or adds it after what is being said ([add]: the next sentence of the same answer).
-     * [onDone] runs on the main thread when it has been said (or at once if it cannot be).
+     * However long it is: the engine takes about 4000 letters at once, so a long text goes in sentences.
+     * [filipino]: which voice, when it is known. [onDone] runs on the main thread when it has been
+     * said (or at once if it cannot be).
      */
-    fun say(text: String, add: Boolean = false, onDone: (() -> Unit)? = null) = speak(text, add, again = false, onDone)
+    fun say(text: String, add: Boolean = false, filipino: Boolean? = null, onDone: (() -> Unit)? = null) {
+        val pieces = if (text.length > LONG) Reading.lines(text).ifEmpty { listOf(text) } else listOf(text)
+        pieces.forEachIndexed { i, p -> speak(p, add || i > 0, filipino, again = false, onDone.takeIf { i == pieces.lastIndex }) }
+    }
+
+    /** How fast to speak, against the phone's own setting (1 = as set there). */
+    fun pace(factor: Float) {
+        val own = runCatching { android.provider.Settings.Secure.getInt(context.contentResolver, android.provider.Settings.Secure.TTS_DEFAULT_RATE, 100) }.getOrDefault(100)
+        runCatching { tts?.setSpeechRate(own / 100f * factor) }
+    }
 
     /** [again]: an online voice could not say it, so this is the second and last try. */
-    private fun speak(text: String, add: Boolean, again: Boolean, onDone: (() -> Unit)?) {
+    private fun speak(text: String, add: Boolean, filipino: Boolean?, again: Boolean, onDone: (() -> Unit)?) {
         val t = tts
         val s = Spoken.readable(text)
         if (!ttsReady || t == null || s.isBlank()) { onDone?.let { main.post(it) }; return }
-        tune(t, s, add)
+        tune(t, s, add, filipino)
         val online = !again && t.voice?.isNetworkConnectionRequired == true
         val id = "tuc${counter++}"
         if (onDone != null) synchronized(pending) { pending[id] = onDone }
@@ -206,14 +239,18 @@ class Voice(private val context: Context) {
                 if (online && utteranceId == id) main.post {
                     offlineUntil = android.os.SystemClock.elapsedRealtime() + OFFLINE_MS
                     val cb = synchronized(pending) { pending.remove(id) }
-                    speak(s, add = true, again = true, onDone = cb)
+                    speak(s, add = true, filipino, again = true, onDone = cb)
                 } else finish(utteranceId)
             }
             override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
         })
         if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
-        // A TTS engine that never reports back must not leave TUC deaf: give up waiting after a while.
-        main.postDelayed({ finish(id) }, 1500L + s.length * 90L)
+        if (onDone != null) expect(id, 1500L + s.length * 90L)
+    }
+
+    /** A speech engine that never reports back must not leave TUC deaf; one that is only slow is waited for. */
+    private fun expect(id: String, ms: Long, more: Int = 60) {
+        main.postDelayed({ if (more > 0 && synchronized(pending) { id in pending } && speaking) expect(id, 1000, more - 1) else finish(id) }, ms)
     }
 
     private fun finish(id: String?) {
@@ -227,12 +264,14 @@ class Voice(private val context: Context) {
     /** Stops talking only (the wake name heard while TUC speaks means "listen to me"). */
     fun hush() { runCatching { tts?.stop() } }
 
-    fun stop() { tts?.stop(); session?.fail(NOTHING) }
+    fun stop() { tts?.stop(); session?.fail(NOTHING); smart.cancel() }
 
-    fun release() { session?.drop(); recognizer?.destroy(); tts?.shutdown(); recognizer = null; tts = null }
+    fun release() { session?.drop(); smart.drop(); recognizer?.destroy(); tts?.shutdown(); recognizer = null; tts = null }
 
     private companion object {
         const val ENGLISH = "en-US"
+        const val LONG = 900
+        const val MIC_FREE_MS = 250L
         /** Speech Services by Google: the engine that has Filipino. */
         const val GOOGLE = "com.google.android.tts"
         val FIL_PH = Locale("fil", "PH")

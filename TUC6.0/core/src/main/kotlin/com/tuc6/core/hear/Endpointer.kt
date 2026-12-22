@@ -1,0 +1,121 @@
+package com.tuc6.core.hear
+
+import kotlin.math.log10
+import kotlin.math.sqrt
+
+/** The room's own loudness in dB: follows it down at once and up slowly, so a voice does not lift it. */
+class NoiseFloor(start: Float = Float.NaN) {
+    var db = start; private set
+
+    /** [ms] of sound at [level] dB went by. A microphone that is off gives pure zeros: that is no room. */
+    fun add(level: Float, ms: Int) {
+        if (level <= SILENCE_DB) return
+        db = when {
+            db.isNaN() || level < db -> level.coerceAtLeast(SILENCE_DB)
+            else -> minOf(level, db + ms * RISE_PER_MS)
+        }
+    }
+
+    companion object {
+        private const val RISE_PER_MS = 0.0025f // 2.5 dB a second
+        const val SILENCE_DB = -75f
+
+        fun loudness(pcm: ShortArray, from: Int, to: Int): Float {
+            var sum = 0.0
+            for (i in from until to) { val v = pcm[i] / 32768.0; sum += v * v }
+            val rms = sqrt(sum / maxOf(1, to - from))
+            return if (rms <= 0.0) SILENCE_DB else (20 * log10(rms)).toFloat().coerceAtLeast(SILENCE_DB)
+        }
+    }
+}
+
+/**
+ * Hears where one spoken order starts and ends, in 20 ms steps at 16 kHz. A pause to breathe does
+ * not end it; a cough does not start it. [headMs]: how much of the sound came before the listening
+ * began (the end of the wake name): it does not count as the order, but is kept with one said in
+ * the same breath, so the first syllable is never cut.
+ */
+class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headMs: Int = 0) {
+    enum class State { WAITING, SPEAKING, DONE, NOTHING }
+
+    var state = State.WAITING; private set
+    private var heardMs = 0
+    private var voicedMs = 0
+    private var quietMs = 0
+    private var deafMs = headMs
+    private var startMs = 0
+    /** How loud this voice gets: a room or a TV far below it is not the voice going on. */
+    private var loudest = NoiseFloor.SILENCE_DB
+    private var recent = 0 // the last 16 steps, one bit each: voice or not
+    /** How long nothing was said yet. */
+    val waitedMs: Int get() = if (state == State.WAITING) heardMs else 0
+
+    /** TUC's own chime is about to sound: it is not a voice. */
+    fun ignore(ms: Int) { deafMs = maxOf(deafMs, ms) }
+
+    /** Hears [pcm] up to [to], in whole steps from [from]. Returns how far it got. */
+    fun add(pcm: ShortArray, from: Int, to: Int): Int {
+        var i = from
+        while (i + STEP <= to && state != State.DONE && state != State.NOTHING) { step(NoiseFloor.loudness(pcm, i, i + STEP)); i += STEP }
+        return i
+    }
+    fun add(pcm: ShortArray): State { add(pcm, 0, pcm.size); return state }
+
+    private fun step(db: Float) {
+        heardMs += STEP_MS
+        if (deafMs > 0) { deafMs -= STEP_MS; return }
+        val base = if (floor.db.isNaN()) db else floor.db
+        val voice = db > base + OVER_DB && db > LOWEST_DB && (state != State.SPEAKING || db > loudest - FAR_DB)
+        if (voice) loudest = maxOf(loudest - 0.05f, db)
+        floor.add(db, if (state == State.SPEAKING) STEP_MS / 2 else STEP_MS)
+        recent = (recent shl 1 or if (voice) 1 else 0) and 0xFFFF
+        when (state) {
+            State.WAITING -> if (Integer.bitCount(recent) >= 8) { // 160 ms of voice within 320 ms
+                state = State.SPEAKING; startMs = (heardMs - 16 * STEP_MS).coerceAtLeast(0); voicedMs = 160; quietMs = 0
+            } else if (heardMs >= WAIT_MS) state = State.NOTHING
+            State.SPEAKING -> {
+                if (voice) { voicedMs += STEP_MS; quietMs = 0 } else quietMs += STEP_MS
+                // A word or two may be only the start of an order: wait a little longer after those.
+                if (quietMs >= if (voicedMs < 600) 1300 else 1000) state = State.DONE
+                if (heardMs - startMs >= LONGEST_MS) state = State.DONE
+            }
+            else -> Unit
+        }
+    }
+
+    /** The samples of the order in everything heard: from just before the first word to just after the last. */
+    fun span(total: Int): IntRange {
+        val sameBreath = headMs > 0 && startMs <= headMs + 600
+        val from = (if (sameBreath) 0 else (startMs - 300).coerceAtLeast(0) * PER_MS).coerceAtMost(total)
+        val to = ((heardMs - (quietMs - 300).coerceAtLeast(0)) * PER_MS).coerceIn(from, total)
+        return from until to
+    }
+
+    companion object {
+        const val RATE = 16_000
+        private const val PER_MS = RATE / 1000
+        private const val STEP_MS = 20
+        const val STEP = STEP_MS * PER_MS
+        private const val OVER_DB = 8f
+        private const val LOWEST_DB = -58f
+        private const val FAR_DB = 26f
+        const val WAIT_MS = 6_000
+        const val LONGEST_MS = 25_000
+    }
+}
+
+/** 16 kHz mono sound as a WAV file, a quiet voice lifted so the model hears it well. */
+object Wav {
+    private const val TARGET = 0.6f
+    private const val MOST = 12f
+
+    fun of(pcm: ShortArray, rate: Int = Endpointer.RATE): ByteArray {
+        val peak = (pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0) / 32768f
+        val gain = if (peak <= 0f) 1f else (TARGET / peak).coerceIn(1f, MOST)
+        val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16)
+        b.putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
+        for (s in pcm) b.putShort((s * gain).toInt().coerceIn(-32768, 32767).toShort())
+        return b.array()
+    }
+}

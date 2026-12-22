@@ -28,8 +28,9 @@ import kotlin.math.sin
  * TUC's marks as a holographic HUD: a scan sweeps the screen, a reticle locks onto each target
  * (shrinking rings, rotating arcs, corner brackets), and a glowing leader line with flowing light
  * runs to a glass panel that names it. Placement still comes from bigarrow's layout, so panels sit
- * where they fit. Click-through (its window is not touchable) and every mark removes itself after
- * [lifetimeMs].
+ * where they fit. Click-through (its window is not touchable). Marks stay until they are cleared,
+ * at most [lifetimeMs]; [hidden] puts them away while what they point at is out of sight. After the
+ * first seconds they calm down: the dimming lifts and they are redrawn less often.
  */
 class MarkView(context: Context) : View(context) {
     /** Maps frame pixels (what the model saw) to this view's pixels. */
@@ -54,12 +55,35 @@ class MarkView(context: Context) : View(context) {
 
     private val ticker = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 1000; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
-        addUpdateListener { now = System.currentTimeMillis(); invalidate() }
+        addUpdateListener {
+            val at = System.currentTimeMillis()
+            if (hidden || (calm && at - now < CALM_FRAME_MS)) return@addUpdateListener
+            now = at; invalidate()
+        }
     }
     private val clearer = Runnable { clear() }
+    private val calm: Boolean get() = marks.isNotEmpty() && tapped < 0 && System.currentTimeMillis() - shownAt > CALM_AFTER_MS
+
+    /** The marks are kept but not drawn: what they point at is not on the screen just now. */
+    var hidden = false
+        set(v) {
+            if (field == v) return
+            field = v
+            if (!v) { shownAt = System.currentTimeMillis(); now = shownAt } // back again: it locks on anew
+            invalidate(); tell()
+        }
+    /** Told whether ordinary marks can be seen now. */
+    var onVisible: ((Boolean) -> Unit)? = null
+    private var toldVisible = false
+    private fun tell() {
+        val v = marks.isNotEmpty() && !hidden && tourFocus < 0
+        if (v != toldVisible) { toldVisible = v; onVisible?.invoke(v) }
+    }
 
     fun show(newMarks: List<PlacedMark>, map: Mapping = Mapping.IDENTITY) {
         scanRects = emptyList()
+        page = null
+        hidden = false
         tapped = -1
         marks = newMarks
         mapping = map
@@ -69,6 +93,29 @@ class MarkView(context: Context) : View(context) {
         shownAt = System.currentTimeMillis(); now = shownAt
         if (!ticker.isStarted) ticker.start()
         postDelayed(clearer, lifetimeMs)
+        tell()
+    }
+
+    // ---- reading aloud ---------------------------------------------------------------------------------
+
+    private var page: Rect? = null
+
+    /** The paragraph being read, framed ([r] null: not on the screen now). */
+    fun showReading(r: Rect?, map: Mapping) {
+        if (marks.isNotEmpty() || scanRects.isNotEmpty()) clear()
+        page = r; mapping = map
+        invalidate()
+    }
+
+    private fun drawReading(canvas: Canvas, r: Rect) {
+        val b = RectF(r.x - 8f * d, r.y - 6f * d, r.right + 8f * d, r.bottom + 6f * d)
+        fill.shader = null; fill.color = Color.argb(26, 0, 229, 255)
+        canvas.drawRoundRect(b, 6f * d, 6f * d, fill)
+        glow.pathEffect = null; glow.color = Hud.CYAN; glow.alpha = 220; glow.setShadowLayer(6f * d, 0f, 0f, Hud.CYAN)
+        glow.strokeWidth = 3f * d
+        canvas.drawLine(b.left, b.top + 4f * d, b.left, b.bottom - 4f * d, glow)
+        glow.strokeWidth = 1.6f * d
+        corners(canvas, b, min(16f * d, b.height() / 3f))
     }
 
     /** In a tour: the item being pointed at, or -1 for ordinary marks. */
@@ -81,6 +128,7 @@ class MarkView(context: Context) : View(context) {
     fun showTour(items: List<PlacedMark>, focus: Int, map: Mapping) {
         val again = focus != tourFocus || marks.isEmpty()
         marks = items; mapping = map; tourFocus = focus
+        page = null; hidden = false; tell()
         removeCallbacks(clearer)
         if (items.isEmpty()) { clear(); return }
         lifetimeMs = TOUR_LIFETIME_MS
@@ -98,7 +146,10 @@ class MarkView(context: Context) : View(context) {
     /** An "isa-isahin" tour is on: its marks move only with the tour. */
     val touring: Boolean get() = tourFocus >= 0
 
-    fun clear() { marks = emptyList(); scanRects = emptyList(); tapped = -1; tourFocus = -1; ticker.cancel(); removeCallbacks(clearer); invalidate() }
+    fun clear() {
+        marks = emptyList(); scanRects = emptyList(); page = null; tapped = -1; tourFocus = -1; hidden = false
+        ticker.cancel(); removeCallbacks(clearer); invalidate(); tell()
+    }
 
     // ---- scanning: the HUD at work while TUC thinks ----------------------------------------------
 
@@ -151,7 +202,9 @@ class MarkView(context: Context) : View(context) {
 
     private fun drawAll(canvas: Canvas) {
         now = System.currentTimeMillis()
+        page?.let { drawReading(canvas, mapping.rect(it)); return }
         if (marks.isEmpty()) { if (scanRects.isNotEmpty()) drawScan(canvas); return }
+        if (hidden) return
         val screen = Rect(0f, 0f, width.toFloat(), height.toFloat())
         if (tourFocus >= 0) { drawTour(canvas, screen); return }
         val targets = marks.map { mapping.rect(it.rect) }
@@ -282,7 +335,7 @@ class MarkView(context: Context) : View(context) {
 
     /** The rest of the screen dims, the targets stay clear: the eye goes straight to them. */
     private fun spotlight(canvas: Canvas, targets: List<Rect>) {
-        val a = (105 * lock * fade).toInt()
+        val a = (105 * lock * fade * (1f - ((t - DIM_S) / 1.2f).coerceIn(0f, 1f))).toInt() // only at first: you must be able to read and use the screen
         if (a <= 0) return
         val hole = Path().apply {
             fillType = Path.FillType.EVEN_ODD
@@ -550,6 +603,9 @@ class MarkView(context: Context) : View(context) {
     companion object {
         private const val SCAN_LIMIT_MS = 25_000L
         private const val TAP_FADE_MS = 650L
+        private const val DIM_S = 4f
+        private const val CALM_AFTER_MS = 9_000L
+        private const val CALM_FRAME_MS = 90L
         const val TOUR_LIFETIME_MS = 60 * 60_000L
     }
 }
