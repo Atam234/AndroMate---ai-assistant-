@@ -43,7 +43,7 @@ internal class LiveWriter(private val ctx: Context, private val tape: Tape, priv
     private fun open() = synchronized(this) {
         if (dead) return@synchronized
         val s = ctx.tuc.settings
-        val hints = HearingHints(if (s.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), names.apps.take(70) + Hearing.SETTINGS)
+        val hints = HearingHints(if (s.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), names.apps.take(70) + Hearing.SETTINGS + Hearing.WORDS)
         line = LiveLine(GeminiSetup.server, s.brain.apiKey, LiveWire.write(model, hints, ladder.level), ::got, ::ended)
     }
 
@@ -55,7 +55,8 @@ internal class LiveWriter(private val ctx: Context, private val tape: Tape, priv
         val pcm = tape.since(sent)
         if (pcm.isEmpty()) return@synchronized
         sent += pcm.size
-        // A quiet voice is lifted on its way.
+        // A quiet voice, or a whisper, is lifted on its way.
+        agc.maxGain = Agc.liftFor(tape.roomDb)
         val f = FloatArray(pcm.size) { pcm[it] / 32768f }
         agc.process(f)
         for (i in f.indices) pcm[i] = (f[i] * 32767f).toInt().toShort()

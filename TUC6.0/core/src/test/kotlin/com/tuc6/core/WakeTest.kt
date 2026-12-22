@@ -47,7 +47,7 @@ class WakeTest {
     @Test fun agcMatchesTheEvaluationScript() {
         // Same signal and expected values as the Python AGC that picked the settings.
         val x = FloatArray(3200) { i -> ((if (i < 1600) 0.01 else 0.4) * sin(i * 0.05)).toFloat() }
-        val agc = Agc()
+        val agc = Agc(maxGain = 12f, floor = 0.0015f)
         agc.process(x)
         val expected = mapOf(100 to -0.014863326, 1000 to -0.011330106, 1599 to -0.053442139, 1700 to -0.070430249, 3199 to 0.107164867)
         for ((i, v) in expected) assertTrue(abs(x[i] - v) < 2e-4, "sample $i: ${x[i]} vs $v")

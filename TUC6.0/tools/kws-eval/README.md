@@ -17,3 +17,13 @@ Each grid entry is `[keywords file, boost, threshold, agc]`. Every positive clip
 levels (normal, 10x and 30x quieter), clean and with white noise at 12 dB SNR; the negatives
 (sentences with sound-alikes: "Java is", "Travis", "Marvin", "harvest", "service"...) are streamed
 back to back at two levels to count false wakes.
+
+## A name at any moment, whispers, and whole orders
+
+`scenes.py` measures the app's own Kotlin code, together with the real spotter (`whisper.py` turns the clips into whispers):
+
+```bash
+env/bin/python scenes.py <model dir> clips <new dir> make
+(cd ../.. && WHISPER_SCENES=<new dir> gradle --no-configuration-cache :core:test --rerun --tests '*WhisperScenes')
+env/bin/python scenes.py <model dir> clips <new dir> run      # about two minutes on four cores
+```

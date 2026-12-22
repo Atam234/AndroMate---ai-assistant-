@@ -372,7 +372,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         if (!::stateLine.isInitialized) return
         stateLine.text = when (log.state) {
             ChatLog.State.IDLE -> "● READY" + if (log.status.isNotBlank()) " · ${log.status.take(60)}" else ""
-            ChatLog.State.LISTENING -> if (log.heard.isBlank()) "🎙 LISTENING… speak after the chime" else "🎙 ${log.heard.takeLast(60)}"
+            ChatLog.State.LISTENING -> (if (log.whisper) "🎙 WHISPER ▸ " else "🎙 ") + (if (log.heard.isNotBlank()) log.heard.takeLast(60) else if (log.whisper) "I hear you…" else "LISTENING… speak after the chime")
             ChatLog.State.THINKING -> "⟳ THINKING…"
             ChatLog.State.ACTING -> "⚙ WORKING… (STOP to end it)"
             ChatLog.State.LIVE -> "≋ LIVE"

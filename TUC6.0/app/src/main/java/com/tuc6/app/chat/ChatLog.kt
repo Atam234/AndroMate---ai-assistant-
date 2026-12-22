@@ -53,12 +53,15 @@ class ChatLog(private val ctx: Context) {
     val messages: List<Msg> get() = synchronized(list) { list.toList() }
 
     var state = State.IDLE
-        set(v) { if (field != v) { field = v; heard = ""; level = 0f; tellState() } }
+        set(v) { if (field != v) { field = v; heard = ""; level = 0f; whisper = false; tellState() } }
     /** The words heard so far, while listening. */
     var heard = ""
         set(v) { if (field != v) { field = v; tellState() } }
     /** How loud the voice is, 0..1, while listening. */
     var level = 0f
+        set(v) { if (field != v) { field = v; tellState() } }
+    /** What is being said is whispered. */
+    var whisper = false
         set(v) { if (field != v) { field = v; tellState() } }
     var status = ""
         private set

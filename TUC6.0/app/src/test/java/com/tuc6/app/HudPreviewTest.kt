@@ -79,6 +79,8 @@ class HudPreviewTest {
         ctx.tuc.settings.voiceLanguage = "fil-PH"
         save(activityShot { log.state = ChatLog.State.LISTENING; log.heard = "ituro mo ang Play Store"; log.level = 0.8f }, "app-listening.png")
         log.state = ChatLog.State.IDLE
+        save(activityShot { log.state = ChatLog.State.LISTENING; log.heard = "buksan ang YouTube"; log.level = 0.3f; log.whisper = true }, "app-whispering.png")
+        log.state = ChatLog.State.IDLE
         log.clear()
         ctx.tuc.settings.brain = signedIn.copy(apiKey = "") // a first run: one button signs in
         save(activityShot(), "app-welcome.png")
@@ -192,7 +194,7 @@ class HudPreviewTest {
 
     /** The new choices in Settings: who listens to an order, and how long an arrow stays. */
     @Test fun hearingAndArrowCards() {
-        for ((words, name) in listOf("Gemini writes your words down" to "app-hearing.png", "How long an arrow stays" to "app-arrows.png")) {
+        for ((words, name) in listOf("Gemini writes your words down" to "app-hearing.png", "in a quiet place" to "app-whisper.png", "How long an arrow stays" to "app-arrows.png")) {
             val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
             org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
             val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

@@ -118,19 +118,34 @@ model never writes shell text, and typed text is ASCII-only and quoted.
 **Wake word.** Turn it on in ⚙ Settings (card 4). TUC's own ear listens on the phone itself
 (`wake/KwsEar.kt`): sherpa-onnx keyword spotting with a 5 MB model, so it needs no key and no
 internet, never pauses between phrases, and lifts a quiet voice with a software AGC
-(`core/wake/Agc.kt`) so the name need not be shouted. *"Jarvis"* has tuned keyword lines (including
+(`core/wake/Agc.kt`) so the name need not be shouted. Whenever someone starts to speak it listens a second
+time from just before that moment (`core/wake/SecondLook.kt`), because the spotter is deaf for a third of a
+second each time it starts itself over. *"Jarvis"* has tuned keyword lines (including
 *"Jarbis"*, as many Filipinos say it). Another name is split into the model's sub-word pieces on the
 phone (`core/wake/WakeWords.kt`, matching SentencePiece), and *"Jarvis"* keeps working alongside it.
 On a hit the microphone stays open and what follows is recorded, so *"Jarvis, ituro ang Play Store"* can
 be said in one breath; after *"Jarvis"* alone a short "ting" says it is your turn. A spoken *"Yes?"* is an option, but slower. The sensitivity is High, Medium or
-Low (High by default; turn it down if it wakes by mistake). Card 4 shows a live meter of how loud
-the microphone hears you and when the name was last heard. How the settings were chosen, and the
+Low (High by default; turn it down if it wakes by mistake). Card 4 shows a live meter of how far
+your voice rises above the room and when the name was last heard. How the settings were chosen, and the
 numbers on synthetic voices, are in [docs/wake-eval.md](docs/wake-eval.md). A Picovoice AccessKey is
 optional (Porcupine then listens for its built-in names). If the on-device ear cannot load on a phone,
 the phone's speech recognizer takes over: it needs the internet and can miss a call while it restarts.
 The listener (`wake/WakeEar.kt`) runs inside the accessibility service while TUC is on there. While it is
 off, the app listens itself: whenever the chat is open, and behind other apps for as long as the
 "listening" notification is up. The **HEARS "JARVIS"** button in the chat turns it on and off.
+
+**Whispers** (`core/hear/Whisper.kt`). Whisper *"Jarvis"* and the order, and it is heard and answered softly.
+A whisper is breath without a voice: some 20 dB weaker than talking, with nothing in it that repeats, and with
+b heard as p, d as t, g as k, j as ch and v as f. So TUC measures loudness only above 500 Hz, where breath is and a
+room's hum is not, and against the room instead of a fixed limit; lifts the sound up to 150 times; tells a whisper
+from a voice by looking for a pitch; and only for a whisper also accepts the spellings the model hears then
+("charvis"). In an order those pairs of sounds count as the same (*"puksan ang pesbuk"* opens Facebook), and one that
+makes no sense is heard once more by a Gemini model that is told it is a whisper. The chime, the voice and Live turn
+soft until you speak aloud again. In Live the phone's own noise suppressor, which takes breath for noise, stays off.
+Settings ▸ card 4 has a switch for hearing whispers and one for answering softly. Numbers and limits:
+[docs/wake-eval.md](docs/wake-eval.md).
+
+<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"></p>
 
 **Understanding the order** (`voice/SmartEars.kt`, `voice/LiveWriter.kt`, `core/hear/`). With Gemini signed in
 and internet, TUC records the order itself, from the name until you have finished (`Endpointer`: it measures the

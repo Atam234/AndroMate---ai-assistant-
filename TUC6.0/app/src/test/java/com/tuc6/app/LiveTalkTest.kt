@@ -48,6 +48,7 @@ class LiveTalkTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var talk: LiveTalk
     @Volatile private var speaking = false
+    @Volatile private var whispering = false
 
     private inner class Seen : LiveTalk.View {
         val states = CopyOnWriteArrayList<LiveTalk.State>()
@@ -71,9 +72,11 @@ class LiveTalkTest {
         ShadowAudioRecord.setSourceProvider { _: AudioRecord ->
             object : ShadowAudioRecord.AudioRecordSource {
                 private var at = 0
+                private val r = java.util.Random(1)
+                private val high = com.tuc6.core.hear.Biquad.highPass(700f)
                 override fun readInShortArray(data: ShortArray, offset: Int, size: Int, blocking: Boolean): Int {
                     Thread.sleep(10)
-                    for (i in 0 until size) { data[offset + i] = (if (speaking) 5000 * sin(at * 0.07) else (at * 7919 % 21) - 10.0).toInt().toShort(); at++ }
+                    for (i in 0 until size) { data[offset + i] = (if (speaking) 5000 * sin(at * 0.07) else if (whispering) high.next(r.nextGaussian().toFloat()) * 30.0 * (0.6 + 0.4 * sin(at * 0.0016)) else (at * 7919 % 21) - 10.0).toInt().toShort(); at++ }
                     return size
                 }
             }
@@ -118,6 +121,17 @@ class LiveTalkTest {
         line.content(""""turnComplete":true""")
         line.content(""""inputTranscription":{"text":"salamat"}""")
         waitFor("the next turn") { seen.heard == listOf("ituro mo ang Wi-Fi", "salamat") }
+    }
+
+    @Test fun aWhisperGoesOutLoudEnoughButTheRoomDoesNot() {
+        open { line, m -> if (FakeLive.isSetup(m)) line.ready() }
+        waitFor("the room") { (google.lines.firstOrNull()?.sounds()?.size ?: 0) > 30 }
+        val room = google.lines.single().loudest()
+        whispering = true
+        val before = google.lines.single().sounds().size
+        waitFor("a whisper") { google.lines.single().sounds().size > before + 40 }
+        val whisper = google.lines.single().loudest()
+        assertTrue("room $room, whisper $whisper", whisper > 700 && whisper > room * 4)
     }
 
     @Test fun oldWordsAreNoOrderForLater() {

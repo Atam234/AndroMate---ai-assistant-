@@ -41,6 +41,29 @@ object WakeWords {
         return spellings.mapNotNull { segment(it, vocab) }.distinct().map { "$it $tag" }
     }
 
+    /** The tag of the spellings that count only when it was a whisper. No name can be spelled like it. */
+    const val WHISPER = "WHISPER1"
+
+    /**
+     * How the model writes a whispered "Jarvis": with no voice in it, J is heard as CH and V as F or
+     * nothing. Found by letting the model write down whispered clips (docs/wake-eval.md). "Java is"
+     * sounds the same to it, so in a normal voice these do not count ([SecondLook.whispering]).
+     */
+    private val JARVIS_WHISPERED = listOf(
+        "▁CHA R VI S", "▁CHA R V IS", "▁CHA R F IS", "▁JA V AS", "▁JA VI S", "▁JA R V AS", "▁JO VI CE", "▁JO B ▁IS",
+    )
+    private val BREATH = listOf("J" to "CH", "B" to "P", "D" to "T", "G" to "K", "V" to "F", "Z" to "S")
+
+    /** Keyword lines for [name] when it is whispered: every voiced sound becomes its voiceless twin. */
+    fun whispered(name: String, vocab: Map<String, Float>): List<String> {
+        val word = normalize(name)
+        if (word.isEmpty()) return emptyList()
+        if (word == "JARVIS") return JARVIS_WHISPERED.map { "$it @$WHISPER" }
+        val all = BREATH.fold(word) { w, (from, to) -> w.replace(from, to) }
+        val first = BREATH.firstOrNull { word.startsWith(it.first) }?.let { it.second + word.drop(1) } ?: word
+        return listOf(all, first).distinct().filter { it != word }.mapNotNull { segment(it, vocab) }.map { "$it @$WHISPER" }
+    }
+
     /** Upper-case letters and single spaces only, as the model's vocabulary is written. */
     fun normalize(name: String): String =
         name.uppercase().replace(Regex("[^A-Z' ]"), " ").trim().replace(Regex("\\s+"), " ")

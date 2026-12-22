@@ -15,7 +15,8 @@ class Chime {
     private val pcm: ShortArray = render()
     private var track: AudioTrack? = null
 
-    fun play() {
+    /** [volume]: 0..1, less when you whispered. */
+    fun play(volume: Float = 1f) {
         runCatching {
             val t = track ?: AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder()
@@ -28,6 +29,7 @@ class Chime {
                 .build().also { it.write(pcm, 0, pcm.size); track = it }
             t.stop()
             t.reloadStaticData()
+            t.setVolume(volume)
             t.play()
         }
     }

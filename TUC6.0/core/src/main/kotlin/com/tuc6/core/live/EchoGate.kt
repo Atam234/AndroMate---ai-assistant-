@@ -43,7 +43,7 @@ class EchoGate {
         const val NEED = 4 // 160 ms
         const val HOLD = 20 // 800 ms
         const val MARGIN_DB = 7f
-        const val LOWEST_DB = -50f
+        const val LOWEST_DB = -64f
     }
 }
 
@@ -52,13 +52,15 @@ class VoiceSense {
     private val floor = NoiseFloor()
     private var streak = 0
     @Volatile private var quiet = MOST
+    /** How loud the room is. */
+    val room: Float get() = if (floor.db.isNaN()) NoiseFloor.SILENCE_DB else floor.db
     /** Speaking now, or less than half a second ago. */
     val speaking: Boolean get() = quiet < 12
 
     /** Hears one frame of [ms]; true on the frame where someone starts to speak. */
     fun starts(db: Float, ms: Int = 40): Boolean {
         val base = if (floor.db.isNaN()) db else floor.db
-        val voice = db > base + 8f && db > -58f
+        val voice = db > base + 6f && db > -80f
         floor.add(db, ms)
         streak = if (voice) streak + 1 else 0
         val was = speaking

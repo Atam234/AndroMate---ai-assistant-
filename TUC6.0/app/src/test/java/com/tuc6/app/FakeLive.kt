@@ -17,6 +17,11 @@ class FakeLive(private val on: (FakeLive.Line, JsonElement) -> Unit) {
         val setup get() = JsonTools.at(got.first(), "setup")
         val model get() = JsonTools.path(setup, "model").removePrefix("models/")
         fun sounds() = got.filter { JsonTools.at(it, "realtimeInput", "audio") != null }
+        /** The loudest sample of the sound that came in. */
+        fun loudest() = sounds().maxOf { m ->
+            val b = java.util.Base64.getDecoder().decode(JsonTools.path(m, "realtimeInput", "audio", "data"))
+            (0 until b.size / 2).maxOfOrNull { kotlin.math.abs(((b[it * 2 + 1].toInt() shl 8) or (b[it * 2].toInt() and 0xFF))) } ?: 0
+        }
         fun pictures() = got.filter { JsonTools.at(it, "realtimeInput", "video") != null }
         fun answers() = got.mapNotNull { JsonTools.at(it, "toolResponse", "functionResponses", 0) }
         fun texts() = got.map { JsonTools.path(it, "realtimeInput", "text") }.filter { it.isNotEmpty() }

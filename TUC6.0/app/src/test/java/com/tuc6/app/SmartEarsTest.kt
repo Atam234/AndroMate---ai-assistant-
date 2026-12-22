@@ -16,7 +16,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.tuc6.app.brain.GeminiSetup
 import com.tuc6.app.voice.Names
 import com.tuc6.app.voice.SmartEars
+import com.tuc6.app.voice.Softly
 import com.tuc6.app.voice.Voice
+import com.tuc6.core.hear.Biquad
 import com.tuc6.core.hear.NoiseFloor
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.llm.GeminiModels
@@ -133,6 +135,52 @@ class SmartEarsTest {
         assertTrue("audio/wav" in sent && "UklGR" in sent) // a WAV file ("RIFF")
         assertTrue("Facebook" in sent && "YouTube" in sent) // Gemini is told what is on this phone
         assertEquals(0, ready) // said in one breath: no chime in the middle of it
+    }
+
+    /** [ms] of a room, with a whisper in it: breath in syllables, no voice, as soft as a phone hears it at arm's length. */
+    private fun breath(ms: Int): ShortArray {
+        val r = java.util.Random(ms.toLong()); val high = Biquad.highPass(700f)
+        return ShortArray(ms * 16) { i -> (high.next(r.nextGaussian().toFloat()) * 26 * (0.55 + 0.45 * sin(2 * PI * 4 * i / 16000)) + r.nextGaussian() * 2.5).toInt().toShort() }
+    }
+    private fun room(ms: Int) = java.util.Random(5).let { r -> ShortArray(ms * 16) { (r.nextGaussian() * 2.5).toInt().toShort() } }
+
+    @Test fun aWhisperedOrderIsHeardAndAnsweredSoftly() {
+        val google = writes("puksan ang", "puksan ang pesbuk")
+        Softly.said(false)
+        listen(Tape().also { whispered = it })
+        say(whispered, room(800) + breath(1300))
+        waitFor("the words so far") { shown.isNotEmpty() }
+        assertTrue(whispered.whisper && whispered.soft)
+        say(whispered, room(3000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals("$error, seen $shown", listOf("buksan ang Facebook"), heard)
+        assertTrue(SmartEars.last, "a whisper" in SmartEars.last)
+        assertEquals(0.35f, Softly.volume(ctx), 0.001f)
+        // It went out loud enough to be understood, some thirty times louder than it came in.
+        val loudest = google.lines.single().loudest()
+        assertTrue("$loudest", loudest > 1500)
+        ctx.tuc.settings.answerSoftly = false
+        assertEquals(1f, Softly.volume(ctx), 0f)
+        ctx.tuc.settings.answerSoftly = true
+        Softly.said(false) // the next order is said aloud
+        assertEquals(1f, Softly.volume(ctx), 0f)
+    }
+    private lateinit var whispered: Tape
+
+    @Test fun aWhisperThatMakesNoOrderIsHeardOnceMore() {
+        writes("chapter", "chapter book scent")
+        says = "buksan ang pesbuk"
+        listen(Tape().also { whispered = it })
+        say(whispered, room(800) + breath(1300) + room(3000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals(listOf("buksan ang Facebook"), heard)
+        assertTrue("This person whispers" in bodies.single())
+        // When that fails too, the words there are count.
+        code = 500; heard.clear(); bodies.clear()
+        listen(Tape().also { whispered = it })
+        say(whispered, room(800) + breath(1300) + room(3000))
+        waitFor("the words") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals(listOf("chapter book scent"), heard)
     }
 
     /** Writes [soFar] once it hears something, and [last] when the sound has ended. */

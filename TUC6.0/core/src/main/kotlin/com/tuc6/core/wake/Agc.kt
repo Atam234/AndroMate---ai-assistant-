@@ -1,6 +1,7 @@
 package com.tuc6.core.wake
 
 import kotlin.math.abs
+import kotlin.math.pow
 
 /**
  * Software automatic gain control for the wake-word ear, so the name need not be shouted: a quiet
@@ -8,14 +9,15 @@ import kotlin.math.abs
  *
  * Peak envelope with instant attack (a sudden loud word never clips) and about a second of release.
  * The gain never cuts (at least 1) and never lifts more than [maxGain], so silence stays quiet.
- * Same maths as the evaluation script that chose these numbers (docs/wake-eval.md): on synthetic
- * voices 30 times quieter than normal, the name was heard 88 of 99 times with it, 79 without.
+ * A whisper at arm's length reaches the microphone some 150 times softer than the model expects,
+ * so that is how far it lifts (docs/wake-eval.md).
  */
 class Agc(
     private val target: Float = 0.35f,
-    private val maxGain: Float = 12f,
+    /** The most it lifts; may change while it runs. */
+    var maxGain: Float = 150f,
     private val release: Float = 0.99f,
-    private val floor: Float = 0.0015f,
+    private val floor: Float = 0.0003f,
 ) {
     var envelope = 0f; private set
     var gain = 1f; private set
@@ -37,6 +39,13 @@ class Agc(
 
     companion object {
         const val BLOCK = 160
+
+        /**
+         * How far sound for a big speech model may be lifted in a room of [roomDb]: until the room
+         * itself is at -50 dB. A whisper then is loud enough, and the hum behind it is not taken for speech.
+         */
+        fun liftFor(roomDb: Float, least: Float = 12f): Float = 10f.pow((-50f - roomDb) / 20f).coerceIn(least, 150f)
+
         private const val RISE = 0.05f
     }
 }

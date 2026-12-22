@@ -194,8 +194,8 @@ class MainActivity : AppCompatActivity() {
         wakeState.text = when {
             !wake -> "○ Not listening. Tap Turn on, then say: \"${s.wakeName}\"."
             ear == null -> if (mic) "⟳ Starting to listen…" else "⚠ The microphone is not allowed yet: tap Turn off, then Turn on, and allow it."
-            err.isNotBlank() -> "⚠ $err\nEar: ${ear.engine}" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
-            else -> "✓ Listening with ${ear.engine}. Say: \"${s.wakeName}\"" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
+            err.isNotBlank() -> "⚠ $err\nEar: ${ear.engine}" + levelLine(ear.level, ear.whisper) + heardLine(ear.lastHeard, ear.heardAt)
+            else -> "✓ Listening with ${ear.engine}. Say: \"${s.wakeName}\"" + levelLine(ear.level, ear.whisper) + heardLine(ear.lastHeard, ear.heardAt)
         }
         for ((level, b) in sensitivityButtons) {
             val chosen = level == s.wakeSensitivity
@@ -344,7 +344,7 @@ class MainActivity : AppCompatActivity() {
         col.addView(card("4 ▸ JARVIS AGENT: DOES IT FOR YOU", Glyph.MIC) { c ->
             c.addView(note("Say \"Jarvis\" or type an order in the chat: \"Jarvis, open YouTube and search lofi\", \"turn on Bluetooth\". Before it sends, pays, deletes or calls, it asks you first. It never types passwords or one-time codes. A STOP button stays at the top while it works."))
             wakeName = field(c, "Name that wakes it", s.wakeName)
-            c.addView(note("TUC listens on the phone itself: no key, no internet, and it boosts a quiet voice. Say it in one breath, \"Jarvis, open YouTube\", or say \"Jarvis\", wait for the chime, and then the order."))
+            c.addView(note("TUC listens on the phone itself: no key, no internet, and it hears a quiet voice. Say it in one breath, \"Jarvis, open YouTube\", or say \"Jarvis\", wait for the chime, and then the order."))
             c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "HOW EASILY IT HEARS YOU"; setPadding(0, dp(10), 0, 0) })
             c.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -358,6 +358,10 @@ class MainActivity : AppCompatActivity() {
                 }
             })
             c.addView(note("High: hears you even when you are quiet or far away. If it wakes up when you did not call it, lower it to Medium or Low."))
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "WHISPERING"; setPadding(0, dp(10), 0, 0) })
+            tick(c, "Hear me when I whisper", s.hearWhispers) { s.hearWhispers = it; refreshStates() }
+            tick(c, "Answer softly when I whisper", s.answerSoftly) { s.answerSoftly = it }
+            c.addView(note("Whisper \"${s.wakeName}\" and your order from about an arm's length or closer, in a quiet place. The mic level on this card moves and shows WHISPER while you do. With a fan or a TV on, hold the phone nearer to your mouth. When others whisper beside the phone it may wake by mistake; Low, or this switch off, stops that."))
             sayReply = HudKit.check(CheckBox(this)).apply {
                 text = "Answer out loud (\"Yes?\") instead of the chime (slower)"
                 isChecked = s.wakeSayReply; setTextColor(Hud.TEXT)
@@ -545,10 +549,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A live meter of how loud the microphone hears you, so a too-quiet microphone shows. */
-    private fun levelLine(level: Float): String {
+    private fun levelLine(level: Float, whisper: Boolean): String {
         if (level < 0f) return ""
-        val bars = (kotlin.math.sqrt(level.coerceIn(0f, 1f)) * 10).toInt().coerceIn(0, 10)
-        return "\nMic level: " + "▮".repeat(bars) + "▯".repeat(10 - bars)
+        val bars = kotlin.math.round(level * 10).toInt().coerceIn(0, 10)
+        return "\nMic level: " + "▮".repeat(bars) + "▯".repeat(10 - bars) + if (whisper) " WHISPER" else ""
     }
 
     private fun toggleWake() {
@@ -604,6 +608,11 @@ class MainActivity : AppCompatActivity() {
             addView(b)
         }
     }
+
+    private fun tick(c: LinearLayout, t: String, on: Boolean, change: (Boolean) -> Unit) = c.addView(HudKit.check(CheckBox(this)).apply {
+        text = t; isChecked = on; setTextColor(Hud.TEXT)
+        setOnCheckedChangeListener { _, v -> change(v) }
+    })
 
     private fun note(t: String) = Hud.label(HudTextView(this), sizeSp = 14f, color = Hud.TEXT_DIM).apply { text = t; setPadding(0, dp(4), 0, dp(4)) }
 

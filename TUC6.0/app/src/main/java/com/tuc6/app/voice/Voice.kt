@@ -84,6 +84,8 @@ class Voice(private val context: Context) {
 
     private var session: Session? = null
     private val smart by lazy { SmartEars(context) }
+    /** The order being said now is whispered. The phone's own recognizer does not tell. */
+    val whispered: Boolean get() = smart.whispered
 
     /**
      * Hears one sentence. [onReady] runs when the microphone is really open (speak from here on),
@@ -244,9 +246,12 @@ class Voice(private val context: Context) {
             }
             override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
         })
-        if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
+        if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, softly(), id) != TextToSpeech.SUCCESS) finish(id)
         if (onDone != null) expect(id, 1500L + s.length * 90L)
     }
+
+    /** Whispered to, it answers softly. */
+    private fun softly(): Bundle? = Softly.volume(context).takeIf { it < 1f }?.let { Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, it) } }
 
     /** A speech engine that never reports back must not leave TUC deaf; one that is only slow is waited for. */
     private fun expect(id: String, ms: Long, more: Int = 60) {

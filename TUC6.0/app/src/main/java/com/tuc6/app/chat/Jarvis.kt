@@ -13,6 +13,7 @@ import com.tuc6.app.agent.ShellPhone
 import com.tuc6.app.brain.GeminiSetup
 import com.tuc6.app.read.Reader
 import com.tuc6.app.voice.Names
+import com.tuc6.app.voice.Softly
 import com.tuc6.app.voice.Voice
 import com.tuc6.app.wake.Chime
 import com.tuc6.app.wake.WakeEar
@@ -165,9 +166,9 @@ class Jarvis(private val app: TucApp) {
         log.state = ChatLog.State.LISTENING
         fun over() { if (log.state == ChatLog.State.LISTENING) log.state = ChatLog.State.IDLE; ear?.resume() }
         voice.listen(
-            onReady = { chime.play() },
+            onReady = { chime.play(Softly.volume(app)) },
             onPartial = { log.heard = it; onPartial(it) },
-            onLevel = { log.level = it },
+            onLevel = { log.level = it; log.whisper = voice.whispered },
             onError = { over(); onNothing(it) },
             afterMs = if (had) MIC_FREE_MS else 0,
             tape = tape,
@@ -180,6 +181,7 @@ class Jarvis(private val app: TucApp) {
     /** Everything typed or said in the chat screen. */
     fun send(text: String, spoken: Boolean = false) {
         val t = text.trim()
+        if (!spoken) Softly.said(false)
         if (t.isEmpty() || readerTook(t)) return
         TucAccessibilityService.instance?.let { it.fromApp(t, spoken); return }
         scope.launch {

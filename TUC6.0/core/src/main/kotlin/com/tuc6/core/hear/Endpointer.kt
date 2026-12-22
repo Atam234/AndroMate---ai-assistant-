@@ -3,7 +3,7 @@ package com.tuc6.core.hear
 import kotlin.math.log10
 import kotlin.math.sqrt
 
-/** The room's own loudness in dB: follows it down at once and up slowly, so a voice does not lift it. */
+/** The room's own loudness in dB ([SpeechBand]): follows it down at once and up slowly, so a voice does not lift it. */
 class NoiseFloor(start: Float = Float.NaN) {
     var db = start; private set
 
@@ -18,7 +18,8 @@ class NoiseFloor(start: Float = Float.NaN) {
 
     companion object {
         private const val RISE_PER_MS = 0.0025f // 2.5 dB a second
-        const val SILENCE_DB = -75f
+        /** Nothing at all: 16-bit sound cannot be softer. */
+        const val SILENCE_DB = -100f
 
         fun loudness(pcm: ShortArray, from: Int, to: Int): Float {
             var sum = 0.0
@@ -33,10 +34,12 @@ class NoiseFloor(start: Float = Float.NaN) {
  * Hears where one spoken order starts and ends, in 20 ms steps at 16 kHz. A pause to breathe does
  * not end it; a cough does not start it. [headMs]: how much of the sound came before the listening
  * began (the end of the wake name): it does not count as the order, but is kept with one said in
- * the same breath, so the first syllable is never cut.
+ * the same breath, so the first syllable is never cut. A whisper counts as much as a voice: only
+ * how far it rises above the room matters, measured where breath is and rumble is not.
  */
 class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headMs: Int = 0) {
     enum class State { WAITING, SPEAKING, DONE, NOTHING }
+    private val band = SpeechBand()
 
     var state = State.WAITING; private set
     private var heardMs = 0
@@ -45,7 +48,11 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
     private var deafMs = headMs
     private var startMs = 0
     /** How loud this voice gets: a room or a TV far below it is not the voice going on. */
-    private var loudest = NoiseFloor.SILENCE_DB
+    var loudest = NoiseFloor.SILENCE_DB; private set
+    /** How loud the room is. */
+    val room: Float get() = if (floor.db.isNaN()) NoiseFloor.SILENCE_DB else floor.db
+    /** The loudness of the last few steps: a whisper flickers, and so does a room. */
+    private var smooth = Float.NaN
     private var recent = 0 // the last 16 steps, one bit each: voice or not
     /**
      * How long a quiet ends the order, once the words so far are known: short after a whole order,
@@ -53,7 +60,7 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
      */
     @Volatile var patienceMs: Int? = null
     /** Where the order begins, in samples. */
-    val from: Int get() = if (headMs > 0 && startMs <= headMs + 600) 0 else (startMs - 300).coerceAtLeast(0) * PER_MS
+    val from: Int get() = if (headMs > 0 && startMs <= headMs + 600) 0 else (startMs - LEAD_MS).coerceAtLeast(0) * PER_MS
     /** The quiet after the last word so far. */
     val quiet: Int get() = quietMs
     /** How long nothing was said yet. */
@@ -65,13 +72,17 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
     /** Hears [pcm] up to [to], in whole steps from [from]. Returns how far it got. */
     fun add(pcm: ShortArray, from: Int, to: Int): Int {
         var i = from
-        while (i + STEP <= to && state != State.DONE && state != State.NOTHING) { step(NoiseFloor.loudness(pcm, i, i + STEP)); i += STEP }
+        while (i + STEP <= to && state != State.DONE && state != State.NOTHING) { step(band.loudness(pcm, i, i + STEP)); i += STEP }
         return i
     }
     fun add(pcm: ShortArray): State { add(pcm, 0, pcm.size); return state }
 
-    private fun step(db: Float) {
+    private fun step(now: Float) {
         heardMs += STEP_MS
+        // A microphone that is still off is no quiet room to rise from.
+        if (now <= NoiseFloor.SILENCE_DB) smooth = Float.NaN
+        else smooth = if (smooth.isNaN()) now else 0.6f * smooth + 0.4f * now
+        val db = if (smooth.isNaN()) now else smooth
         if (deafMs > 0) { deafMs -= STEP_MS; return }
         val base = if (floor.db.isNaN()) db else floor.db
         val voice = db > base + OVER_DB && db > LOWEST_DB && (state != State.SPEAKING || db > loudest - FAR_DB)
@@ -83,7 +94,9 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
                 state = State.SPEAKING; startMs = (heardMs - 16 * STEP_MS).coerceAtLeast(0); voicedMs = 160; quietMs = 0
             } else if (heardMs >= WAIT_MS) state = State.NOTHING
             State.SPEAKING -> {
-                if (voice) { voicedMs += STEP_MS; quietMs = 0 } else quietMs += STEP_MS
+                // One loud moment alone is a click, not a word going on.
+                if (voice) voicedMs += STEP_MS
+                if (voice && Integer.bitCount(recent and 7) >= 2) quietMs = 0 else quietMs += STEP_MS
                 // A word or two may be only the start of an order: wait a little longer after those.
                 if (quietMs >= (patienceMs ?: if (voicedMs < 600) 1300 else 1000)) state = State.DONE
                 if (heardMs - startMs >= LONGEST_MS) state = State.DONE
@@ -104,8 +117,11 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
         private const val PER_MS = RATE / 1000
         private const val STEP_MS = 20
         const val STEP = STEP_MS * PER_MS
-        private const val OVER_DB = 8f
-        private const val LOWEST_DB = -58f
+        private const val OVER_DB = 5f
+        /** Kept from before the first sound that was surely speech: a whisper begins softly. */
+        private const val LEAD_MS = 500
+        /** A whisper at arm's length is about -72 dB here. */
+        private const val LOWEST_DB = -80f
         private const val FAR_DB = 26f
         const val WAIT_MS = 6_000
         const val LONGEST_MS = 25_000
@@ -115,7 +131,7 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
 /** 16 kHz mono sound as a WAV file, a quiet voice lifted so the model hears it well. */
 object Wav {
     private const val TARGET = 0.6f
-    private const val MOST = 12f
+    private const val MOST = 150f // a whisper at arm's length
 
     fun of(pcm: ShortArray, rate: Int = Endpointer.RATE): ByteArray {
         val peak = (pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0) / 32768f

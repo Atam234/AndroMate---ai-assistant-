@@ -21,6 +21,7 @@ import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Endpointer
 import com.tuc6.core.hear.Finish
 import com.tuc6.core.hear.Hearing
+import com.tuc6.core.hear.Sound
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.hear.Wav
 import com.tuc6.core.llm.GeminiModels
@@ -39,6 +40,8 @@ class SmartEars(private val ctx: Context) {
     /** One order being heard; a later one, or [drop], makes it stale. */
     private class Session(val tape: Tape, val onNothing: (String) -> Unit) { var writer: LiveWriter? = null }
     private var session: Session? = null
+    /** The order being said now is whispered. */
+    val whispered: Boolean get() = session?.tape?.whisper == true
     private val audio by lazy { ctx.getSystemService(AudioManager::class.java) }
     /** Music and videos go quiet while you speak, and go on afterwards. */
     private val quietPlease by lazy {
@@ -83,36 +86,46 @@ class SmartEars(private val ctx: Context) {
                 release()
                 if (pcm == null) { drop(); onNothing(NOTHING); return@post }
                 onLevel(0f)
+                val how = if (tape.whisper) Sound.How.WHISPER else Sound.How.VOICE
+                Softly.said(tape.soft)
                 val stopped = System.nanoTime()
                 val quiet = tape.quietMs
                 fun heard(said: String, by: String) {
                     if (!current()) return
                     drop(); fails = 0
-                    last = "Your last order was understood ${"%.1f".format(java.util.Locale.US, (quiet + (System.nanoTime() - stopped) / 1_000_000) / 1000f)} s after your last word ($by)."
+                    last = "Your last order${if (how == Sound.How.WHISPER) ", a whisper," else ""} was understood ${"%.1f".format(java.util.Locale.US, (quiet + (System.nanoTime() - stopped) / 1_000_000) / 1000f)} s after your last word ($by)."
                     val order = order(said)
-                    if (order.isBlank()) onNothing(NOTHING) else onText(Hearing.repair(order, names))
+                    if (order.isBlank()) onNothing(NOTHING) else onText(Hearing.repair(order, names, how))
                 }
                 var asked = false
-                /** The whole recording to the model that also answers questions. */
-                fun again() {
+                /** The whole recording to the model that also answers questions. [otherwise]: what to go by when that fails. */
+                fun again(otherwise: String = "") {
                     if (asked || !current()) return
                     asked = true
                     onPartial("understanding you…")
                     Thread {
-                        val r = runCatching { ctx.tuc.brain().hear(Wav.of(pcm), names.apps) }
+                        val r = runCatching { ctx.tuc.brain().hear(Wav.of(pcm), names.apps, how) }
                         main.post {
                             if (!current()) return@post
-                            r.onFailure { broken("Gemini could not listen just now.") }
-                            r.onSuccess { heard(it, "the whole recording") }
+                            val said = r.getOrNull().orEmpty()
+                            if (said.isBlank() && otherwise.isNotBlank()) heard(otherwise, "words as they came")
+                            else if (r.isFailure) broken("Gemini could not listen just now.")
+                            else heard(said, "the whole recording")
                         }
                     }.start()
                 }
                 val w = mine.writer
                 val by = w?.let { GeminiModels.pretty(it.model) }.orEmpty()
+                /** Written down live. A whisper that makes no order is heard once more, by a model that is told it is one. */
+                fun written(said: String) {
+                    if (said.isBlank()) again()
+                    else if (how == Sound.How.WHISPER && Hearing.doubtful(order(said), names)) again(said)
+                    else heard(said, by)
+                }
                 if (w == null) again() else {
-                    w.finish { said -> main.post { if (said.isNullOrBlank()) again() else heard(said, by) } }
+                    w.finish { said -> main.post { if (current()) written(said.orEmpty()) } }
                     // The last words are settled within a moment; when they are not, the words so far are good.
-                    main.postDelayed({ if (current()) w.text.let { if (it.isBlank()) again() else heard(it, by) } }, SETTLE_MS)
+                    main.postDelayed({ if (current()) written(w.text) }, SETTLE_MS)
                 }
                 main.postDelayed({ broken("Gemini took too long to listen.") }, TOO_LONG_MS)
             }

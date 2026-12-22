@@ -38,11 +38,11 @@ object Hearing {
     }
 
     /** [text] with a misheard order word and a misheard name put right; anything else is left as it was said. */
-    fun repair(text: String, names: Names): String {
-        val t = verb(text.trim())
+    fun repair(text: String, names: Names, how: Sound.How = Sound.How.VOICE): String {
+        val t = verb(text.trim(), how)
         val o = order(t) ?: return t
         val pool = pool(o, names)
-        val right = closest(o.name, pool) ?: return t
+        val right = closest(o.name, pool, how) ?: return t
         return t.substring(0, o.at) + right + t.substring(o.at + o.name.length)
     }
 
@@ -50,11 +50,11 @@ object Hearing {
      * The one of [pool] that sounds like [name], or null when it is there already, is an ordinary
      * word, or nothing (or more than one thing) comes close enough.
      */
-    fun closest(name: String, pool: List<String>): String? {
+    fun closest(name: String, pool: List<String>, how: Sound.How = Sound.How.VOICE): String? {
         val n = TextMatch.normalize(name)
         if (n.length < 3 || Lexicon.alternatives(n).size > 1 || n in ORDINARY) return null
         if (pool.any { val p = TextMatch.normalize(it); p == n || (n.length >= 4 && (" $p ".contains(" $n ") || p.startsWith(n))) }) return null
-        val ranked = pool.distinct().map { it to Sound.likeness(n, it) }.sortedByDescending { it.second }
+        val ranked = pool.distinct().map { it to Sound.likeness(n, it, how) }.sortedByDescending { it.second }
         val best = ranked.firstOrNull() ?: return null
         val need = when (Sound.key(n).length) { in 0..3 -> 0.94f; in 4..5 -> 0.8f; else -> 0.76f }
         val rival = ranked.drop(1).firstOrNull { Sound.key(it.first) != Sound.key(best.first) }?.second ?: 0f
@@ -79,6 +79,20 @@ object Hearing {
         }
         val o = order(t) ?: return false
         return o.at + o.name.length >= t.trimEnd('.', '!', '?', ' ').length && named(o.name, pool(o, names))
+    }
+
+    /**
+     * A whisper was written down, but it makes no order and hardly a sentence: worth hearing once
+     * more by a model that is told it is a whisper. A question in everyday words is not.
+     */
+    fun doubtful(text: String, names: Names): Boolean {
+        val t = repair(text, names, Sound.How.WHISPER)
+        if (QuickCommand.parse(t) != null) return false
+        val words = t.split(Regex("[\\s,.!?…]+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return true
+        val o = order(t)
+        if (o != null) return pool(o, names).none { TextMatch.normalize(it) == TextMatch.normalize(o.name) } && !Spoken.known(o.name.substringBefore(' '))
+        return words.count { Spoken.known(it) || TextMatch.normalize(it) in ORDERS } * 3 < words.size
     }
 
     // ---- the parts of an order ----------------------------------------------------------------------
@@ -116,12 +130,15 @@ object Hearing {
         "Location", "Notifications", "Mobile data", "Display", "Storage",
     )
 
+    /** The order words themselves, for a speech model that takes a list of words to expect. */
+    val WORDS = listOf("Jarvis", "buksan", "ituro", "isara", "patayin", "i-on", "i-off", "tawagan", "basahin", "hanapin")
+
     /** The first word, when it is an order word spelled by ear ("boksan", "etoro"). */
-    private fun verb(t: String): String {
+    private fun verb(t: String, how: Sound.How): String {
         val first = t.substringBefore(' ')
         val w = TextMatch.normalize(first)
         if (first.length == t.length || w.length < 4 || w.removePrefix("i ") in ORDERS || w in ORDERS || Spoken.known(w)) return t
-        val best = ORDERS.map { it to Sound.likeness(w, it) }.maxByOrNull { it.second } ?: return t
+        val best = ORDERS.map { it to Sound.likeness(w, it, how) }.maxByOrNull { it.second } ?: return t
         return if (best.second >= 0.86f) best.first + t.substring(first.length) else t
     }
 

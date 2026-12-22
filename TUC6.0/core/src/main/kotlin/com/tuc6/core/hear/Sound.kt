@@ -52,13 +52,16 @@ object Sound {
      * 1 = sounds the same, 0 = nothing alike. A vowel off counts for less than a consonant off.
      * [name] is spelled as on the screen: its capitals may be said letter by letter ("ChatGPT", "BPI").
      */
-    fun likeness(heard: String, name: String): Float {
+    fun likeness(heard: String, name: String, how: How = How.VOICE): Float {
         val x = key(heard)
-        return maxOf(alike(x, key(name)), alike(x, key(spelledOut(name))))
+        return maxOf(alike(x, key(name), how), alike(x, key(spelledOut(name)), how))
     }
 
-    private fun alike(x: String, y: String): Float =
-        if (x.isEmpty() || y.isEmpty()) 0f else (1f - distance(x, y) / maxOf(x.length, y.length)).coerceIn(0f, 1f)
+    /** How it was said. In a whisper b and p, d and t, g and k, j and ch are one and the same sound. */
+    enum class How { VOICE, WHISPER }
+
+    private fun alike(x: String, y: String, how: How): Float =
+        if (x.isEmpty() || y.isEmpty()) 0f else (1f - distance(x, y, how) / maxOf(x.length, y.length)).coerceIn(0f, 1f)
 
     /** "ChatGPT" → "Chat jipiti", "GCash" → "ji Cash". */
     private fun spelledOut(name: String): String =
@@ -69,24 +72,26 @@ object Sound {
         "ey bi si di i ep ji eyts ay jey key el em en o pi kyu ar es ti yu bi dobolyu eks way zi".split(' '),
     ).toMap()
 
-    private fun distance(x: String, y: String): Float {
+    private fun distance(x: String, y: String, how: How): Float {
         var prev = FloatArray(y.length + 1)
         for (j in 1..y.length) prev[j] = prev[j - 1] + drop(y[j - 1])
         for (i in 1..x.length) {
             val cur = FloatArray(y.length + 1)
             cur[0] = prev[0] + drop(x[i - 1])
-            for (j in 1..y.length) cur[j] = minOf(prev[j] + drop(x[i - 1]), cur[j - 1] + drop(y[j - 1]), prev[j - 1] + swap(x[i - 1], y[j - 1]))
+            for (j in 1..y.length) cur[j] = minOf(prev[j] + drop(x[i - 1]), cur[j - 1] + drop(y[j - 1]), prev[j - 1] + swap(x[i - 1], y[j - 1], how))
             prev = cur
         }
         return prev[y.length]
     }
 
     private fun drop(c: Char) = if (c in VOWELS) 0.5f else 1f
-    private fun swap(a: Char, b: Char) = when {
+    private fun swap(a: Char, b: Char, how: How) = when {
         a == b -> 0f
+        how == How.WHISPER && setOf(a, b) in TWINS -> 0.05f
         a in VOWELS && b in VOWELS -> 0.35f
         setOf(a, b) in CLOSE -> 0.4f
         else -> 1f
     }
+    private val TWINS = listOf("bp", "dt", "gk", "jç").map { it.toSet() }.toSet()
     private val CLOSE = listOf("gj", "çs", "çt", "jd", "bp", "dt", "gk", "mn", "lr", "ks", "yi", "wu", "jç").map { it.toSet() }.toSet()
 }

@@ -9,7 +9,9 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
+import com.tuc6.core.hear.Hush
 import com.tuc6.core.hear.NoiseFloor
+import com.tuc6.core.hear.SpeechBand
 import com.tuc6.core.live.EchoGate
 import com.tuc6.core.live.LiveWire
 import com.tuc6.core.live.VoiceSense
@@ -23,6 +25,8 @@ import kotlin.concurrent.thread
  * voice is lifted. [playing]: TUC's voice sounds now.
  */
 class LiveMic(
+    /** Whispers count: the phone's noise suppressor, which takes breath for noise, stays off. */
+    private val whispers: Boolean,
     private val playing: () -> Boolean,
     private val onSound: (ShortArray) -> Unit,
     /** Someone starts to speak; over TUC's own voice, or not. */
@@ -32,6 +36,9 @@ class LiveMic(
     @Volatile private var running = false
     private val sense = VoiceSense()
     val speaking: Boolean get() = sense.speaking
+    private val hush = Hush()
+    /** You whisper, so that the answer should be soft too. */
+    val soft: Boolean get() = hush.soft
 
     fun start() { running = true; thread(name = "tuc-live-mic", isDaemon = true) { listen() } }
     fun stop() { running = false }
@@ -57,12 +64,13 @@ class LiveMic(
         try {
             if (rec.state != AudioRecord.STATE_INITIALIZED) return false
             runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true }
-            runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.enabled = true }
+            runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.enabled = !whispers }
             rec.startRecording()
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) return false
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val gate = EchoGate()
-            val agc = Agc(maxGain = 8f)
+            val agc = Agc(maxGain = LEAST_LIFT)
+            val band = SpeechBand()
             val held = ArrayDeque<ShortArray>()
             val buf = ShortArray(PIECE)
             while (running) {
@@ -70,10 +78,12 @@ class LiveMic(
                 if (n < 0) return false
                 if (n == 0) continue
                 val pcm = buf.copyOf(n)
-                val db = NoiseFloor.loudness(pcm, 0, n)
+                val db = band.loudness(pcm, 0, n)
                 val mine = playing()
                 val pass = gate.passes(db, mine)
                 if (sense.starts(if (pass) db else NoiseFloor.SILENCE_DB)) onVoice(mine)
+                if (!mine) hush.add(pcm, n, sense.speaking, db, sense.room)
+                if (whispers) agc.maxGain = Agc.liftFor(sense.room, LEAST_LIFT)
                 if (pass) {
                     while (held.isNotEmpty()) onSound(lift(held.removeFirst(), agc)) // how your word began, before the gate was sure
                     onSound(lift(pcm, agc))
@@ -101,6 +111,7 @@ class LiveMic(
     private companion object {
         const val PIECE = LiveWire.RATE_IN / 25 // 40 ms
         const val HELD = 5
+        const val LEAST_LIFT = 8f
         const val MOST_OPENS = 8
     }
 }
@@ -155,10 +166,14 @@ class LiveSpeaker {
     }
 
     /** Quieter while it is not yet sure that you are talking to it. */
-    fun duck() { ducked = true; runCatching { track?.setVolume(0.25f) } }
+    fun duck() { ducked = true; volume() }
     /** It was nothing: at full voice again. */
-    fun unduck() { if (ducked) { ducked = false; runCatching { track?.setVolume(1f) } } }
+    fun unduck() { if (ducked) { ducked = false; volume() } }
+    /** Soft while you whisper. */
+    fun softly(on: Boolean) { if (soft != on) { soft = on; volume() } }
     @Volatile private var ducked = false
+    @Volatile private var soft = false
+    private fun volume() { runCatching { track?.setVolume((if (soft) 0.4f else 1f) * (if (ducked) 0.25f else 1f)) } }
 
     fun flush() {
         turn++

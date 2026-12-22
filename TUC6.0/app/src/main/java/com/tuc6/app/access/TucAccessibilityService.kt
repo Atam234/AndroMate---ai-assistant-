@@ -494,7 +494,7 @@ class TucAccessibilityService : AccessibilityService() {
         status("TUC ▸ LISTENING", "Speak after the chime…")
         tuc.jarvis.hear(
             voice, ear,
-            onPartial = { status("TUC ▸ LISTENING", "… $it") },
+            onPartial = { status(if (chat.whisper) "TUC ▸ LISTENING ▸ WHISPER" else "TUC ▸ LISTENING", "… $it") },
             // Nothing said after the name (or it woke by mistake): no alarm, just say so quietly.
             onNothing = { status("TUC ▸ READY", "$it Call again: \"${tuc.settings.wakeName}\"."); reader.unhold(); tuc.jarvis.unhold() },
         ) { route(it, spoken = true, inApp = inApp) }

@@ -13,6 +13,7 @@ import android.speech.SpeechRecognizer
 import android.util.Log
 import com.tuc6.app.tuc
 import com.tuc6.app.voice.SmartEars
+import com.tuc6.app.voice.Softly
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.wake.WakeSensitivity
@@ -45,6 +46,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
     var name = "Jarvis"
     var accessKey = ""
     var sensitivity = WakeSensitivity.HIGH
+    var whispers = true
     var lastHeard = ""; private set
     /** When the name was last heard (SystemClock.elapsedRealtime), 0 = never. */
     var heardAt = 0L; private set
@@ -56,11 +58,13 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         usingKws -> "TUC's on-device ear (no key, offline)"
         else -> "the phone's speech recognizer (needs internet)"
     }
-    /** How loud the microphone hears you, 0..1, or -1 when this ear cannot tell. */
+    /** How far your voice rises above the room, 0..1, or -1 when this ear cannot tell. */
     val level: Float get() = if (usingKws && kws.running) kws.level else -1f
+    /** Someone whispers right now. */
+    val whisper: Boolean get() = usingKws && kws.running && kws.whisper
 
     private val main = Handler(Looper.getMainLooper())
-    private val kws = KwsEar(ctx, onName = { t -> lastHeard = name; heard("", t) }, keepOpen = { !ctx.tuc.settings.wakeSayReply && SmartEars.usable(ctx) }, onBroken = ::kwsFailed)
+    private val kws: KwsEar = KwsEar(ctx, onName = ::named, keepOpen = { !ctx.tuc.settings.wakeSayReply && SmartEars.usable(ctx) }, onBroken = ::kwsFailed)
     /** What is being said right after the name, until [takeTape] or the next pause or resume. */
     private var tape: Tape? = null
     /** Why the on-device ear cannot run here; null while it can. */
@@ -77,8 +81,8 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
 
     /** Takes name, key and sensitivity from the settings, and listens if [listen]. */
     fun follow(s: com.tuc6.app.Settings, listen: Boolean) {
-        val changed = name != s.wakeName || accessKey != s.picovoiceKey || sensitivity != s.wakeSensitivity
-        name = s.wakeName; accessKey = s.picovoiceKey; sensitivity = s.wakeSensitivity
+        val changed = name != s.wakeName || accessKey != s.picovoiceKey || sensitivity != s.wakeSensitivity || whispers != s.hearWhispers
+        name = s.wakeName; accessKey = s.picovoiceKey; sensitivity = s.wakeSensitivity; whispers = s.hearWhispers
         if (!listen || changed) stop()
         if (listen) start()
     }
@@ -127,7 +131,7 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         val keyword = builtIn(name)
         if (accessKey.isBlank() || keyword == null) {
             ownError = kwsBroken?.let { "$it; using the speech recognizer for now" }.orEmpty()
-            if (kwsBroken == null) kws.start(name, sensitivity) else recognize()
+            if (kwsBroken == null) kws.start(name, sensitivity, whispers) else recognize()
             return
         }
         val pm = porcupine
@@ -238,10 +242,13 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         if (on && !paused) main.postDelayed(::recognize, ms)
     }
 
-    private fun heard(command: String, recording: Tape? = null) {
+    private fun named(recording: Tape?) { lastHeard = name; heard("", recording, kws.softly) }
+
+    private fun heard(command: String, recording: Tape? = null, softly: Boolean = false) {
         if (paused || !on) { recording?.close(); return }
         heardAt = android.os.SystemClock.elapsedRealtime()
         if (recording != null) { paused = true; tape = recording } else pause()
+        Softly.said(softly)
         callbacks.onHeard(command)
     }
 

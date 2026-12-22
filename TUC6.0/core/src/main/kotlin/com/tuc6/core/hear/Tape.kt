@@ -4,8 +4,9 @@ package com.tuc6.core.hear
  * One spoken order being recorded, 16 kHz mono. Whoever holds the microphone feeds it ([add], from
  * its own thread) and it ends by itself when the order has been said. [head]: the last moment of
  * sound before the recording began, so "Jarvis, buksan ang YouTube" in one breath loses nothing.
+ * [whispered]: the name before it was whispered.
  */
-class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0)) {
+class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0), whispered: Boolean = false) {
     private val ends = Endpointer(floor, headMs = head.size * 1000 / Endpointer.RATE)
     private var pcm = ShortArray(maxOf(head.size, Endpointer.RATE * 3))
     private var size = 0
@@ -14,7 +15,13 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0)) {
     private var order: ShortArray? = null
 
     @Volatile var over = false; private set
-    /** How loud the voice is now, 0..1. */
+    /** The order is being whispered ([Whisper]). Known soon after it begins. */
+    @Volatile var whisper = whispered; private set
+    /** It is said so quietly that the answer should be soft too. */
+    @Volatile var soft = whispered; private set
+    private val band = SpeechBand()
+    private var judged = 0
+    /** How far the voice rises above the room now, 0..1. */
     @Volatile var level = 0f; private set
     val speaking: Boolean @Synchronized get() = ends.state == Endpointer.State.SPEAKING
 
@@ -24,6 +31,8 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0)) {
     var patienceMs: Int? by ends::patienceMs
     /** The quiet it waited for after the last word, in milliseconds. */
     val quietMs: Int @Synchronized get() = ends.quiet
+    /** How loud the room is, in dB above 500 Hz. */
+    val roomDb: Float @Synchronized get() = ends.room
     /** Where the order begins, once someone speaks. */
     val from: Int @Synchronized get() = ends.from
     /** Everything recorded from sample [at] on. */
@@ -40,7 +49,8 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0)) {
             if (size + n > pcm.size) pcm = pcm.copyOf(maxOf(pcm.size * 2, size + n))
             sound.copyInto(pcm, size, 0, n); size += n
             fed = ends.add(pcm, fed, size)
-            level = ((NoiseFloor.loudness(sound, 0, n) + 55f) / 40f).coerceIn(0f, 1f)
+            level = ((band.loudness(sound, 0, n) - maxOf(ends.room, QUIET_ROOM_DB)) / 30f).coerceIn(0f, 1f)
+            judge()
             when (ends.state) {
                 Endpointer.State.DONE -> order = ends.span(size).let { pcm.copyOfRange(it.first, it.last + 1) }
                 Endpointer.State.NOTHING -> Unit
@@ -53,6 +63,18 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0)) {
         if (more) return true
         done?.invoke(order)
         return false
+    }
+
+    /** Whisper or voice? Looked at again every quarter of a second, and once more at the end. */
+    private fun judge() {
+        val state = ends.state
+        if (state != Endpointer.State.SPEAKING && state != Endpointer.State.DONE) return
+        val said = ends.span(size)
+        val length = said.last + 1 - said.first
+        if (length < ENOUGH || (state == Endpointer.State.SPEAKING && size - judged < Endpointer.RATE / 4)) return
+        judged = size
+        whisper = Whisper.isIn(pcm, maxOf(said.first, said.last + 1 - LOOK_BACK), said.last + 1)
+        soft = whisper && Whisper.wantsSoft(ends.loudest, ends.room)
     }
 
     /** TUC's own chime sounds now: it is not a voice. */
@@ -72,4 +94,10 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0)) {
 
     /** Nobody wants it any more. */
     @Synchronized fun close() { over = true; told = null; onMore = null }
+
+    private companion object {
+        const val QUIET_ROOM_DB = -85f
+        const val ENOUGH = Endpointer.RATE * 4 / 10
+        const val LOOK_BACK = Endpointer.RATE * 3
+    }
 }

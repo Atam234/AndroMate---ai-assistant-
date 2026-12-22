@@ -1,5 +1,6 @@
 package com.tuc6.core.agent
 
+import com.tuc6.core.hear.Sound
 import com.tuc6.core.grounding.GroundingParser
 import com.tuc6.core.grounding.Prompts
 import com.tuc6.core.hear.Hearing
@@ -77,8 +78,8 @@ class TucBrain(
     }
 
     /** What the person said in [wav], in their own words; "" when nobody spoke. [apps]: names it may hear. */
-    fun hear(wav: ByteArray, apps: List<String>): String =
-        said(ears.ask(VisionRequest("", Prompts.hear(apps), null, 0, 0, Thinking.MINIMAL, wav))).replace(Regex("\\s+"), " ")
+    fun hear(wav: ByteArray, apps: List<String>, how: Sound.How = Sound.How.VOICE): String =
+        said(ears.ask(VisionRequest("", Prompts.hear(apps, how), null, 0, 0, Thinking.MINIMAL, wav))).replace(Regex("\\s+"), " ")
 
     /** All the text in the picture, for reading aloud; "" when there is none. */
     fun copyText(frame: Frame): String =

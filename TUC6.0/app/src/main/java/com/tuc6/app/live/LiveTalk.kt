@@ -56,7 +56,7 @@ class LiveTalk(private val ctx: Context, private val scope: CoroutineScope, priv
     private val settings = ctx.tuc.settings
     private val lock = Any()
     private val speaker = LiveSpeaker()
-    private val mic = LiveMic(playing = { speaker.sounding }, onSound = ::sound, onVoice = ::voice, onLost = { why -> end(why) })
+    private val mic = LiveMic(whispers = settings.hearWhispers, playing = { speaker.sounding }, onSound = ::sound, onVoice = ::voice, onLost = { why -> end(why) })
     private val audio by lazy { ctx.getSystemService(AudioManager::class.java) }
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(
@@ -107,7 +107,7 @@ class LiveTalk(private val ctx: Context, private val scope: CoroutineScope, priv
             synchronized(lock) {
                 val names = Names.now()
                 system = view.system(names.apps)
-                hints = HearingHints(if (settings.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), names.apps.take(70) + Hearing.SETTINGS)
+                hints = HearingHints(if (settings.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), names.apps.take(70) + Hearing.SETTINGS + Hearing.WORDS)
                 val models = GeminiModels.talkers(settings.geminiLiveModel, settings.geminiLiveModels)
                 ladder = LiveLadder(models, levels[models.first()] ?: LiveWire.Level.FULL)
                 open()
@@ -256,6 +256,7 @@ class LiveTalk(private val ctx: Context, private val scope: CoroutineScope, priv
         while (scope.isActive && !over) {
             delay(150)
             if (!mic.speaking) speaker.unduck()
+            speaker.softly(mic.soft && settings.answerSoftly)
             notDeaf()
             if (synchronized(lock) { line?.ready } != true) continue
             val now = now()

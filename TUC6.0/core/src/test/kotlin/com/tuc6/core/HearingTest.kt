@@ -111,7 +111,7 @@ class HearingTest {
         assertEquals(Endpointer.State.DONE, state)
         assertTrue(at in 4200..4500, "$at") // 3300 ms of talk and pauses, then one second of quiet
         val span = e.span(at * 16)
-        assertTrue(span.first / 16 in 300..700 && span.last / 16 in 3400..3750, "${span.first / 16}..${span.last / 16}")
+        assertTrue(span.first / 16 in 100..500 && span.last / 16 in 3400..3750, "${span.first / 16}..${span.last / 16}")
     }
 
     @Test fun aQuietVoiceIsHeardAndACoughOrSilenceIsNot() {
@@ -156,7 +156,7 @@ class HearingTest {
         }
         var got: ShortArray? = null
         tape.whenOver { got = it }
-        assertTrue(got!!.size / 16 in 1300..1900, "${got!!.size / 16}")
+        assertTrue(got!!.size / 16 in 1500..2100, "${got!!.size / 16}")
         val quiet = Tape(head = sound(500, voice = 0.2f)); var end: Any? = "?"
         while (quiet.add(sound(100), 1600)) Unit
         quiet.whenOver { end = it }
