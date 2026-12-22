@@ -25,6 +25,7 @@ import com.tuc6.core.llm.ProviderConfig
 import com.tuc6.core.llm.ProviderKind
 import com.tuc6.core.llm.UrlConnectionTransport
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -88,7 +89,13 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
         if (!away || !waiting()) return
         away = false
         val caught = s.googleCaughtKey.takeIf { it.isNotBlank() }?.also { s.googleCaughtKey = "" }
-        val key = caught ?: clipboardKey()
+        if (caught != null) connect(caught) else activity.lifecycleScope.launch { lookAtClipboard() }
+    }
+
+    /** Some phones hand over the clipboard only a moment after the window has focus: look a few times. */
+    private suspend fun lookAtClipboard() {
+        var key: String? = null
+        for (wait in LOOKS_MS) { delay(wait); key = GeminiModels.findKey(clipboard()); if (key != null) break }
         if (key == null) {
             val auto = com.tuc6.app.access.TucAccessibilityService.instance != null
             onStatus(Status(false, if (auto) "The key did not come through. Tap \"Sign in with Google\" again and wait on the AI Studio page: TUC copies the key and comes back by itself."
@@ -100,16 +107,21 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
 
     /** The "Paste the key" button: the same, from a key the user copied by hand. */
     fun pasteFromClipboard() {
-        val key = clipboardKey() ?: return onStatus(Status(false, "There is no Gemini key on the clipboard. It starts with \"AIza\"."))
+        val text = clipboard()
+        val key = GeminiModels.pastedKey(text) ?: return onStatus(Status(false,
+            if (text.isNullOrBlank()) "Nothing is copied. In Google AI Studio tap the copy button next to a key, then tap \"Paste the key\"."
+            else "What you copied (${text.trim().length} characters) is not a key. In Google AI Studio tap the copy button next to a key, then tap \"Paste the key\"."))
         connect(key)
     }
 
-    private fun clipboardKey(): String? {
+    private fun clipboard(): String? {
         val cm = activity.getSystemService(ClipboardManager::class.java) ?: return null
-        val text = runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(activity)?.toString() }.getOrNull()
-        val key = GeminiModels.findKey(text) ?: return null
-        runCatching { cm.clearPrimaryClip() } // the key does not stay where other apps can paste it
-        return key
+        return runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(activity)?.toString() }.getOrNull()
+    }
+
+    /** Once it works, the key does not stay where other apps can paste it. Until then it can be tried again. */
+    private fun forget(key: String) {
+        if (clipboard()?.contains(key) == true) runCatching { activity.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip() }
     }
 
     fun connect(key: String) {
@@ -117,7 +129,8 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
         onStatus(Status(null, "⟳ Connecting Gemini…"))
         activity.lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { GeminiSetup.connect(s, key) } }
-            onStatus(r.fold({ Status(true, it) }, { Status(false, "✗ " + LlmErrors.friendly(it)) }))
+            r.onSuccess { forget(key) }
+            onStatus(r.fold({ Status(true, it) }, { Status(false, "✗ " + LlmErrors.signIn(it)) }))
         }
     }
 
@@ -134,6 +147,7 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
     companion object {
         const val STUDIO = "https://aistudio.google.com/apikey"
         private const val WAIT_MS = 30 * 60_000L
+        private val LOOKS_MS = longArrayOf(0, 300, 700)
     }
 }
 
@@ -141,18 +155,27 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
 object GeminiSetup {
     private const val RECHECK_MS = 3 * 24 * 3600_000L
 
+    /** Google's server; tests put their own here. */
+    @androidx.annotation.VisibleForTesting
+    var server = GeminiModels.BASE_URL
+    private val listUrl get() = server + GeminiModels.LIST_URL.removePrefix(GeminiModels.BASE_URL)
+
+    /**
+     * Reading the model list proves the key is good (a bad key throws here). Then the models are tried
+     * in turn; when none answers right now (limit used up, server busy) the key is kept all the same.
+     */
     fun connect(s: Settings, key: String): String {
-        val models = GeminiModels.parse(get(GeminiModels.LIST_URL, key))
-        var note = ""
-        var cfg = config(key, GeminiModels.pickBrain(models, s.geminiTier) ?: alias(s.geminiTier))
-        try {
-            TucBrain(LlmClient(cfg, UrlConnectionTransport())).ping()
-        } catch (e: LlmException) {
-            // Pro often has no free quota: fall back to Flash rather than fail.
-            if (s.geminiTier != GeminiModels.Tier.SMART || e.status != 429) throw e
-            cfg = config(key, GeminiModels.pickBrain(models, GeminiModels.Tier.FAST) ?: GeminiModels.FAST_ALIAS)
-            TucBrain(LlmClient(cfg, UrlConnectionTransport())).ping()
-            note = "\nPro has no free quota on this account, so TUC uses Flash."
+        val models = GeminiModels.parse(get(listUrl, key))
+        val tries = GeminiModels.candidates(models, s.geminiTier)
+        var why: Throwable? = null
+        val works = tries.firstOrNull { m ->
+            runCatching { TucBrain(LlmClient(config(key, m), UrlConnectionTransport())).ping() }.onFailure { why = it }.isSuccess
+        }
+        val cfg = config(key, works ?: GeminiModels.pickBrain(models, GeminiModels.Tier.FAST) ?: GeminiModels.FAST_ALIAS)
+        val note = when {
+            works == null -> "\n⚠ It did not answer the test yet: " + (why?.let { LlmErrors.signIn(it) } ?: "no answer")
+            s.geminiTier == GeminiModels.Tier.SMART && works != tries.first() -> "\nPro is not free on this account right now, so TUC uses Flash."
+            else -> ""
         }
         s.brain = cfg
         s.geminiAuto = true
@@ -169,7 +192,7 @@ object GeminiSetup {
         if (b.kind != ProviderKind.GEMINI || b.apiKey.isBlank() || !s.geminiAuto) return
         if (System.currentTimeMillis() - s.geminiCheckedAt < RECHECK_MS) return
         runCatching {
-            val models = GeminiModels.parse(get(GeminiModels.LIST_URL, b.apiKey))
+            val models = GeminiModels.parse(get(listUrl, b.apiKey))
             if (models.isEmpty()) return
             val tier = if (b.model.contains("pro")) GeminiModels.Tier.SMART else GeminiModels.Tier.FAST
             GeminiModels.pickBrain(models, tier)?.let { if (it != b.model) s.brain = b.copy(model = it) }
@@ -178,8 +201,7 @@ object GeminiSetup {
         }
     }
 
-    private fun alias(t: GeminiModels.Tier) = if (t == GeminiModels.Tier.SMART) GeminiModels.SMART_ALIAS else GeminiModels.FAST_ALIAS
-    private fun config(key: String, model: String) = ProviderConfig(ProviderKind.GEMINI, GeminiModels.BASE_URL, key, model)
+    private fun config(key: String, model: String) = ProviderConfig(ProviderKind.GEMINI, server, key, model)
 
     private fun get(url: String, key: String): String {
         val c = URI.create(url).toURL().openConnection() as HttpURLConnection

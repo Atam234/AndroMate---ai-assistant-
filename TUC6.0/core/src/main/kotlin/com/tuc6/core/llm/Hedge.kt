@@ -66,6 +66,14 @@ object LlmErrors {
         return e is IOException
     }
 
+    /** Why signing in failed: Google's own words when it refused the key, so the reason is not lost. */
+    fun signIn(e: Throwable): String {
+        val status = (e as? LlmException)?.status ?: 0
+        if (status !in setOf(400, 401, 403)) return friendly(e)
+        val said = e.message.orEmpty().substringAfter(": ").take(240)
+        return "Google did not accept this key (error $status): $said"
+    }
+
     fun friendly(e: Throwable, model: String = ""): String {
         val m = e.message.orEmpty()
         val low = m.lowercase()

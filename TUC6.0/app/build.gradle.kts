@@ -12,8 +12,8 @@ android {
         // AccessibilityService.takeScreenshot (API 30) is how TUC sees the screen without MediaProjection prompts.
         minSdk = 30
         targetSdk = 35
-        versionCode = 11
-        versionName = "6.7.1"
+        versionCode = 12
+        versionName = "6.7.2"
         // Phones only: the x86 copies of the native libraries (ML Kit, MediaPipe, Porcupine) were half the APK.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -91,6 +91,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // HUD previews rendered on the JVM (scripts: ./gradlew :app:testDebugUnitTest --tests '*HudPreview*')
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")

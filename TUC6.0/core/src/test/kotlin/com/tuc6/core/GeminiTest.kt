@@ -65,6 +65,34 @@ class GeminiTest {
         assertNull(GeminiModels.findKey("AIzaShort"))
     }
 
+    /** Every key made in AI Studio since 28 May 2026 is an auth key ("AQ."), not "AIza". */
+    @Test fun findsTheNewAuthKeyToo() {
+        val key = "AQ." + "Ab8RN6JfakeFAKEfake_FAKE-fakeFAKEfakeFAKEfakeFAKEORRg"
+        assertEquals(key, GeminiModels.findKey(key))
+        assertEquals(key, GeminiModels.findKey("Gemini API Key: $key\n"))
+        assertEquals(key, GeminiModels.findKey("My key is $key."))
+        // Cut short on the screen: not the key.
+        assertNull(GeminiModels.findKey("AQ.Ab8RN6J...ORRg"))
+        assertNull(GeminiModels.findKey("AQ.Ab8RN6JfakeFAKEfake_FAKE-fakeFAKE…"))
+        assertNull(GeminiModels.findKey("…ORRg"))
+        assertNull(GeminiModels.findKey("FAQ.answers-and-questions-about-the-whole-app"))
+    }
+
+    @Test fun aPastedKeyOfAnUnknownShapeIsLeftToGoogle() {
+        assertEquals("ZZ9.some-future-key-format_123", GeminiModels.pastedKey(" ZZ9.some-future-key-format_123\n"))
+        assertNull(GeminiModels.findKey("ZZ9.some-future-key-format_123")) // never taken without being asked
+        assertNull(GeminiModels.pastedKey("a sentence with several words in it"))
+        assertNull(GeminiModels.pastedKey("https://aistudio.google.com/apikey"))
+        assertNull(GeminiModels.pastedKey(""))
+    }
+
+    @Test fun triesProThenFlashThenTheAlias() {
+        val models = GeminiModels.parse(list)
+        assertEquals(listOf("gemini-3.1-pro", "gemini-3.8-flash", "gemini-flash-latest"), GeminiModels.candidates(models, Tier.SMART))
+        assertEquals(listOf("gemini-3.8-flash", "gemini-flash-latest"), GeminiModels.candidates(models, Tier.FAST))
+        assertEquals(listOf("gemini-flash-latest"), GeminiModels.candidates(emptyList(), Tier.FAST))
+    }
+
     @Test fun gemini3ThinksLowWithItsOwnTemperature() {
         val new = ProviderConfig(ProviderKind.GEMINI, "https://g", "k", "gemini-3.8-flash")
         val body = Wire.build(new, VisionRequest("s", "q", null, 0, 0)).body.toString()

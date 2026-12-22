@@ -22,8 +22,13 @@ object GeminiModels {
 
     data class Model(val id: String, val methods: Set<String>)
 
-    /** A Gemini API key as Google AI Studio shows it. */
-    private val KEY = Regex("AIza[0-9A-Za-z_\\-]{35}")
+    /**
+     * A Gemini API key as Google AI Studio gives it: an auth key ("AQ.…", every new key since 28 May
+     * 2026) or an older standard key ("AIza…"). One cut short on the screen ("AQ.Ab8R…ORRg") is not a key.
+     */
+    private val KEY = Regex("(?<![0-9A-Za-z_\\-])(?:AQ\\.[0-9A-Za-z_\\-]++(?:\\.[0-9A-Za-z_\\-]++)*+|AIza[0-9A-Za-z_\\-]{35,}+)(?![0-9A-Za-z_\\-]|…|\\.\\.)")
+    private const val KEY_MIN = 30
+    private val TOKEN = Regex("[0-9A-Za-z_\\-.=+/~]{20,500}")
 
     private val BRAIN = Regex("^gemini-(\\d+(?:\\.\\d+)?)-(flash|pro)(?:-(.+))?$")
     private val VERSION = Regex("^gemini-(?:live-)?(\\d+(?:\\.\\d+)?)")
@@ -32,7 +37,13 @@ object GeminiModels {
     private val NOT_A_BRAIN = listOf("lite", "image", "tts", "audio", "live", "embedding", "exp", "robotics", "computer", "dialog", "search", "nano")
 
     /** The key in [text] (a copied AI Studio key, maybe with spaces or a label around it), if any. */
-    fun findKey(text: String?): String? = text?.let { KEY.find(it)?.value }
+    fun findKey(text: String?): String? = text?.let { t -> KEY.findAll(t).map { it.value }.firstOrNull { it.length >= KEY_MIN } }
+
+    /**
+     * What the user says is the key ("Paste the key"): a known key, else any single key-like word.
+     * Google changes the look of its keys, so Google decides whether it is good, not TUC.
+     */
+    fun pastedKey(text: String?): String? = findKey(text) ?: text?.trim()?.trim('"', '\'')?.takeIf { TOKEN.matches(it) }
 
     fun parse(json: String): List<Model> {
         val root = JsonTools.json.parseToJsonElement(json) as? JsonObject ?: return emptyList()
@@ -68,6 +79,10 @@ object GeminiModels {
             Tier.SMART -> best("pro") ?: SMART_ALIAS.takeIf { it in ids } ?: best("flash") ?: FAST_ALIAS.takeIf { it in ids }
         }
     }
+
+    /** Models to try in turn when signing in: the tier's best, then Flash, then Google's own alias. */
+    fun candidates(models: List<Model>, tier: Tier): List<String> =
+        listOfNotNull(pickBrain(models, tier), pickBrain(models, Tier.FAST), FAST_ALIAS).distinct()
 
     /** The newest model that talks live (bidiGenerateContent), Flash first. */
     fun pickLive(models: List<Model>): String? = models.filter { "bidiGenerateContent" in it.methods && it.id.startsWith("gemini") }

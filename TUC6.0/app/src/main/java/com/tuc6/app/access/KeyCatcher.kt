@@ -25,13 +25,15 @@ class KeyCatcher(private val svc: TucAccessibilityService) {
     private var lastLook = 0L
     private var lastTap = 0L
     private var taps = 0
+    private var signIn = 0L
     private var pointed = 0L
 
     fun onEvent(event: AccessibilityEvent) {
         val s = svc.tuc.settings
         val since = s.googleSignInAt
         val now = System.currentTimeMillis()
-        if (since == 0L || now - since > WAIT_MS) { taps = 0; return }
+        if (since == 0L || now - since > WAIT_MS) return
+        if (since != signIn) { signIn = since; taps = 0; lastTap = 0; pointed = 0 } // a new sign-in starts fresh
         if (event.packageName?.toString() == svc.packageName || now - lastLook < LOOK_MS) return
         lastLook = now
         val root = svc.rootInActiveWindow ?: return

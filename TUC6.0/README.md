@@ -54,7 +54,9 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   (`access/KeyCatcher.kt`, decisions in `core/llm/StudioPage.kt`): it reads a key shown on the screen,
   or taps a key's copy button and comes back, or with no key yet taps *Create API key* and *Create key*,
   and points with the HUD arrow at whatever it cannot press. Without Accessibility, copy a key there and
-  come back. TUC takes the key from the clipboard (and clears it), reads the list of models the key can call, picks the newest stable
+  come back, or tap **Paste the key**. Both kinds of key work: auth keys (`AQ.…`, every key AI Studio has
+  made since 28 May 2026) and older standard keys (`AIza…`). TUC takes the key from the clipboard (and
+  clears it once it works), reads the list of models the key can call, picks the newest stable
   Gemini Flash (or Pro, if asked for), tests it, and uses the same key for Live. Every few days it reads
   the list again and moves on when Google retires a model. Gemini 3 and newer are asked with a low
   thinking level and their own temperature, so the arrow comes quickly.
