@@ -89,6 +89,30 @@ class HudPreviewTest {
         save(activityShot(MainActivity::class.java), "app-settings.png")
     }
 
+    /** The card where Jarvis's Filipino voice is picked: a phone with two, and one with none. */
+    @Test fun voiceCard() {
+        for (with in listOf(true, false)) {
+            org.robolectric.shadows.ShadowTextToSpeech.reset()
+            if (with) for (n in listOf("fil-ph-x-fic-local", "fil-ph-x-fie-local")) org.robolectric.shadows.ShadowTextToSpeech.addVoice(
+                android.speech.tts.Voice(n, java.util.Locale("fil", "PH"), 400, 200, false, emptySet()))
+            val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+            org.robolectric.Shadows.shadowOf(org.robolectric.shadows.ShadowTextToSpeech.getLastTextToSpeechInstance()).onInitListener.onInit(0)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            render(a.window.decorView, Canvas(b), w, h)
+            val found = ArrayList<android.view.View>()
+            a.window.decorView.findViewsWithText(found, "A Filipino voice reads", android.view.View.FIND_VIEWS_WITH_TEXT)
+            val note = found.single()
+            val scroll = generateSequence(note.parent) { it.parent }.first { it is android.widget.ScrollView } as android.widget.ScrollView
+            val r = android.graphics.Rect(); note.getDrawingRect(r); scroll.offsetDescendantRectToMyCoords(note, r)
+            scroll.scrollTo(0, r.top - 250)
+            render(a.window.decorView, Canvas(b), w, h)
+            save(b, if (with) "app-voices.png" else "app-voices-none.png")
+            a.finish()
+        }
+        org.robolectric.shadows.ShadowTextToSpeech.reset()
+    }
+
     private fun activityShot(type: Class<out android.app.Activity> = ChatActivity::class.java, then: () -> Unit = {}): Bitmap {
         val a = Robolectric.buildActivity(type).setup().get()
         Thread.sleep(300)

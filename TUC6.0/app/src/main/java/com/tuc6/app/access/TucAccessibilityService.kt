@@ -156,6 +156,8 @@ class TucAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    fun refreshVoice() { if (::voice.isInitialized) voice.refresh() }
+
     override fun onInterrupt() { voice.stop() }
 
     // ---- chat --------------------------------------------------------------------------------------

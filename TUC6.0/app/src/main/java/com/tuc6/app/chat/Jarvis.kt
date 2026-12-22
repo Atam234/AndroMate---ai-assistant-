@@ -50,6 +50,9 @@ class Jarvis(private val app: TucApp) {
     })
     private val quickHands by lazy { QuickHands(app) { TucAccessibilityService.instance } }
     private val voice by lazy { Voice(app) }
+
+    /** Back in the chat: a Filipino voice may have been added to the phone, or another one chosen. */
+    fun refreshVoice() { voice.refresh(); TucAccessibilityService.instance?.refreshVoice() }
     private var agentCancel: AtomicBoolean? = null
 
     // ---- hearing ---------------------------------------------------------------------------------------

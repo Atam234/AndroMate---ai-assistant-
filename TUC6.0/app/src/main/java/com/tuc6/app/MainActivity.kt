@@ -73,6 +73,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var wakeState: TextView
     private lateinit var sayReply: CheckBox
     private lateinit var contactsButton: HudButton
+    private lateinit var voiceState: TextView
+    private lateinit var voiceList: LinearLayout
+    private lateinit var voiceGet: HudButton
+    private val voiceButtons = mutableListOf<Pair<String, HudButton>>()
+    private lateinit var voice: com.tuc6.app.voice.Voice
     private val languageButtons = mutableListOf<Pair<String, HudButton>>()
     private val stoppedWhy by lazy { com.tuc6.app.agent.WhyOff.last(this) }
     private val sensitivityButtons = mutableListOf<Pair<com.tuc6.core.wake.WakeSensitivity, HudButton>>()
@@ -98,15 +103,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        voice = com.tuc6.app.voice.Voice(this)
         window.statusBarColor = Hud.GLASS_DEEP
         window.navigationBarColor = Hud.GLASS_DEEP
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.rgb(3, 9, 18)); addView(page()) })
         runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuListener) }
     }
 
-    override fun onDestroy() { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuListener) }; super.onDestroy() }
+    override fun onDestroy() { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuListener) }; voice.release(); super.onDestroy() }
 
-    override fun onResume() { super.onResume(); window.decorView.post(ticker) }
+    override fun onResume() { super.onResume(); voice.refresh(); window.decorView.post(ticker) }
     override fun onPause() { super.onPause(); window.decorView.removeCallbacks(ticker); save() }
     override fun onStop() { link.onLeave(); super.onStop() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) link.onFocus() }
@@ -160,6 +166,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshStates() {
+        showVoices()
         val connected = TucAccessibilityService.instance != null
         val on = connected || serviceEnabled()
         serviceState.text = when {
@@ -307,6 +314,16 @@ class MainActivity : AppCompatActivity() {
             c.addView(hudButton("Camera mode: point at the real world", Glyph.CAMERA, solid = false) { save(); startActivity(Intent(this, CameraActivity::class.java)) })
         })
 
+        col.addView(card("JARVIS'S VOICE", Glyph.SOUND) { c ->
+            c.addView(note("A Filipino voice reads Tagalog and Taglish, an English voice reads English. Tap a Filipino voice to hear it; the lit one is used."))
+            voiceState = note("").also { c.addView(it) }
+            voiceList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also { c.addView(it) }
+            voiceGet = hudButton("Get the Filipino voice ▸", Glyph.SOUND, accent = Hud.AMBER) { getVoice() }.also { c.addView(it) }
+            c.addView(hudButton("More voices, speed and pitch ▸", Glyph.GEAR, solid = false) {
+                runCatching { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }.onFailure { toast("Open the phone's Settings and search for \"text-to-speech\".") }
+            })
+        })
+
         // Step 4: the agent that does things.
         col.addView(card("4 ▸ JARVIS AGENT: DOES IT FOR YOU", Glyph.MIC) { c ->
             c.addView(note("Say \"Jarvis\" or type an order in the chat: \"Jarvis, open YouTube and search lofi\", \"turn on Bluetooth\". Before it sends, pays, deletes or calls, it asks you first. It never types passwords or one-time codes. A STOP button stays at the top while it works."))
@@ -318,6 +335,7 @@ class MainActivity : AppCompatActivity() {
                 sensitivityButtons.clear()
                 for (level in com.tuc6.core.wake.WakeSensitivity.entries.reversed()) {
                     val b = hudButton(level.label, Glyph.RING, solid = false) { s.wakeSensitivity = level; refreshStates() }
+                    b.textSize = 11f; b.letterSpacing = 0f // "MEDIUM" on one line
                     b.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6); marginEnd = dp(6) }
                     sensitivityButtons += level to b
                     addView(b)
@@ -459,6 +477,49 @@ class MainActivity : AppCompatActivity() {
         return "\nLast heard: \"${h.take(80)}\"" + if (ago >= 0) " ($ago s ago)" else ""
     }
 
+    /** Card "Jarvis's voice": which Filipino voices the phone has, and which one is used. */
+    private fun showVoices() {
+        val all = voice.filipinoVoices
+        voiceState.text = when {
+            !voice.ready -> "⟳ Asking the phone for its voices…"
+            all.isEmpty() -> "✗ This phone has no Filipino voice yet, so an English voice reads Tagalog. That is the wrong accent: get the Filipino voice below, it is free."
+            else -> "✓ Filipino voices on this phone: ${all.size}"
+        }
+        voiceState.setTextColor(if (voice.ready && all.isEmpty()) Hud.AMBER else Hud.TEXT_DIM)
+        voiceGet.visibility = if (voice.ready && all.isEmpty()) View.VISIBLE else View.GONE
+        if (voiceButtons.map { it.first } != all.map { it.name }) {
+            voiceList.removeAllViews(); voiceButtons.clear()
+            all.forEachIndexed { i, v ->
+                val b = hudButton("Voice ${i + 1}" + if (v.isNetworkConnectionRequired) " (online)" else "", Glyph.RING, solid = false) {
+                    s.filipinoVoice = v.name
+                    voice.say(VOICE_SAMPLE)
+                    showVoices()
+                }
+                voiceButtons += v.name to b
+                voiceList.addView(b)
+            }
+        }
+        val used = s.filipinoVoice.takeIf { n -> all.any { it.name == n } } ?: all.firstOrNull()?.name
+        for ((name, b) in voiceButtons) {
+            b.setTextColor(if (name == used) Hud.CYAN else Hud.TEXT_DIM)
+            b.glyph = if (name == used) Glyph.DOT else Glyph.RING
+        }
+    }
+
+    /** Google's speech engine has Filipino, free: its download page for voices, or the engine itself in the Play Store. */
+    private fun getVoice() {
+        val google = "com.google.android.tts"
+        val download = "Pick Filipino (Philippines), download it, then come back."
+        val install = "Install or update it, come back, and tap this button again."
+        val tries = listOf(
+            Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).setPackage(google) to download,
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$google")) to install,
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://play.google.com/store/apps/details?id=$google")) to install,
+        )
+        val opened = tries.firstOrNull { (i, _) -> runCatching { startActivity(i) }.isSuccess }
+        toast(opened?.second ?: "Search \"Speech Services by Google\" in the Play Store.")
+    }
+
     /** A live meter of how loud the microphone hears you, so a too-quiet microphone shows. */
     private fun levelLine(level: Float): String {
         if (level < 0f) return ""
@@ -534,6 +595,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             c.addView(this)
         }
+    }
+
+    private companion object {
+        /** Said when a voice is tapped, long enough to judge the accent. */
+        const val VOICE_SAMPLE = "Magandang araw po! Ako si Jarvis. Ano po ang maitutulong ko sa inyo ngayon?"
     }
 
     private fun toast(t: String) = android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_SHORT).show()

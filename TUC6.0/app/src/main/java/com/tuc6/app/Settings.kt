@@ -96,6 +96,11 @@ class Settings(context: Context) {
         get() = p.getString("voice.language", "fil-PH")!!
         set(v) = p.edit().putString("voice.language", v).apply()
 
+    /** The phone's voice that reads Tagalog ("" = the best one it has). */
+    var filipinoVoice: String
+        get() = p.getString("voice.filipino", "")!!
+        set(v) = p.edit().putString("voice.filipino", v).apply()
+
     /** Listen for the wake word ("Jarvis, ...") while the phone is in use. */
     var wakeOn: Boolean
         get() = p.getBoolean("wake.on", false)

@@ -125,6 +125,13 @@ words are not lost. A pause of a second does not cut you off; words the recogniz
 confirm still count; a false start is tried again once; a phone without Filipino speech falls back to
 English. The language you speak (Tagalog / Taglish or English) is set in card 4.
 
+**Speaking with the right accent** (`voice/Voice.kt`, `voice/VoicePick.kt`, `core/agent/Spoken.kt`). Each
+sentence is checked for Filipino words: Tagalog and Taglish go to the phone's Filipino voice, English to an
+English one, and one voice says a whole answer. If the phone's speech engine has no Filipino, Google's is
+used when it is installed. The card **JARVIS'S VOICE** in Settings lists the Filipino voices to try and
+pick, and leads to the free download when there is none. Voices on the phone come before online ones, and
+stand in when an online one has no internet. Gemini Live is told to speak Filipino like a native speaker.
+
 **When TUC goes off in Accessibility** (`agent/WhyOff.kt`), the chat says so, gives the reason from
 Android's own record (force-stopped by "Clear all", an error, no memory…) and has a **TURN ON** button.
 Errors in drawing or in handling another app's events are caught, so they no longer crash the service.

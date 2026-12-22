@@ -87,7 +87,7 @@ class GeminiLive(
                 putJsonArray("responseModalities") { add(kotlinx.serialization.json.JsonPrimitive("AUDIO")) }
                 putJsonObject("speechConfig") { putJsonObject("voiceConfig") { putJsonObject("prebuiltVoiceConfig") { put("voiceName", "Leda") } } }
             }
-            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", system) } } }
+            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", system + ACCENT) } } }
             putJsonObject("outputAudioTranscription") {}
             putJsonArray("tools") {
                 addJsonObject {
@@ -148,4 +148,9 @@ class GeminiLive(
     }
 
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
+
+    private companion object {
+        const val ACCENT = " When you speak Filipino or Taglish, sound like a native speaker from Manila: natural Tagalog " +
+            "stress, vowels and rhythm, never an American accent."
+    }
 }

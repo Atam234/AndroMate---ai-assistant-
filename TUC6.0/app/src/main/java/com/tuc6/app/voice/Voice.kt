@@ -8,32 +8,74 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import com.tuc6.app.tuc
+import com.tuc6.core.agent.Spoken
 import java.util.Locale
 
 /**
  * Ears and mouth, on the phone's own engines (AndroMate used termux-speech-to-text and
- * termux-tts-speak; this is the same pair as Android APIs). Speaks English unless the answer language
- * is set to Filipino; hears Filipino, English and Taglish.
+ * termux-tts-speak; this is the same pair as Android APIs). A Filipino voice reads Tagalog and Taglish,
+ * an English one reads English ([Spoken]); hears Filipino, English and Taglish.
  * Call from the main thread.
  */
 class Voice(private val context: Context) {
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
-    init {
-        tts = TextToSpeech(context) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (ttsReady) tts?.let { t -> t.language = speechLocale(t) }
-        }
+    /** The phone's Filipino voices, best first. Empty until the speech engine is ready, or when it has none. */
+    var filipinoVoices: List<android.speech.tts.Voice> = emptyList(); private set
+    /** The speech engine has answered: [filipinoVoices] can be trusted. */
+    val ready: Boolean get() = ttsReady
+    private var googleFailed = false
+
+    init { start(engine = null) }
+
+    /** [engine] null: the phone's own choice. If that one cannot speak Filipino, Google's is used when it is there. */
+    private fun start(engine: String?) {
+        ttsReady = false
+        tts = TextToSpeech(context, { status -> main.post { started(status == TextToSpeech.SUCCESS, engine) } }, engine)
     }
 
-    /** English, or Filipino when the answer language asks for it and the phone has that voice. */
-    private fun speechLocale(t: TextToSpeech): Locale {
-        val lang = context.tuc.settings.language.lowercase()
-        val fil = Locale("fil", "PH")
-        if (("filipino" in lang || "tagalog" in lang) && t.isLanguageAvailable(fil) >= 0) return fil
-        return if (t.isLanguageAvailable(Locale.US) >= 0) Locale.US else Locale.getDefault()
+    private fun started(ok: Boolean, engine: String?) {
+        val t = tts ?: return
+        if (engine == null && !googleFailed && !(ok && speaksFilipino(t)) && t.defaultEngine != GOOGLE && t.engines.any { it.name == GOOGLE }) {
+            t.shutdown(); start(GOOGLE); return
+        }
+        if (!ok && engine != null) { googleFailed = true; t.shutdown(); start(null); return }
+        ttsReady = ok
+        if (ok) readVoices(t)
+    }
+
+    private fun readVoices(t: TextToSpeech) {
+        filipinoVoices = VoicePick.filipino(runCatching { t.voices }.getOrNull().orEmpty())
+    }
+
+    /** Back from the phone's settings or the Play Store: a voice may have been added. */
+    fun refresh() {
+        val t = tts ?: return
+        if (!ttsReady || speaking) return
+        readVoices(t)
+        if (filipinoVoices.isEmpty() && !speaksFilipino(t)) { googleFailed = false; t.shutdown(); start(null) }
+    }
+
+    private fun speaksFilipino(t: TextToSpeech) = t.isLanguageAvailable(FIL_PH) >= TextToSpeech.LANG_AVAILABLE
+
+    /** The answer being said is in Filipino: its later sentences keep that voice, so one person says it all. */
+    private var inFilipino = false
+    /** An online voice failed: until then the phone's own voices speak. */
+    private var offlineUntil = 0L
+
+    /** The voice for [s]. With the answer language set to Filipino, one voice says everything, "Yes?" too. */
+    private fun tune(t: TextToSpeech, s: String, add: Boolean) {
+        inFilipino = Spoken.wantsFilipino(context.tuc.settings.language) || (add && inFilipino) || Spoken.filipino(s) == true
+        if (inFilipino) {
+            val usable = filipinoVoices.filter { !it.isNetworkConnectionRequired || android.os.SystemClock.elapsedRealtime() >= offlineUntil }
+            val v = usable.firstOrNull { it.name == context.tuc.settings.filipinoVoice } ?: usable.firstOrNull()
+            if (v != null && t.setVoice(v) == TextToSpeech.SUCCESS) return
+            if (speaksFilipino(t)) { t.language = FIL_PH; return }
+        }
+        t.language = if (t.isLanguageAvailable(Locale.US) >= 0) Locale.US else Locale.getDefault()
     }
 
     private var session: Session? = null
@@ -138,23 +180,35 @@ class Voice(private val context: Context) {
     /** This phone has no Filipino speech pack: English hears the rest. */
     private var noFilipino = false
 
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val pending = mutableMapOf<String, () -> Unit>()
     private var counter = 0
 
     /**
-     * Speaks [s], or adds it after what is being said ([add]: the next sentence of the same answer).
+     * Speaks [text], or adds it after what is being said ([add]: the next sentence of the same answer).
      * [onDone] runs on the main thread when it has been said (or at once if it cannot be).
      */
-    fun say(s: String, add: Boolean = false, onDone: (() -> Unit)? = null) {
+    fun say(text: String, add: Boolean = false, onDone: (() -> Unit)? = null) = speak(text, add, again = false, onDone)
+
+    /** [again]: an online voice could not say it, so this is the second and last try. */
+    private fun speak(text: String, add: Boolean, again: Boolean, onDone: (() -> Unit)?) {
         val t = tts
+        val s = Spoken.readable(text)
         if (!ttsReady || t == null || s.isBlank()) { onDone?.let { main.post(it) }; return }
+        tune(t, s, add)
+        val online = !again && t.voice?.isNetworkConnectionRequired == true
         val id = "tuc${counter++}"
         if (onDone != null) synchronized(pending) { pending[id] = onDone }
         t.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) = finish(utteranceId)
-            @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) = finish(utteranceId)
+            @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) {
+                // No internet for an online voice: the sentence is said again by one on the phone.
+                if (online && utteranceId == id) main.post {
+                    offlineUntil = android.os.SystemClock.elapsedRealtime() + OFFLINE_MS
+                    val cb = synchronized(pending) { pending.remove(id) }
+                    speak(s, add = true, again = true, onDone = cb)
+                } else finish(utteranceId)
+            }
             override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
         })
         if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
@@ -179,6 +233,10 @@ class Voice(private val context: Context) {
 
     private companion object {
         const val ENGLISH = "en-US"
+        /** Speech Services by Google: the engine that has Filipino. */
+        const val GOOGLE = "com.google.android.tts"
+        val FIL_PH = Locale("fil", "PH")
+        const val OFFLINE_MS = 5 * 60_000L
         const val NOTHING = "I did not hear you."
         /** No sign of life from the recognizer for this long: it is stuck. */
         const val SILENT_MS = 9_000L

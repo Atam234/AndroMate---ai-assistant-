@@ -83,6 +83,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         Thread { AccessGuard.heal(this, 0) }.start()
         Thread { GeminiSetup.refreshIfStale(tuc.settings) }.start() // Google retires models: move to the newest
         GeminiSetup.warm(tuc.settings)
+        tuc.jarvis.refreshVoice()
         if (tuc.settings.wakeOn && micAllowed()) WakeService.start(this) // the name is heard behind other apps too
         tuc.jarvis.applyWake()
         offText.text = whyOff()
