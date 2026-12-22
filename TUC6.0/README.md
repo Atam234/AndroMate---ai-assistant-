@@ -58,7 +58,7 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   made since 28 May 2026) and older standard keys (`AIza…`). TUC takes the key from the clipboard (and
   clears it once it works), reads the list of models the key can call, picks the newest stable
   Gemini Flash (or Pro, if asked for), tests it, and uses the same key for Live. Every few days it reads
-  the list again and moves on when Google retires a model. Gemini 3 and newer are asked with a low
+  the list again and moves on when Google retires a model. Gemini 3 and newer are asked with a light
   thinking level and their own temperature, so the arrow comes quickly.
   Why a key and not only the login: Google lets an app call Gemini with a person's Google login (OAuth)
   only when the app's publisher has registered it in a Google Cloud project; TUC has no such
@@ -116,9 +116,18 @@ the microphone hears you and when the name was last heard. How the settings were
 numbers on synthetic voices, are in [docs/wake-eval.md](docs/wake-eval.md). A Picovoice AccessKey is
 optional (Porcupine then listens for its built-in names). If the on-device ear cannot load on a phone,
 the phone's speech recognizer takes over: it needs the internet and can miss a call while it restarts.
-The listener (`wake/WakeEar.kt`) runs inside the accessibility service, so it starts with TUC; the
-notification service is optional and never restarted in the background. If TUC ever crashes, the app
-shows the last error under the wake switch.
+The listener (`wake/WakeEar.kt`) runs inside the accessibility service while TUC is on there. While it is
+off, the app listens itself: whenever the chat is open, and behind other apps for as long as the
+"listening" notification is up. The **HEARS "JARVIS"** button in the chat turns it on and off.
+
+**Hearing the order** (`voice/Voice.kt`). The chime sounds when the microphone is really open, so the first
+words are not lost. A pause of a second does not cut you off; words the recognizer heard but could not
+confirm still count; a false start is tried again once; a phone without Filipino speech falls back to
+English. The language you speak (Tagalog / Taglish or English) is set in card 4.
+
+**When TUC goes off in Accessibility** (`agent/WhyOff.kt`), the chat says so, gives the reason from
+Android's own record (force-stopped by "Clear all", an error, no memory…) and has a **TURN ON** button.
+Errors in drawing or in handling another app's events are caught, so they no longer crash the service.
 
 **Instant commands** (`core/agent/QuickCommand.kt`, `app/agent/QuickHands.kt`, after AndroMate's
 direct actions): a plain order that Android can do in one call never waits for the AI or a screenshot.
@@ -203,10 +212,20 @@ question ──► capture ──► quick point ──► brain (any LLM) ─�
 
 <p><img src="docs/hud-scan.png" width="240"> <img src="docs/hud-lock.png" width="240"></p>
 
-Every AI call (`core/llm/Hedge.kt`, after Nus hedge.js) is tried once more on a busy server or a dropped
-connection, and gets a twin when it has not answered in 15 s. A used-up quota (429), a bad key or an
-unknown model is never retried, and is reported in plain English with what to do. Gemini gets room to
-think (8192 output tokens), and an empty Gemini answer says why instead of passing silently.
+**Fast, and not stopped by one used-up model** (`core/llm/ModelPool.kt`). Google counts the free limit
+per model, so TUC keeps the list of models the key can use and moves on at once: used up (429), busy
+(5xx) or gone (404) hands the question to the next model, and a model silent for 7 s gets company. The
+used-up one rests as long as Google says (`retryDelay`, or midnight Pacific for a daily limit). The chat
+starts with Flash-Lite, the quickest with the largest free limit, which leaves Flash for pointing and
+orders. Only when every model is used up does TUC say so, with the time to try again. Chat answers are
+streamed: they appear, and are spoken sentence by sentence, while Gemini is still writing. Pointing and
+chat ask for `thinkingLevel: minimal`; a model that refuses it is asked again with `low`, then without.
+
+**No AI when none is needed.** A plain *"show me X"* that the phone finds by name (`FastPointer`,
+`PhraseFinder`) is answered on the spot, without a screenshot or an AI call. *"Look closer"* makes the AI
+look all the same. Other providers keep Nus' hedge.js way (`core/llm/Hedge.kt`): one more try on a busy
+server, a twin after 15 s, never a retry on a used-up quota or a bad key. Gemini gets room to think (8192
+output tokens), and an empty Gemini answer says why instead of passing silently.
 
 ## Where each part comes from
 

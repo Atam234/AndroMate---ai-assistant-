@@ -36,44 +36,117 @@ class Voice(private val context: Context) {
         return if (t.isLanguageAvailable(Locale.US) >= 0) Locale.US else Locale.getDefault()
     }
 
-    /** Listen once; [onText] gets the best guess, [onError] a short reason. */
-    fun listen(onPartial: (String) -> Unit = {}, onError: (String) -> Unit = {}, onText: (String) -> Unit) {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) { onError("This phone has no speech recognizer."); return }
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onResults(results: Bundle) {
-                    results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onText) ?: onError("I did not hear you.")
-                }
-                override fun onPartialResults(partial: Bundle) {
-                    partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial)
-                }
-                override fun onError(error: Int) = onError("I did not hear you (code $error).")
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fil-PH")
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fil-PH")
-                putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-US", "en-PH"))
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
-            })
-        }
+    private var session: Session? = null
+
+    /**
+     * Hears one sentence. [onReady] runs when the microphone is really open (speak from here on),
+     * [onPartial] gets the words so far, [onLevel] how loud they are (0..1), [onText] the sentence,
+     * [onError] a short reason. [afterMs]: wait first, for another listener to let the microphone go.
+     */
+    fun listen(
+        onReady: () -> Unit = {}, onPartial: (String) -> Unit = {}, onLevel: (Float) -> Unit = {},
+        onError: (String) -> Unit = {}, afterMs: Long = 0, onText: (String) -> Unit,
+    ) {
+        session?.drop()
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) { onError("This phone has no speech recognizer. Install or turn on the Google app."); return }
+        session = Session(onReady, onPartial, onLevel, onError, onText).also { it.open(afterMs) }
     }
+
+    /**
+     * One sentence, however the phone's recognizer stumbles over it: words it heard but did not
+     * confirm still count, a false start is tried once more, a missing Filipino pack falls back to
+     * English, and a recognizer that never answers is given up on.
+     */
+    private inner class Session(
+        private val onReady: () -> Unit, private val onPartial: (String) -> Unit, private val onLevel: (Float) -> Unit,
+        private val onError: (String) -> Unit, private val onText: (String) -> Unit,
+    ) : RecognitionListener {
+        private var partial = ""
+        private var again = false
+        private var told = false
+        private var over = false
+        private val giveUp = Runnable { settle("The speech recognizer did not answer. Try again.") }
+
+        fun open(afterMs: Long) { main.postDelayed({ if (!over) start() }, afterMs) }
+
+        private fun start() {
+            partial = ""
+            recognizer?.destroy()
+            runCatching {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(context).also { it.setRecognitionListener(this); it.startListening(intent()) }
+            }.onFailure { fail("The speech recognizer did not start: ${it.message}") }
+            alive(SILENT_MS)
+        }
+
+        private fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            val lang = if (noFilipino) ENGLISH else context.tuc.settings.voiceLanguage
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
+            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", if (lang == ENGLISH) arrayOf("en-PH", "fil-PH") else arrayOf("en-US", "en-PH"))
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // Long enough to breathe in the middle of a sentence without being cut off.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
+        }
+
+        /** Nothing more within [ms]: use the words there are, or stop waiting. */
+        private fun alive(ms: Long) { main.removeCallbacks(giveUp); main.postDelayed(giveUp, ms) }
+
+        private fun settle(why: String) { if (partial.isNotBlank()) finish(partial) else fail(why) }
+        private fun finish(text: String) { if (over) return; drop(); onText(text) }
+        fun fail(why: String) { if (over) return; drop(); onError(why) }
+
+        /** Ends without telling anyone. */
+        fun drop() { over = true; main.removeCallbacks(giveUp); runCatching { recognizer?.cancel() } }
+
+        private fun words(b: Bundle) = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull { it.isNotBlank() }.orEmpty()
+
+        override fun onReadyForSpeech(params: Bundle?) { if (!over && !told) { told = true; onReady() } }
+        override fun onRmsChanged(rmsdB: Float) { if (!over) onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f)) }
+        override fun onPartialResults(partial: Bundle) {
+            val w = words(partial)
+            if (over || w.isBlank()) return
+            this.partial = w; alive(SILENT_MS); onPartial(w)
+        }
+        /** The sentence is over; the final wording should follow at once, else the words so far are it. */
+        override fun onEndOfSpeech() { if (!over && partial.isNotBlank()) alive(FINAL_MS) }
+        override fun onResults(results: Bundle) { val w = words(results); if (w.isNotBlank()) finish(w) else settle(NOTHING) }
+
+        override fun onError(error: Int) {
+            if (over) return
+            when {
+                partial.isNotBlank() -> finish(partial)
+                error in NO_LANGUAGE && !noFilipino -> { noFilipino = true; open(100) }
+                error in STUMBLES && !again -> { again = true; open(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 500 else 150) }
+                else -> fail(reason(error))
+            }
+        }
+        override fun onBeginningOfSpeech() {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    private fun reason(error: Int) = when (error) {
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> "The phone's speech recognizer needs internet, and it could not connect."
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "The microphone is not allowed. Allow it for TUC6.0 and for the Google app."
+        SpeechRecognizer.ERROR_AUDIO -> "Another app is using the microphone."
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH -> NOTHING
+        else -> "$NOTHING (code $error)"
+    }
+
+    /** This phone has no Filipino speech pack: English hears the rest. */
+    private var noFilipino = false
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val pending = mutableMapOf<String, () -> Unit>()
     private var counter = 0
 
-    /** Speaks [s]; [onDone] runs on the main thread when it has been said (or at once if it cannot be). */
-    fun say(s: String, onDone: (() -> Unit)? = null) {
+    /**
+     * Speaks [s], or adds it after what is being said ([add]: the next sentence of the same answer).
+     * [onDone] runs on the main thread when it has been said (or at once if it cannot be).
+     */
+    fun say(s: String, add: Boolean = false, onDone: (() -> Unit)? = null) {
         val t = tts
         if (!ttsReady || t == null || s.isBlank()) { onDone?.let { main.post(it) }; return }
         val id = "tuc${counter++}"
@@ -84,7 +157,7 @@ class Voice(private val context: Context) {
             @Deprecated("Deprecated in Java") override fun onError(utteranceId: String?) = finish(utteranceId)
             override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
         })
-        if (t.speak(s, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
+        if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
         // A TTS engine that never reports back must not leave TUC deaf: give up waiting after a while.
         main.postDelayed({ finish(id) }, 1500L + s.length * 90L)
     }
@@ -100,7 +173,22 @@ class Voice(private val context: Context) {
     /** Stops talking only (the wake name heard while TUC speaks means "listen to me"). */
     fun hush() { runCatching { tts?.stop() } }
 
-    fun stop() { tts?.stop(); recognizer?.cancel() }
+    fun stop() { tts?.stop(); session?.fail(NOTHING) }
 
-    fun release() { recognizer?.destroy(); tts?.shutdown(); recognizer = null; tts = null }
+    fun release() { session?.drop(); recognizer?.destroy(); tts?.shutdown(); recognizer = null; tts = null }
+
+    private companion object {
+        const val ENGLISH = "en-US"
+        const val NOTHING = "I did not hear you."
+        /** No sign of life from the recognizer for this long: it is stuck. */
+        const val SILENT_MS = 9_000L
+        /** After you stop talking, how long the final wording may take. */
+        const val FINAL_MS = 1_200L
+        /** Android 12's codes for a language the recognizer does not have. */
+        val NO_LANGUAGE = setOf(12, 13)
+        val STUMBLES = setOf(
+            SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_SERVER, 11 /* server disconnected */,
+        )
+    }
 }

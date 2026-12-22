@@ -17,8 +17,9 @@ import com.tuc6.app.tuc
 
 /**
  * A notification that says TUC is listening for its name, with a switch to turn it off. The
- * listening itself is done by [WakeEar] inside the accessibility service; this service only marks
- * the app as using the microphone in the foreground, which some phones need to hear anything.
+ * listening itself is done by [WakeEar]; this service marks the app as using the microphone in the
+ * foreground, which some phones need to hear anything, and which lets TUC hear its name behind
+ * other apps even while it is off in Accessibility.
  *
  * Started only from the app's own screen, never sticky: if Android stops it, it stays stopped
  * instead of being restarted in the background (where a microphone service is not allowed and
@@ -33,18 +34,20 @@ class WakeService : Service() {
             .onFailure { Log.w("TUC-wake", "no foreground microphone service; the ear runs without it", it) }.isSuccess
         if (!ok) { stopSelf(); return }
         running = true
+        tuc.jarvis.applyWake()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             tuc.settings.wakeOn = false
             TucAccessibilityService.instance?.applyWakeSettings()
+            tuc.jarvis.applyWake()
             stopSelf()
         }
         return START_NOT_STICKY
     }
 
-    override fun onDestroy() { running = false; super.onDestroy() }
+    override fun onDestroy() { running = false; tuc.jarvis.applyWake(); super.onDestroy() }
 
     private fun notification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)

@@ -35,9 +35,11 @@ class ChatLog(private val ctx: Context) {
         fun append(s: String) { text += s }
     }
 
-    fun interface Listener {
-        /** [m] changed or was added; null: everything changed (cleared, loaded) or only the state did. */
+    interface Listener {
+        /** [m] changed or was added; null: everything changed (cleared). */
         fun onChat(m: Msg?)
+        /** Only [state], [status], [live], [heard] or [level] changed. */
+        fun onState()
     }
 
     private val list = mutableListOf<Msg>()
@@ -49,7 +51,13 @@ class ChatLog(private val ctx: Context) {
     val messages: List<Msg> get() = synchronized(list) { list.toList() }
 
     var state = State.IDLE
-        set(v) { if (field != v) { field = v; tell(null) } }
+        set(v) { if (field != v) { field = v; heard = ""; level = 0f; tellState() } }
+    /** The words heard so far, while listening. */
+    var heard = ""
+        set(v) { if (field != v) { field = v; tellState() } }
+    /** How loud the voice is, 0..1, while listening. */
+    var level = 0f
+        set(v) { if (field != v) { field = v; tellState() } }
     var status = ""
         private set
     var live = false
@@ -79,8 +87,8 @@ class ChatLog(private val ctx: Context) {
         cb(yes)
     }
 
-    fun setStatus(s: String) { status = s; tell(null) }
-    fun setLive(on: Boolean) { live = on; tell(null) }
+    fun setStatus(s: String) { status = s; tellState() }
+    fun setLive(on: Boolean) { live = on; tellState() }
 
     fun clear() {
         synchronized(list) { list.clear() }
@@ -138,6 +146,10 @@ class ChatLog(private val ctx: Context) {
     private fun tell(m: Msg?) {
         if (Looper.myLooper() == Looper.getMainLooper()) listeners.forEach { it.onChat(m) } else main.post { listeners.forEach { it.onChat(m) } }
         main.removeCallbacks(saver); main.postDelayed(saver, 1500)
+    }
+
+    private fun tellState() {
+        if (Looper.myLooper() == Looper.getMainLooper()) listeners.forEach { it.onState() } else main.post { listeners.forEach { it.onState() } }
     }
 
     private fun changed(m: Msg) = tell(m)

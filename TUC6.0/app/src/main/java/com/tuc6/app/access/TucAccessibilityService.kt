@@ -26,7 +26,6 @@ import com.tuc6.core.llm.LlmErrors
 import com.tuc6.core.tour.Tour
 import com.tuc6.core.tour.TourIntent
 import com.tuc6.app.voice.Voice
-import com.tuc6.app.wake.Chime
 import com.tuc6.app.wake.WakeEar
 import com.tuc6.core.agent.AgentAction
 import com.tuc6.core.agent.AgentEvent
@@ -55,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -83,9 +83,8 @@ class TucAccessibilityService : AccessibilityService() {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + oops)
     /** Listens for the wake name while TUC is on (Settings ▸ wake). */
-    lateinit var ear: WakeEar
-        private set
-    private val chime = Chime()
+    private lateinit var ear: WakeEar
+    val earOrNull: WakeEar? get() = if (::ear.isInitialized) ear else null
     private val prefWatcher = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != null && key.startsWith("wake.")) applyWakeSettings()
     }
@@ -101,7 +100,9 @@ class TucAccessibilityService : AccessibilityService() {
     /** The chat so far, for follow-up questions. */
     private val history = mutableListOf<Pair<String, String>>()
     /** Every answer's marks, so tapping it in the chat points again. */
-    private val answers = mutableListOf<Pair<List<PlacedMark>, Captured>>()
+    private val answers = mutableListOf<Pair<List<PlacedMark>, Float>>()
+    /** The last question asked about the screen, for "look closer". */
+    private var lastQuestion: String? = null
     private var lesson: LessonRunner? = null
     private var refreshJob: Job? = null
     private var followJob: Job? = null
@@ -134,6 +135,7 @@ class TucAccessibilityService : AccessibilityService() {
             override fun onHeard(command: String) = onWake(command)
         })
         tuc.settings.watch(prefWatcher)
+        tuc.jarvis.applyWake() // the app's own ear lets go of the microphone; this one takes over
         applyWakeSettings()
     }
 
@@ -143,7 +145,7 @@ class TucAccessibilityService : AccessibilityService() {
         if (instance === this) instance = null
         stopLive()
         if (::ear.isInitialized) ear.release()
-        chime.release()
+        if (instance == null) tuc.jarvis.applyWake() // Jarvis keeps hearing you without Accessibility
         tuc.settings.unwatch(prefWatcher)
         agentCancel?.set(true)
         if (::agentBar.isInitialized) agentBar.dismiss()
@@ -177,6 +179,7 @@ class TucAccessibilityService : AccessibilityService() {
         if (player.running) TourIntent.command(said)?.let { chat.add(ChatLog.Who.USER, said); player.command(it); return }
         // "Isa-isahin mo ang nasa screen": point at everything, one by one (never an order for the agent).
         if (TourIntent.asksForTour(said)) { screenTour(said, spoken); return }
+        if (com.tuc6.core.agent.TucBrain.wantsCloserLook(said)) lastQuestion?.let { ask(it, spoken, closer = true); return }
         val pending = pendingGoal
         // Flashlight, volume, alarm, "tawagan si Mama", "buksan ang YouTube": done at once, no AI.
         if (pending == null && agentCancel == null && lesson == null) com.tuc6.core.agent.QuickCommand.parse(said)?.let { quick(it, said, spoken); return }
@@ -202,16 +205,20 @@ class TucAccessibilityService : AccessibilityService() {
 
     /** Tapping an answer in the chat: step aside and point at its marks again. */
     fun replay(index: Int) {
-        val (list, cap) = answers.getOrNull(index) ?: return
+        val (list, k) = answers.getOrNull(index) ?: return
         chat.close()
-        scope.launch { afterLeaving(); show(list, cap) }
+        scope.launch { afterLeaving(); show(list, k) }
     }
 
     // ---- asking --------------------------------------------------------------------------------------
 
-    /** [spoken]: the question came by voice, so the answer is read aloud too. */
-    fun ask(question: String, spoken: Boolean = false) {
+    /**
+     * [spoken]: the question came by voice, so the answer is read aloud too. A plain "show me X" that
+     * the phone finds by name is answered at once, without the AI; [closer]: the AI looks all the same.
+     */
+    fun ask(question: String, spoken: Boolean = false, closer: Boolean = false) {
         job?.cancel()
+        lastQuestion = question
         chat.add(ChatLog.Who.USER, question)
         val reply = chat.add(ChatLog.Who.TUC, "⟳ Looking at the screen…")
         chat.close()
@@ -220,14 +227,17 @@ class TucAccessibilityService : AccessibilityService() {
             afterLeaving()
             try {
                 val brain = tuc.brain()
-                val quick = quickFromTree(question, brain)
-                val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "I cannot see the screen: ${it.message}"); return@launch }
+                val tree = treeWithApp()
+                val quick = if (closer) null else quickFromTree(question, brain, tree)
+                if (quick != null && brain.enough(question, quick.marks)) { found(reply, question, quick.marks, 1f, spoken); return@launch }
+                val cap = runCatching { capture(hide = true, live = false, tree) }.getOrElse { fail(reply, "I cannot see the screen: ${it.message}"); return@launch }
                 last = cap
                 // The HUD at work while the AI thinks: a sweep runs down the screen, lighting each control it passes.
                 marks.scan(cap.frame.elements.filter { it.kind != com.tuc6.core.model.UiElement.Kind.OCR_WORD }.map { it.bounds }, mappingFor(cap.k))
                 // In frame pixels: the tree's quick arrow, or one found now among the words read off the pixels.
                 val quickMarks = quick?.marks?.map { it.copy(rect = it.rect.scaledBy(cap.k)) }
-                    ?: brain.quickPoint(question, cap.frame)?.marks?.also { show(it, cap) }
+                    ?: if (closer) null else brain.quickPoint(question, cap.frame)?.marks?.also { show(it, cap) }
+                if (quickMarks != null && brain.enough(question, quickMarks)) { found(reply, question, quickMarks, cap.k, spoken); return@launch }
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
                         val ans = brain.ask(question, cap.frame, history.toList())
@@ -250,26 +260,32 @@ class TucAccessibilityService : AccessibilityService() {
                     val legend = com.tuc6.core.snap.Mentions.legend(a.marks)
                     val more = if (a.marks.size >= 3) "\n(Say \"one by one\" and I point at each in turn.)" else ""
                     reply.text = if (a.marks.isNotEmpty()) "$text${if (legend.isNotEmpty()) "\n\n$legend$more" else ""}\n\n↗ tap to point again" else text
-                    if (a.marks.isNotEmpty()) { answers += a.marks to cap; chat.setReplay(reply, answers.lastIndex) }
+                    if (a.marks.isNotEmpty()) { answers += a.marks to cap.k; chat.setReplay(reply, answers.lastIndex) }
                     status("TUC ▸ ${if (a.marks.isEmpty()) "ANSWER" else "${a.marks.size} TARGET"}", if (legend.isNotEmpty()) "$text\n$legend" else text)
                     if (spoken || tuc.settings.speak) voice.say(text.substringBefore("\n\n"))
                 }.onFailure { e ->
                     val why = LlmErrors.friendly(e, tuc.settings.brain.model)
                     if (quickMarks.isNullOrEmpty()) { fail(reply, why); return@onFailure }
-                    // No AI, but the phone found it itself: the arrow stays and the answer says so.
-                    val text = "Here is ${quickMarks.first().label}."
+                    // No AI, but the phone found something itself: that arrow stays.
                     show(quickMarks, cap)
-                    answers += quickMarks to cap
-                    reply.text = "$text\n\n(The AI did not answer: $why)\n\n↗ tap to point again"
-                    chat.setReplay(reply, answers.lastIndex)
-                    status("TUC ▸ ${quickMarks.size} TARGET", text)
-                    if (spoken || tuc.settings.speak) voice.say(text)
+                    found(reply, question, quickMarks, cap.k, spoken)
                 }
             } finally {
                 marks.stopScan()
                 chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
             }
         }
+    }
+
+    /** The phone found it by name, and its marks are already on the screen: say so. */
+    private fun found(reply: ChatLog.Msg, question: String, list: List<PlacedMark>, k: Float, spoken: Boolean) {
+        val text = if (list.size == 1) "Here is ${list.first().label}." else "I found ${list.size} places: ${list.joinToString(", ") { it.label }.take(120)}."
+        history += question to text
+        reply.text = "$text\n\n↗ tap to point again. Not it? Say \"look closer\"."
+        answers += list to k
+        chat.setReplay(reply, answers.lastIndex)
+        status("TUC ▸ ${list.size} TARGET", text)
+        if (spoken || tuc.settings.speak) voice.say(text)
     }
 
     // ---- isa-isahin -----------------------------------------------------------------------------------
@@ -330,8 +346,8 @@ class TucAccessibilityService : AccessibilityService() {
      * "Ituro ang Play Store" with the Play Store icon on screen: the arrow appears in milliseconds,
      * straight from the accessibility tree, before any screenshot or AI call. Marks are in screen pixels.
      */
-    private fun quickFromTree(question: String, brain: com.tuc6.core.agent.TucBrain): com.tuc6.core.agent.Answer? {
-        val (nodes, pkg) = runCatching { ScreenEyes.elements(this) }.getOrNull() ?: return null
+    private fun quickFromTree(question: String, brain: com.tuc6.core.agent.TucBrain, tree: Pair<List<com.tuc6.core.model.UiElement>, String>?): com.tuc6.core.agent.Answer? {
+        val (nodes, pkg) = tree ?: return null
         val m = resources.displayMetrics
         val frame = Frame(FrameSource.SCREEN, m.widthPixels, m.heightPixels, null, nodes, pkg)
         val a = brain.quickPoint(question, frame) ?: return null
@@ -355,31 +371,18 @@ class TucAccessibilityService : AccessibilityService() {
 
     /** [inApp]: asked from the chat screen (answered there unless pointing is asked for). */
     fun askByVoice(inApp: Boolean = chat.isOpen) {
-        ear.pause()
-        chat.state = ChatLog.State.LISTENING
-        status("TUC ▸ LISTENING", "Speak now…")
-        voice.listen(
+        status("TUC ▸ LISTENING", "Speak after the chime…")
+        tuc.jarvis.hear(
+            voice, ear,
             onPartial = { status("TUC ▸ LISTENING", "… $it") },
-            onError = {
-                chat.state = ChatLog.State.IDLE
-                // Nothing said after the name (or it woke by mistake): no alarm, just say so quietly.
-                status("TUC ▸ READY", "I heard nothing. Call again: \"${tuc.settings.wakeName}\".")
-                ear.resume()
-            },
-        ) { chat.state = ChatLog.State.IDLE; ear.resume(); route(it, spoken = true, inApp = inApp) }
+            // Nothing said after the name (or it woke by mistake): no alarm, just say so quietly.
+            onNothing = { status("TUC ▸ READY", "$it Call again: \"${tuc.settings.wakeName}\".") },
+        ) { route(it, spoken = true, inApp = inApp) }
     }
 
     /** Starts, stops or restarts the ear to match the settings (also called when they change). */
     fun applyWakeSettings() {
-        if (!::ear.isInitialized) return
-        val s = tuc.settings
-        val changed = ear.name != s.wakeName || ear.accessKey != s.picovoiceKey || ear.sensitivity != s.wakeSensitivity
-        ear.name = s.wakeName; ear.accessKey = s.picovoiceKey; ear.sensitivity = s.wakeSensitivity
-        when {
-            !s.wakeOn -> ear.stop()
-            changed -> { ear.stop(); ear.start() }
-            else -> ear.start()
-        }
+        if (::ear.isInitialized) ear.follow(tuc.settings, listen = tuc.settings.wakeOn)
     }
 
     /** The name was caught mid-sentence: light up at once, while the rest of the sentence is heard. */
@@ -399,9 +402,7 @@ class TucAccessibilityService : AccessibilityService() {
         chat.state = ChatLog.State.LISTENING
         status("${tuc.settings.wakeName.uppercase()} ▸ LISTENING", "Yes? What can I do?")
         if (tuc.settings.wakeSayReply) { voice.say(REPLIES.random()) { askByVoice() }; return }
-        // The quick way: a "ting" and the microphone is already listening for the order.
-        chime.play()
-        askByVoice()
+        askByVoice() // chimes the moment the microphone is open
     }
 
     // ---- quick commands: done at once, no screenshot, no AI --------------------------------------
@@ -648,7 +649,12 @@ class TucAccessibilityService : AccessibilityService() {
 
     internal fun later(ms: Long, block: () -> Unit) { scope.launch { delay(ms); block() } }
 
+    /** Whatever an app sends here, an error in handling it must not crash TUC: Android would turn it off. */
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        runCatching { onEvent(event) }.onFailure { tuc.recordError(it) }
+    }
+
+    private fun onEvent(event: AccessibilityEvent) {
         runCatching { keyCatcher.onEvent(event) }
         if (event.packageName?.toString() != packageName) when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> tappedMark(event)
@@ -743,20 +749,22 @@ class TucAccessibilityService : AccessibilityService() {
 
     // ---- seeing ------------------------------------------------------------------------------
 
-    private suspend fun capture(hide: Boolean, live: Boolean): Captured {
+    /** [tree]: the screen's elements when they were just read, so they are not read twice. */
+    private suspend fun capture(hide: Boolean, live: Boolean, tree: Pair<List<com.tuc6.core.model.UiElement>, String>? = null): Captured {
         chat.close() // never our own chat in the picture
         afterLeaving()
         if (hide) { root.visibility = View.INVISIBLE; delay(120) }
         val shot = try { ScreenEyes.screenshot(this) } finally { root.visibility = View.VISIBLE }
-        val (nodes, pkg) = ScreenEyes.elements(this)
         return withContext(Dispatchers.Default) {
+            val (nodes, pkg) = tree ?: ScreenEyes.elements(this@TucAccessibilityService)
             val (fw, fh) = ImageBudget.sizeFor(tuc.settings.brain.kind, shot.width, shot.height, live)
             val k = fw / shot.width.toFloat()
             val small = Images.scaled(shot, fw, fh)
             val scaled = nodes.map { it.copy(bounds = it.bounds.scale(k)) }
             // Apps that draw their own UI (games, Flutter, web canvases) expose few labels: read the pixels.
+            val jpeg = async { Images.jpeg(small, if (live) 60 else 72) }
             val ocr = if (live && scaled.size > 8) emptyList() else runCatching { eyes.read(small, 1000) }.getOrDefault(emptyList())
-            val frame = Frame(FrameSource.SCREEN, fw, fh, Images.jpeg(small, if (live) 60 else 82), scaled + ocr, pkg)
+            val frame = Frame(FrameSource.SCREEN, fw, fh, jpeg.await(), scaled + ocr, pkg)
             Captured(frame, k, small)
         }
     }
@@ -823,8 +831,11 @@ class TucAccessibilityService : AccessibilityService() {
         }
     }
 
-    private suspend fun treeNow(): List<com.tuc6.core.model.UiElement>? =
-        withContext(Dispatchers.Default) { runCatching { ScreenEyes.elements(this@TucAccessibilityService).first }.getOrNull() }
+    private suspend fun treeNow(): List<com.tuc6.core.model.UiElement>? = treeWithApp()?.first
+
+    /** The screen's named elements and the app in front, read off the main thread (a long page takes a while). */
+    private suspend fun treeWithApp(): Pair<List<com.tuc6.core.model.UiElement>, String>? =
+        withContext(Dispatchers.Default) { runCatching { ScreenEyes.elements(this@TucAccessibilityService) }.getOrNull() }
 
     /** The human tapped what TUC pointed at: a check flashes and the marks go (the arrow did its job). */
     private fun tappedMark(event: AccessibilityEvent) {

@@ -239,6 +239,9 @@ class HudDial(ctx: Context, glyph: Glyph, accent: Int = Hud.CYAN, private val he
             if (v) spin.start() else { spin.cancel(); phase = 0f }
             invalidate()
         }
+    /** How loud the voice is (0..1): while [active], a halo round the dial breathes with it. */
+    var level = 0f
+        set(v) { field = v; if (active) invalidate() }
     private var phase = 0f
     private val spin = ValueAnimator.ofFloat(0f, 360f).apply {
         duration = 2200; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
@@ -271,6 +274,10 @@ class HudDial(ctx: Context, glyph: Glyph, accent: Int = Hud.CYAN, private val he
             c.drawLine(cx + r * cos(a).toFloat(), cy + r * sin(a).toFloat(), cx + (r - len) * cos(a).toFloat(), cy + (r - len) * sin(a).toFloat(), ring)
         }
         val rr = r - 6 * d
+        if (active && level > 0.05f) {
+            disc.shader = RadialGradient(cx, cy, r, intArrayOf(tint(0), tint((60 + 170 * level).toInt()), tint(0)), floatArrayOf(0.45f, 0.45f + 0.4f * level, 1f), Shader.TileMode.CLAMP)
+            c.drawCircle(cx, cy, r, disc)
+        }
         ring.strokeWidth = 2.2f * d; ring.color = tint(if (lit) 255 else 200)
         ring.setShadowLayer((if (lit) 8 else 3) * d, 0f, 0f, accent)
         val box = RectF(cx - rr, cy - rr, cx + rr, cy + rr)

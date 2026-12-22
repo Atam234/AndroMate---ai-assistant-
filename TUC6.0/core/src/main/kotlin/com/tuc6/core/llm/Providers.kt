@@ -1,6 +1,8 @@
 package com.tuc6.core.llm
 
 import com.tuc6.core.grounding.CoordSpace
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -8,6 +10,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The brain is any LLM behind an API; TUC supplies the eyes and the finger. Three wire formats
@@ -37,15 +40,30 @@ data class ProviderConfig(
     }
 }
 
+/** How long Gemini may think before it answers. MINIMAL answers soonest; NONE leaves it to the model. */
+enum class Thinking(val wire: String) { MINIMAL("minimal"), LOW("low"), NONE("") }
+
 /** One question with one picture. */
-class VisionRequest(val system: String, val userText: String, val jpeg: ByteArray?, val imageWidth: Int, val imageHeight: Int)
+class VisionRequest(
+    val system: String,
+    val userText: String,
+    val jpeg: ByteArray?,
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val thinking: Thinking = Thinking.LOW,
+)
 
 fun interface HttpTransport {
     /** POST [body] as JSON to [url]; returns the response body or throws [LlmException]. */
     fun post(url: String, headers: Map<String, String>, body: String): String
+
+    /** The same, handing over each line of the response as it arrives. */
+    fun lines(url: String, headers: Map<String, String>, body: String, onLine: (String) -> Unit) =
+        post(url, headers, body).lineSequence().forEach(onLine)
 }
 
-class LlmException(message: String, val status: Int = 0) : Exception(message)
+/** [body]: the provider's whole answer (it says how long to wait). [retryAt]: when to ask again, if known. */
+class LlmException(message: String, val status: Int = 0, val body: String = "", val retryAt: Long? = null) : Exception(message)
 
 /** A request ready for the wire: URL, headers, JSON body. Pure, so it is tested without a network. */
 data class WireRequest(val url: String, val headers: Map<String, String>, val body: JsonObject)
@@ -66,8 +84,8 @@ object Wire {
      */
     const val GEMINI_MIN_OUTPUT = 8192
 
-    /** [thinking] false leaves Gemini's thinking level out (for a model that does not take one). */
-    fun build(cfg: ProviderConfig, req: VisionRequest, thinking: Boolean = true): WireRequest = when (cfg.kind) {
+    /** [thinking] NONE leaves Gemini's thinking level out (for a model that does not take one). */
+    fun build(cfg: ProviderConfig, req: VisionRequest, thinking: Thinking = req.thinking): WireRequest = when (cfg.kind) {
         ProviderKind.OPENAI_COMPATIBLE -> openAi(cfg, req)
         ProviderKind.GEMINI -> gemini(cfg, req, thinking)
         ProviderKind.ANTHROPIC -> anthropic(cfg, req)
@@ -102,10 +120,11 @@ object Wire {
     )
 
     /**
-     * Gemini 3 and newer: default temperature (Google warns that 0 can make them loop) and a low
-     * thinking level, so the arrow comes quickly. Older models: temperature 0.
+     * Gemini 3 and newer: default temperature (Google warns that 0 can make them loop) and a light
+     * thinking level, so the arrow comes quickly. Older models: temperature 0, and Flash skips its
+     * thinking when the question asks for the quickest answer.
      */
-    private fun gemini(cfg: ProviderConfig, req: VisionRequest, thinking: Boolean) = WireRequest(
+    private fun gemini(cfg: ProviderConfig, req: VisionRequest, thinking: Thinking) = WireRequest(
         cfg.baseUrl.trimEnd('/') + "/v1beta/models/${cfg.model}:generateContent",
         mapOf("x-goog-api-key" to cfg.apiKey, "Content-Type" to "application/json"),
         buildJsonObject {
@@ -123,8 +142,12 @@ object Wire {
             }
             putJsonObject("generationConfig") {
                 put("maxOutputTokens", maxOf(cfg.maxTokens, GEMINI_MIN_OUTPUT))
-                if (!GeminiModels.modern(cfg.model)) put("temperature", 0)
-                else if (thinking) putJsonObject("thinkingConfig") { put("thinkingLevel", "low") }
+                if (GeminiModels.modern(cfg.model)) {
+                    if (thinking != Thinking.NONE) putJsonObject("thinkingConfig") { put("thinkingLevel", thinking.wire) }
+                } else {
+                    put("temperature", 0)
+                    if (thinking == Thinking.MINIMAL && "-2.5-flash" in cfg.model) putJsonObject("thinkingConfig") { put("thinkingBudget", 0) }
+                }
             }
         },
     )
@@ -164,20 +187,39 @@ object Wire {
         },
     )
 
-    /** Gemini's text parts (thoughts left out); an empty answer says why instead of passing silently. */
-    private fun geminiText(root: kotlinx.serialization.json.JsonElement): String {
+    /** Gemini's text parts (thoughts left out). */
+    private fun geminiParts(root: JsonElement): String {
         JsonTools.path(root, "promptFeedback", "blockReason").takeIf { it.isNotBlank() }?.let { throw LlmException("Gemini blocked the request ($it).") }
-        val parts = JsonTools.at(root, "candidates", 0, "content", "parts") as? kotlinx.serialization.json.JsonArray
-        val text = parts.orEmpty().filter { JsonTools.path(it, "thought") != "true" }.joinToString("") { JsonTools.path(it, "text") }
+        val parts = JsonTools.at(root, "candidates", 0, "content", "parts") as? JsonArray
+        return parts.orEmpty().filter { JsonTools.path(it, "thought") != "true" }.joinToString("") { JsonTools.path(it, "text") }
+    }
+
+    /** An empty answer says why instead of passing silently. */
+    private fun geminiText(root: JsonElement): String {
+        val text = geminiParts(root)
         if (text.isNotBlank()) return text
         val why = JsonTools.path(root, "candidates", 0, "finishReason")
         if (why.isNotBlank() && why != "STOP") throw LlmException("Gemini gave no answer (finishReason $why).")
         return text
     }
 
+    /** The same request, answered piece by piece while Gemini writes (server-sent events). */
+    fun streamed(w: WireRequest) = w.copy(url = w.url.replace(":generateContent", ":streamGenerateContent") + "?alt=sse")
+
+    /** One line of a streamed answer: its piece of text, or "" for a line that carries none. */
+    fun streamedText(line: String): String {
+        if (!line.startsWith("data:")) return ""
+        val root = parse(line.removePrefix("data:").trim())
+        JsonTools.errorMessage(root)?.let { throw LlmException(it, JsonTools.path(root, "error", "code").toIntOrNull() ?: 0, line) }
+        return geminiParts(root)
+    }
+
+    private fun parse(body: String): JsonElement =
+        runCatching { JsonTools.json.parseToJsonElement(body) }.getOrElse { throw LlmException("not JSON: ${body.take(200)}") }
+
     /** The answer text, whichever format it came back in. */
     fun text(cfg: ProviderConfig, body: String): String {
-        val root = runCatching { JsonTools.json.parseToJsonElement(body) }.getOrElse { throw LlmException("not JSON: ${body.take(200)}") }
+        val root = parse(body)
         JsonTools.errorMessage(root)?.let { throw LlmException(it) }
         return when (cfg.kind) {
             ProviderKind.OPENAI_COMPATIBLE -> JsonTools.path(root, "choices", 0, "message", "content")
@@ -191,26 +233,69 @@ object Wire {
 }
 
 /**
- * Sends a [VisionRequest] to one provider and returns the reply text. A busy server or a dropped
- * connection is tried once more, and a request still unanswered after a while gets a twin
- * ([Hedge], after Nus' hedge.js); a used-up quota or a bad key is never retried.
+ * Sends a [VisionRequest] to the brain and returns the reply text.
+ *
+ * Gemini: [backups] are other models of the same key, asked in turn ([Relay]) when the first is
+ * used up, busy or silent. Without backups, and for every other provider, a busy server or a
+ * dropped connection is tried once more and a slow call gets a twin ([Hedge], after Nus' hedge.js).
  */
-class LlmClient(private val cfg: ProviderConfig, private val http: HttpTransport, private val hedge: Hedge = Hedge()) {
+class LlmClient(
+    private val cfg: ProviderConfig,
+    private val http: HttpTransport,
+    private val hedge: Hedge = Hedge(),
+    private val backups: List<String> = emptyList(),
+    private val pool: ModelPool = ModelPool(),
+    private val relay: Relay = Relay(),
+) {
     val config: ProviderConfig get() = cfg
-    private var thinking = true
+    private val line = (listOf(cfg.model) + backups).distinct()
 
-    fun ask(req: VisionRequest): String = try {
-        send(req)
-    } catch (e: LlmException) {
-        // A Gemini model that does not take a thinking level says so once; ask again without it.
-        if (cfg.kind != ProviderKind.GEMINI || e.status != 400 || !thinking || "thinking" !in e.message.orEmpty().lowercase()) throw e
-        thinking = false
-        send(req)
+    fun ask(req: VisionRequest): String {
+        if (cfg.kind != ProviderKind.GEMINI) return hedge.run { post(Wire.build(cfg, req)) }
+        if (line.size == 1) return hedge.run { gemini(cfg.model, req) { post(it) } }
+        return relay.run(line, pool) { m -> gemini(m, req) { post(it) } }
     }
 
-    private fun send(req: VisionRequest): String {
-        val w = Wire.build(cfg, req, thinking)
-        val body = w.body.toString()
-        return hedge.run { Wire.text(cfg, http.post(w.url, w.headers, body)) }
+    /**
+     * Like [ask], but [onText] gets the answer so far each time more of it arrives (from Gemini;
+     * other providers hand it over whole). Called from a background thread.
+     */
+    fun stream(req: VisionRequest, onText: (String) -> Unit): String {
+        if (cfg.kind != ProviderKind.GEMINI) return ask(req).also(onText)
+        val floor = AtomicReference<Any?>() // whoever talks first keeps the floor
+        return relay.run(line, pool, talking = { floor.get() != null }) { m ->
+            val me = Any()
+            try { gemini(m, req) { w -> listen(w, me, floor, onText) } } finally { floor.compareAndSet(me, null) }
+        }
+    }
+
+    private fun post(w: WireRequest) = Wire.text(cfg, http.post(w.url, w.headers, w.body.toString()))
+
+    private fun listen(w: WireRequest, me: Any, floor: AtomicReference<Any?>, onText: (String) -> Unit): String {
+        val s = Wire.streamed(w)
+        val all = StringBuilder()
+        http.lines(s.url, s.headers, s.body.toString()) { line ->
+            val piece = Wire.streamedText(line)
+            if (piece.isEmpty()) return@lines
+            if (floor.get() !== me && !floor.compareAndSet(null, me)) throw Relay.Superseded()
+            onText(all.append(piece).toString())
+        }
+        if (all.isBlank()) throw LlmException("Gemini gave no answer.")
+        return all.toString()
+    }
+
+    /** A model that does not take the thinking level says so once: it is asked again with the next one. */
+    private fun gemini(model: String, req: VisionRequest, send: (WireRequest) -> String): String {
+        // Pro has no "minimal", and whoever picked Pro wants it to think.
+        val wanted = if ("pro" in model) maxOf(req.thinking, Thinking.LOW) else req.thinking
+        while (true) {
+            val level = pool.thinking(model, wanted)
+            try {
+                return send(Wire.build(cfg.copy(model = model), req, level))
+            } catch (e: LlmException) {
+                if (e.status != 400 || level == Thinking.NONE || "thinking" !in e.message.orEmpty().lowercase()) throw e
+                pool.refused(model, level)
+            }
+        }
     }
 }

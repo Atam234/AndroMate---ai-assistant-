@@ -73,6 +73,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var wakeState: TextView
     private lateinit var sayReply: CheckBox
     private lateinit var contactsButton: HudButton
+    private val languageButtons = mutableListOf<Pair<String, HudButton>>()
+    private val stoppedWhy by lazy { com.tuc6.app.agent.WhyOff.last(this) }
     private val sensitivityButtons = mutableListOf<Pair<com.tuc6.core.wake.WakeSensitivity, HudButton>>()
     private lateinit var crashState: TextView
     private lateinit var batteryButton: HudButton
@@ -173,7 +175,7 @@ class MainActivity : AppCompatActivity() {
         batteryButton.glyph = if (free) Glyph.CHECK else Glyph.BATTERY
         batteryButton.setTextColor(if (free) Hud.TEXT_DIM else Hud.AMBER)
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val ear = TucAccessibilityService.instance?.ear
+        val ear = tuc.jarvis.ear
         val wake = s.wakeOn
         wakeSwitch.text = if (wake) "Turn off \"${s.wakeName}\"" else "Turn on \"${s.wakeName}\""
         wakeSwitch.glyph = if (wake) Glyph.STOP else Glyph.MIC
@@ -181,7 +183,7 @@ class MainActivity : AppCompatActivity() {
         val err = ear?.lastError.orEmpty()
         wakeState.text = when {
             !wake -> "○ Not listening. Tap Turn on, then say: \"${s.wakeName}\"."
-            ear == null -> "⚠ TUC is off in Accessibility (step 2), so nothing is listening."
+            ear == null -> if (mic) "⟳ Starting to listen…" else "⚠ The microphone is not allowed yet: tap Turn off, then Turn on, and allow it."
             err.isNotBlank() -> "⚠ $err\nEar: ${ear.engine}" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
             else -> "✓ Listening with ${ear.engine}. Say: \"${s.wakeName}\"" + levelLine(ear.level) + heardLine(ear.lastHeard, ear.heardAt)
         }
@@ -191,13 +193,19 @@ class MainActivity : AppCompatActivity() {
             b.text = level.label
             b.glyph = if (chosen) Glyph.DOT else Glyph.RING
         }
+        for ((code, b) in languageButtons) {
+            val chosen = code == s.voiceLanguage
+            b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
+            b.glyph = if (chosen) Glyph.DOT else Glyph.RING
+        }
         wakeState.setTextColor(if (wake && ear != null && err.isBlank()) Hud.CYAN else if (wake) Hud.AMBER else Hud.TEXT_DIM)
         val people = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         contactsButton.text = if (people) "\"Call…\" and \"Text…\" work now" else "Allow contacts and calls ▸"
         contactsButton.glyph = if (people) Glyph.CHECK else Glyph.PERSON
         contactsButton.setTextColor(if (people) Hud.TEXT_DIM else Hud.AMBER)
-        crashState.text = if (s.lastCrash.isBlank()) "" else "TUC's last error: ${s.lastCrash}"
-        crashState.visibility = if (s.lastCrash.isBlank()) View.GONE else View.VISIBLE
+        val stopped = stoppedWhy.orEmpty()
+        crashState.text = listOf(if (stopped.isBlank()) "" else "TUC last stopped at $stopped", if (s.lastCrash.isBlank()) "" else "TUC's last error: ${s.lastCrash}").filter { it.isNotBlank() }.joinToString("\n")
+        crashState.visibility = if (crashState.text.isBlank()) View.GONE else View.VISIBLE
         shizukuState.text = when {
             ShizukuShell.ready() -> "✓ Shizuku: CONNECTED"
             ShizukuShell.running() -> "○ Shizuku: running. Tap below to allow TUC."
@@ -244,7 +252,7 @@ class MainActivity : AppCompatActivity() {
             c.addView(note("1  Pick your Google account.\n2  Google AI Studio opens as that account. With TUC on in Accessibility (step 2), TUC copies your key there by itself (or makes one) and comes back. Without it: tap the copy button next to a key, then come back.\n3  TUC picks the newest Gemini, tests it and clears the clipboard. Done."))
             c.addView(hudButton("Paste the key", Glyph.KEY, solid = false) { link.pasteFromClipboard() })
             smartBox = HudKit.check(CheckBox(this)).apply {
-                text = "Smartest Gemini (Pro): points better, but slower and with a smaller free amount"
+                text = "Smartest Gemini (Pro) for pointing and orders: better, but slower and with a smaller free amount. The chat stays on the quick Gemini."
                 isChecked = s.geminiTier == GeminiModels.Tier.SMART; setTextColor(Hud.TEXT)
                 setOnCheckedChangeListener { _, on ->
                     s.geminiTier = if (on) GeminiModels.Tier.SMART else GeminiModels.Tier.FAST
@@ -321,6 +329,18 @@ class MainActivity : AppCompatActivity() {
                 isChecked = s.wakeSayReply; setTextColor(Hud.TEXT)
                 setOnCheckedChangeListener { _, on -> s.wakeSayReply = on }
             }.also { c.addView(it) }
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE LANGUAGE YOU SPEAK"; setPadding(0, dp(10), 0, 0) })
+            c.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                languageButtons.clear()
+                for ((code, name) in listOf("fil-PH" to "Tagalog / Taglish", "en-US" to "English")) {
+                    val b = hudButton(name, Glyph.RING, solid = false) { s.voiceLanguage = code; refreshStates() }
+                    b.layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = dp(6); marginEnd = dp(6) }
+                    languageButtons += code to b
+                    addView(b)
+                }
+            })
+            c.addView(note("If it writes your words wrong, pick the language you use most with TUC."))
             wakeSwitch = hudButton("Turn on", Glyph.MIC) { toggleWake() }.also { c.addView(it) }
             wakeState = note("").also { c.addView(it) }
             picoKey = field(c, "Picovoice AccessKey (optional, no longer needed)", s.picovoiceKey, secret = true)
@@ -453,9 +473,9 @@ class MainActivity : AppCompatActivity() {
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (Manifest.permission.RECORD_AUDIO in need) { requestPermissions(need.toTypedArray(), 2); toast("Allow the microphone, then tap again."); return }
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 3)
-        if (TucAccessibilityService.instance == null) toast("Also turn on TUC (step 2) so something answers \"${s.wakeName}\".")
         s.wakeOn = true // the accessibility service sees this and starts listening
-        WakeService.start(this) // the notification; it also helps some phones allow the microphone
+        WakeService.start(this) // the notification; without Accessibility it is also what keeps the ear open
+        if (TucAccessibilityService.instance == null) toast("Jarvis hears you now. To let him point and tap too, turn on TUC (step 2).")
         wakeSwitch.postDelayed(::refreshStates, 500)
     }
 

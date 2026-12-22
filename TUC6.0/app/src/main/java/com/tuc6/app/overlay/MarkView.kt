@@ -144,7 +144,12 @@ class MarkView(context: Context) : View(context) {
     /** The last half second fades everything out. */
     private val fade: Float get() = ((lifetimeMs / 1000f - t) / 0.5f).coerceIn(0f, 1f)
 
+    /** A drawing error must not crash TUC (Android would turn it off): the marks go, the reason is kept. */
     override fun onDraw(canvas: Canvas) {
+        try { drawAll(canvas) } catch (e: RuntimeException) { (context.applicationContext as? com.tuc6.app.TucApp)?.recordError(e); clear() }
+    }
+
+    private fun drawAll(canvas: Canvas) {
         now = System.currentTimeMillis()
         if (marks.isEmpty()) { if (scanRects.isNotEmpty()) drawScan(canvas); return }
         val screen = Rect(0f, 0f, width.toFloat(), height.toFloat())

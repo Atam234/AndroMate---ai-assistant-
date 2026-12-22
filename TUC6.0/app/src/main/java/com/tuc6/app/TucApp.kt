@@ -2,7 +2,10 @@ package com.tuc6.app
 
 import android.app.Application
 import com.tuc6.core.agent.TucBrain
+import com.tuc6.core.llm.GeminiModels
 import com.tuc6.core.llm.LlmClient
+import com.tuc6.core.llm.ModelPool
+import com.tuc6.core.llm.ProviderKind
 import com.tuc6.core.llm.UrlConnectionTransport
 
 class TucApp : Application() {
@@ -31,18 +34,25 @@ class TucApp : Application() {
         settings.lastCrash = "${java.text.SimpleDateFormat("MMM d HH:mm", java.util.Locale.US).format(java.util.Date())}: ${e.javaClass.simpleName}: ${e.message?.take(160)}$where"
     }
 
-    /** The brain alone, for the agent's one-JSON-action replies. */
-    fun client(): LlmClient = LlmClient(settings.brain, UrlConnectionTransport())
+    private val http = UrlConnectionTransport()
+    /** Which Gemini models are used up or busy, remembered from one question to the next. */
+    private val pool = ModelPool()
 
-    /** A brain built from the current settings (cheap: no connection is held). */
-    fun brain(): TucBrain {
-        val http = UrlConnectionTransport()
-        return TucBrain(
-            LlmClient(settings.brain, http),
-            settings.grounder?.let { LlmClient(it, http) },
-            language = settings.language,
-        )
+    /**
+     * The brain alone (the agent's one-JSON-action replies). With Gemini on automatic, the key's
+     * other models stand in when one is used up or busy; [chat]: words only, the quickest first.
+     */
+    fun client(chat: Boolean = false): LlmClient {
+        val b = settings.brain
+        if (b.kind != ProviderKind.GEMINI || !settings.geminiAuto) return LlmClient(b, http, pool = pool)
+        val others = GeminiModels.lineup(settings.geminiModels, settings.geminiTier, chat)
+        val line = (if (chat) others + b.model else listOf(b.model) + others).distinct()
+        return LlmClient(b.copy(model = line.first()), http, backups = line.drop(1), pool = pool)
     }
+
+    /** A brain built from the current settings (cheap: connections are shared). */
+    fun brain(): TucBrain =
+        TucBrain(client(), settings.grounder?.let { LlmClient(it, http) }, language = settings.language, talker = client(chat = true))
 }
 
 val android.content.Context.tuc: TucApp get() = applicationContext as TucApp

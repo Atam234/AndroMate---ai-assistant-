@@ -27,16 +27,18 @@ import com.tuc6.app.MainActivity
 import com.tuc6.app.access.TucAccessibilityService
 import com.tuc6.app.agent.AccessGuard
 import com.tuc6.app.agent.Privileged
+import com.tuc6.app.agent.WhyOff
 import com.tuc6.app.camera.CameraActivity
 import com.tuc6.app.overlay.Glyph
 import com.tuc6.app.brain.GeminiSetup
 import com.tuc6.app.brain.GoogleLink
 import com.tuc6.app.overlay.Hud
+import com.tuc6.app.overlay.HudButton
 import com.tuc6.app.overlay.HudDial
 import com.tuc6.app.overlay.HudKit
 import com.tuc6.app.overlay.HudTextView
 import com.tuc6.app.tuc
-import com.tuc6.app.voice.Voice
+import com.tuc6.app.wake.WakeService
 
 /**
  * The chat with Jarvis, inside the app, like any LLM chat: type or speak, answers in words,
@@ -55,7 +57,11 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private lateinit var sendDial: HudDial
     private val views = HashMap<Long, View>()
     private var shown = -1
-    private val voice by lazy { Voice(this) }
+    private lateinit var earChip: HudButton
+    private lateinit var offPanel: LinearLayout
+    private lateinit var offText: TextView
+    /** How many of the latest messages are on the page; older ones come with "Earlier messages". */
+    private var page = PAGE
     private val ticker = object : Runnable { override fun run() { refreshPower(); window.decorView.postDelayed(this, 1500) } }
     private val link = GoogleLink(this) { st -> onGoogle(st) }
     private var googleNote: TextView? = null
@@ -76,6 +82,10 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         // TUC was turned off (crash, battery saver, update): put it back on if Shizuku/root allowed it once.
         Thread { AccessGuard.heal(this, 0) }.start()
         Thread { GeminiSetup.refreshIfStale(tuc.settings) }.start() // Google retires models: move to the newest
+        GeminiSetup.warm(tuc.settings)
+        if (tuc.settings.wakeOn && micAllowed()) WakeService.start(this) // the name is heard behind other apps too
+        tuc.jarvis.applyWake()
+        offText.text = whyOff()
     }
 
     override fun onStop() { link.onLeave(); super.onStop() }
@@ -112,19 +122,28 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     override fun onPause() {
         log.detach(this); log.unlisten(this)
         window.decorView.removeCallbacks(ticker)
+        tuc.jarvis.applyWake()
         super.onPause()
     }
+
+    override fun onState() = refreshState()
 
     override fun onChat(m: ChatLog.Msg?) {
         refreshState()
         if (m == null) { render(); return }
         val v = views[m.id]
-        if (v != null) { bind(v, m); return }
+        if (v != null) {
+            // An answer being written grows at the end: stay with it, unless the user scrolled up to read.
+            val atEnd = scroll.scrollY + scroll.height >= list.height - dp(48)
+            bind(v, m)
+            if (atEnd) toEnd()
+            return
+        }
         // A new message at the end: add just it (the whole list is rebuilt only when it was empty or cleared).
         val msgs = log.messages
         if (shown > 0 && msgs.lastOrNull()?.id == m.id && msgs.size == shown + 1) {
             val b = bubble(m); views[m.id] = b; list.addView(b); shown++
-            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            toEnd()
             return
         }
         render()
@@ -138,6 +157,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
         scroll = ScrollView(this).apply { addView(list); isFillViewport = true; isVerticalScrollBarEnabled = false }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(offPanel())
         root.addView(tools())
         root.addView(inputRow())
         return root
@@ -162,6 +182,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun tools() = HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(6), dp(10), dp(2)) }
+        earChip = chip("Jarvis", Glyph.MIC) { toggleEar() }.also { row.addView(it) }
         row.addView(chip("Point on screen", Glyph.TARGET) { prefill("show me the ") })
         row.addView(chip("Go through the screen", Glyph.LIST) { tuc.jarvis.send("go through the screen one by one") })
         row.addView(chip("Teach me", Glyph.TEACH) { prefill("teach me how to ") })
@@ -169,6 +190,27 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         row.addView(chip("Live", Glyph.LIVE) { live() })
         stopChip = chip("Stop", Glyph.STOP, Hud.AMBER) { tuc.jarvis.stop() }.also { row.addView(it) }
         addView(row)
+    }
+
+    /** Shown while TUC is off in Accessibility: what that stops, why it went off, and one tap to fix it. */
+    private fun offPanel() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = Hud.PanelDrawable(context)
+        setPadding(dp(14), dp(8), dp(10), dp(8))
+        visibility = View.GONE
+        offText = Hud.label(HudTextView(context), sizeSp = 12.5f, color = Hud.AMBER)
+        addView(offText, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(HudKit.chip(context, "Turn on", Glyph.POWER, Hud.AMBER) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), dp(4), dp(10), 0) }
+        offPanel = this
+    }
+
+    private fun whyOff(): String {
+        val listed = AccessGuard.enabledInSettings(this)
+        val head = if (listed) "TUC is on in Accessibility, but Android is not running it: turn it off and on again." else "TUC cannot point or tap: it is off in Accessibility."
+        return head + WhyOff.last(this)?.let { "\nLast stop, $it" }.orEmpty()
     }
 
     private fun inputRow() = LinearLayout(this).apply {
@@ -194,16 +236,21 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     // ---- messages --------------------------------------------------------------------------------------
 
     private fun render() {
-        val msgs = log.messages
-        if (msgs.size == shown && msgs.all { views.containsKey(it.id) }) { msgs.forEach { m -> views[m.id]?.let { bind(it, m) } }; return }
+        val all = log.messages
+        val msgs = all.takeLast(page)
+        if (all.size == shown && msgs.all { views.containsKey(it.id) }) { msgs.forEach { m -> views[m.id]?.let { bind(it, m) } }; return }
         list.removeAllViews(); views.clear()
         googleNote = null
         if (msgs.isEmpty()) list.addView(welcome())
+        if (all.size > msgs.size) list.addView(chip("Earlier messages", Glyph.BACK) { page += PAGE; shown = -1; render(); scroll.post { scroll.scrollTo(0, 0) } })
         for (m in msgs) { val v = bubble(m); views[m.id] = v; list.addView(v) }
-        shown = msgs.size
+        shown = all.size
         refreshState()
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        toEnd()
     }
+
+    /** To the last message, without taking the focus from the text box. */
+    private fun toEnd() { scroll.post { scroll.scrollTo(0, list.height) } }
 
     private fun bubble(m: ChatLog.Msg): View {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -285,15 +332,26 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun prefill(s: String) { input.setText(s); input.setSelection(s.length); input.requestFocus() }
 
     private fun mic() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
-        }
-        TucAccessibilityService.instance?.let { it.askByVoice(inApp = true); return }
-        log.state = ChatLog.State.LISTENING
-        voice.listen(
-            onPartial = { input.setText(it) },
-            onError = { log.state = ChatLog.State.IDLE; log.setStatus(it) },
-        ) { log.state = ChatLog.State.IDLE; input.setText(""); tuc.jarvis.send(it, spoken = true) }
+        if (!micAllowed()) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return }
+        tuc.jarvis.listen()
+    }
+
+    private fun micAllowed() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** "Jarvis" on or off, right from the chat. With TUC off in Accessibility the app itself listens. */
+    private fun toggleEar() {
+        val s = tuc.settings
+        if (s.wakeOn) { s.wakeOn = false; WakeService.stop(this) }
+        else if (!micAllowed()) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 2); return }
+        else { s.wakeOn = true; WakeService.start(this); toast("Say \"${s.wakeName}\", wait for the chime, then speak.") }
+        tuc.jarvis.applyWake()
+        refreshPower()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (!micAllowed()) return
+        if (requestCode == 1) mic() else if (requestCode == 2 && !tuc.settings.wakeOn) toggleEar()
     }
 
     private fun live() {
@@ -307,7 +365,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         if (!::stateLine.isInitialized) return
         stateLine.text = when (log.state) {
             ChatLog.State.IDLE -> "● READY" + if (log.status.isNotBlank()) " · ${log.status.take(60)}" else ""
-            ChatLog.State.LISTENING -> "🎙 LISTENING…" + if (log.status.isNotBlank()) " ${log.status.take(60)}" else ""
+            ChatLog.State.LISTENING -> if (log.heard.isBlank()) "🎙 LISTENING… speak after the chime" else "🎙 ${log.heard.takeLast(60)}"
             ChatLog.State.THINKING -> "⟳ THINKING…"
             ChatLog.State.ACTING -> "⚙ WORKING… (STOP to end it)"
             ChatLog.State.LIVE -> "≋ LIVE"
@@ -315,6 +373,9 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         stateLine.setTextColor(if (log.state == ChatLog.State.IDLE) Hud.CYAN else Hud.AMBER)
         if (::micDial.isInitialized) {
             micDial.active = log.state == ChatLog.State.LISTENING
+            micDial.level = log.level
+            // What it hears shows where the words will go.
+            input.hint = when { log.state != ChatLog.State.LISTENING -> "Message Jarvis…"; log.heard.isBlank() -> "Listening…"; else -> log.heard }
             sendDial.active = log.state == ChatLog.State.THINKING || log.state == ChatLog.State.ACTING
         }
         stopChip.visibility = if (log.state == ChatLog.State.ACTING || tuc.jarvis.working) View.VISIBLE else View.GONE
@@ -323,14 +384,20 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun refreshPower() {
         val acc = TucAccessibilityService.instance != null
         val via = Privileged.via().label
+        val ear = tuc.jarvis.ear
+        val hears = ear != null && ear.running && ear.lastError.isBlank()
         val wake = tuc.settings.wakeOn
+        earChip.text = if (!wake) "Hear \"${tuc.settings.wakeName}\": off" else if (hears) "Hears \"${tuc.settings.wakeName}\"" else "Not hearing"
+        earChip.setTextColor(if (!wake) Hud.TEXT_DIM else if (hears) Hud.CYAN else Hud.AMBER)
+        if (wake && !hears && ear != null && log.state == ChatLog.State.IDLE && ear.lastError != log.status) log.setStatus(ear.lastError)
+        offPanel.visibility = if (acc) View.GONE else View.VISIBLE
         val brain = tuc.settings.brain
         val thinks = brain.apiKey.isNotBlank()
         powerLine.text = listOf(
             if (tuc.settings.geminiReady) "✓ GEMINI" else if (thinks) "✓ AI" else "✗ SIGN IN",
             if (acc) "✓ ACCESSIBILITY" else "✗ ACCESSIBILITY",
             if (via.isNotBlank()) "✓ ${via.uppercase()}" else "✗ SHIZUKU",
-            if (wake && acc) "🎙 \"${tuc.settings.wakeName.uppercase()}\"" else "○ WAKE",
+            if (hears) "🎙 \"${tuc.settings.wakeName.uppercase()}\"" else "○ WAKE",
         ).joinToString("  ·  ") + if (!acc || via.isBlank() || !thinks) "   ▸ fix" else ""
         powerLine.setTextColor(if (acc && via.isNotBlank() && thinks) Hud.TEXT_DIM else Hud.AMBER)
         refreshState()
@@ -350,6 +417,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val PAGE = 60
         private val BG = Color.rgb(3, 9, 18)
         private val EXAMPLES = listOf(
             "Turn on the flashlight" to Glyph.BOLT, "Open YouTube and search lofi" to Glyph.PLAY,

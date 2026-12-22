@@ -7,6 +7,7 @@ import com.tuc6.core.llm.LlmClient
 import com.tuc6.core.llm.LlmException
 import com.tuc6.core.llm.ProviderConfig
 import com.tuc6.core.llm.ProviderKind
+import com.tuc6.core.llm.Thinking
 import com.tuc6.core.llm.VisionRequest
 import com.tuc6.core.llm.Wire
 import kotlin.test.Test
@@ -98,7 +99,7 @@ class GeminiTest {
         val body = Wire.build(new, VisionRequest("s", "q", null, 0, 0)).body.toString()
         assertTrue("\"thinkingLevel\":\"low\"" in body, body)
         assertFalse("temperature" in body, body)
-        assertFalse("thinking" in Wire.build(new, VisionRequest("s", "q", null, 0, 0), thinking = false).body.toString())
+        assertFalse("thinking" in Wire.build(new, VisionRequest("s", "q", null, 0, 0), Thinking.NONE).body.toString())
         val old = Wire.build(new.copy(model = "gemini-2.5-flash"), VisionRequest("s", "q", null, 0, 0)).body.toString()
         assertTrue("\"temperature\":0" in old && "thinking" !in old, old)
         assertTrue(GeminiModels.modern("gemini-flash-latest"))

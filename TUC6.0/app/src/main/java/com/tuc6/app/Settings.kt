@@ -36,6 +36,11 @@ class Settings(context: Context) {
         get() = p.getLong("gemini.checked", 0L)
         set(v) = p.edit().putLong("gemini.checked", v).apply()
 
+    /** The models the key can use, so another one answers when one is used up. Empty until read. */
+    var geminiModels: List<String>
+        get() = p.getString("gemini.models", "")!!.split(',').filter { it.isNotBlank() }
+        set(v) = p.edit().putString("gemini.models", v.joinToString(",")).apply()
+
     /** When "Sign in with Google" sent the user to AI Studio (0 = not waiting for a key). */
     var googleSignInAt: Long
         get() = p.getLong("google.signInAt", 0L)
@@ -85,6 +90,11 @@ class Settings(context: Context) {
     var speak: Boolean
         get() = p.getBoolean("speak", false)
         set(v) = p.edit().putBoolean("speak", v).apply()
+
+    /** The language you speak to TUC: Filipino (it also hears Taglish) or English. */
+    var voiceLanguage: String
+        get() = p.getString("voice.language", "fil-PH")!!
+        set(v) = p.edit().putString("voice.language", v).apply()
 
     /** Listen for the wake word ("Jarvis, ...") while the phone is in use. */
     var wakeOn: Boolean

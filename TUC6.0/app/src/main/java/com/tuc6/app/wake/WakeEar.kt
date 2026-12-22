@@ -16,9 +16,9 @@ import com.tuc6.core.wake.WakeSensitivity
 
 /**
  * Listens for the wake word ("Jarvis") and hands over what follows. It lives inside the
- * accessibility service, which Android keeps running and lets use the microphone, so it needs no
- * foreground service of its own (that one could crash when Android restarted it in the background,
- * taking TUC down with it).
+ * accessibility service, which Android keeps running and lets use the microphone. While TUC is off
+ * in Accessibility it lives in the app instead ([com.tuc6.app.chat.Jarvis]): whenever the chat is
+ * open, and behind other apps for as long as [WakeService]'s notification is up.
  *
  * Three ears, the first that can run:
  * - Porcupine (Picovoice), when the user set an AccessKey and the name is one of its built-ins.
@@ -69,6 +69,14 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
     private var englishOnly = false
     private var partialText = ""
     private var flagged = false
+
+    /** Takes name, key and sensitivity from the settings, and listens if [listen]. */
+    fun follow(s: com.tuc6.app.Settings, listen: Boolean) {
+        val changed = name != s.wakeName || accessKey != s.picovoiceKey || sensitivity != s.wakeSensitivity
+        name = s.wakeName; accessKey = s.picovoiceKey; sensitivity = s.wakeSensitivity
+        if (!listen || changed) stop()
+        if (listen) start()
+    }
 
     fun start() { if (on) return; on = true; paused = false; listen() }
 

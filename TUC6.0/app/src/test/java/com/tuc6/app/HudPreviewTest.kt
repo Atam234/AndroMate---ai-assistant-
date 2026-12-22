@@ -72,6 +72,13 @@ class HudPreviewTest {
         log.add(ChatLog.Who.USER, "Restart the phone")
         log.ask("⚠ Really restart the phone?") {}
         save(activityShot(), "app-chat.png")
+        // Listening for an order: the words so far, and the dial breathing with the voice.
+        log.clear()
+        log.add(ChatLog.Who.USER, "Kumusta")
+        log.add(ChatLog.Who.TUC, "I am well, thank you! What can I do for you?")
+        ctx.tuc.settings.voiceLanguage = "fil-PH"
+        save(activityShot { log.state = ChatLog.State.LISTENING; log.heard = "ituro mo ang Play Store"; log.level = 0.8f }, "app-listening.png")
+        log.state = ChatLog.State.IDLE
         log.clear()
         ctx.tuc.settings.brain = signedIn.copy(apiKey = "") // a first run: one button signs in
         save(activityShot(), "app-welcome.png")
@@ -82,9 +89,10 @@ class HudPreviewTest {
         save(activityShot(MainActivity::class.java), "app-settings.png")
     }
 
-    private fun activityShot(type: Class<out android.app.Activity> = ChatActivity::class.java): Bitmap {
+    private fun activityShot(type: Class<out android.app.Activity> = ChatActivity::class.java, then: () -> Unit = {}): Bitmap {
         val a = Robolectric.buildActivity(type).setup().get()
         Thread.sleep(300)
+        then()
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         render(a.window.decorView, Canvas(b), w, h)

@@ -53,7 +53,14 @@ object ScreenEyes {
     }
 
     /** A software copy of the whole display (our own overlays should be hidden first). */
-    suspend fun screenshot(service: AccessibilityService): Bitmap = suspendCancellableCoroutine { cont ->
+    suspend fun screenshot(service: AccessibilityService): Bitmap = try { shoot(service) } catch (e: TooSoon) {
+        kotlinx.coroutines.delay(400) // Android allows about three a second
+        shoot(service)
+    }
+
+    private class TooSoon : IllegalStateException("screenshots too close together")
+
+    private suspend fun shoot(service: AccessibilityService): Bitmap = suspendCancellableCoroutine { cont ->
         service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                 val buffer = result.hardwareBuffer
@@ -63,7 +70,7 @@ object ScreenEyes {
                 if (soft != null) cont.resume(soft) else cont.resumeWithException(IllegalStateException("empty screenshot"))
             }
             override fun onFailure(errorCode: Int) {
-                cont.resumeWithException(IllegalStateException("screenshot failed ($errorCode)"))
+                cont.resumeWithException(if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) TooSoon() else IllegalStateException("screenshot failed ($errorCode)"))
             }
         })
     }

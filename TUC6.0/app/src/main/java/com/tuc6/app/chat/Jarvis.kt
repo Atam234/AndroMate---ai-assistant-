@@ -1,5 +1,7 @@
 package com.tuc6.app.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.BatteryManager
 import com.tuc6.app.TucApp
 import com.tuc6.app.access.TucAccessibilityService
@@ -8,12 +10,17 @@ import com.tuc6.app.agent.Apps
 import com.tuc6.app.agent.Privileged
 import com.tuc6.app.agent.QuickHands
 import com.tuc6.app.agent.ShellPhone
+import com.tuc6.app.brain.GeminiSetup
 import com.tuc6.app.voice.Voice
+import com.tuc6.app.wake.Chime
+import com.tuc6.app.wake.WakeEar
+import com.tuc6.app.wake.WakeService
 import com.tuc6.core.agent.AgentEvent
 import com.tuc6.core.agent.AgentLoop
 import com.tuc6.core.agent.AgentResult
 import com.tuc6.core.agent.QuickCommand
 import com.tuc6.core.agent.Router
+import com.tuc6.core.agent.Sentences
 import com.tuc6.core.agent.ShellCommands
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.llm.LlmErrors
@@ -44,6 +51,70 @@ class Jarvis(private val app: TucApp) {
     private val quickHands by lazy { QuickHands(app) { TucAccessibilityService.instance } }
     private val voice by lazy { Voice(app) }
     private var agentCancel: AtomicBoolean? = null
+
+    // ---- hearing ---------------------------------------------------------------------------------------
+
+    private val chime by lazy { Chime() }
+    /** Listens for the wake name while TUC is off in Accessibility; while it is on, the service has its own. */
+    private var ownEar: WakeEar? = null
+    /** Whichever ear is listening for the name now. */
+    val ear: WakeEar? get() = TucAccessibilityService.instance?.earOrNull ?: ownEar?.takeIf { it.running }
+
+    /** Held here: SharedPreferences keeps only a weak reference. */
+    private val wakeSettings = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key?.startsWith("wake.") == true) applyWake() }
+    init { app.settings.watch(wakeSettings) }
+
+    /** Starts or stops the app's own ear to match the settings. One microphone, one ear: the service's goes first. */
+    fun applyWake() {
+        val s = app.settings
+        val listen = s.wakeOn && TucAccessibilityService.instance == null && (log.visible || WakeService.running) &&
+            app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!listen) { ownEar?.release(); ownEar = null; return }
+        val e = ownEar ?: WakeEar(app, object : WakeEar.Callbacks {
+            override fun onSpotted() { log.state = ChatLog.State.LISTENING }
+            override fun onLost() { if (log.state == ChatLog.State.LISTENING) log.state = ChatLog.State.IDLE }
+            override fun onHeard(command: String) = called(command)
+        }).also { ownEar = it }
+        e.follow(s, listen = true)
+    }
+
+    private fun called(command: String) {
+        if (command.isNotBlank()) { ownEar?.resume(); send(command, spoken = true); return }
+        if (agentCancel != null) { stop(); voice.say("Stopped."); ownEar?.resume(); return }
+        voice.hush()
+        if (app.settings.wakeSayReply) voice.say("Yes?") { listen() } else listen()
+    }
+
+    /** Another part of the app needs the microphone (the camera's mic button, Live); then [freeEar]. */
+    fun holdEar() { ear?.pause() }
+    fun freeEar() { (TucAccessibilityService.instance?.earOrNull ?: ownEar)?.resume() }
+
+    /** The microphone button, or the name was called: hears one order and does it. */
+    fun listen() {
+        TucAccessibilityService.instance?.let { it.askByVoice(inApp = log.isOpen); return }
+        hear(voice, ownEar, onNothing = { log.setStatus(it) }) { send(it, spoken = true) }
+    }
+
+    /**
+     * One spoken order into [onText]. The name ear lets go of the microphone first, and the chime
+     * sounds when the microphone is really open: what you say after it is not lost.
+     */
+    fun hear(voice: Voice, ear: WakeEar?, onPartial: (String) -> Unit = {}, onNothing: (String) -> Unit, onText: (String) -> Unit) {
+        val had = ear?.running == true // also when it just let go, having heard the name
+        ear?.pause()
+        GeminiSetup.warm(app.settings) // while you speak, the line to Gemini is opened
+        log.state = ChatLog.State.LISTENING
+        fun over() { if (log.state == ChatLog.State.LISTENING) log.state = ChatLog.State.IDLE; ear?.resume() }
+        voice.listen(
+            onReady = { chime.play() },
+            onPartial = { log.heard = it; onPartial(it) },
+            onLevel = { log.level = it },
+            onError = { over(); onNothing(it) },
+            afterMs = if (had) MIC_FREE_MS else 0,
+        ) { over(); onText(it) }
+    }
+
+    // ---- asking ----------------------------------------------------------------------------------------
 
     /** Everything typed or said in the chat screen. */
     fun send(text: String, spoken: Boolean = false) {
@@ -86,10 +157,16 @@ class Jarvis(private val app: TucApp) {
         if (addUser) log.add(ChatLog.Who.USER, question)
         val reply = log.add(ChatLog.Who.TUC, "⟳ …")
         log.state = ChatLog.State.THINKING
+        // The answer shows, and is spoken, sentence by sentence while Gemini is still writing it.
+        val aloud = if (spoken || app.settings.speak) Sentences() else null
+        var first = true
+        fun speak(soFar: String, done: Boolean) = aloud?.next(soFar, done)?.forEach { voice.say(it, add = !first); first = false }
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { app.brain().chat(question, history, about()) } }
+            val r = withContext(Dispatchers.IO) {
+                runCatching { app.brain().chat(question, history, about()) { soFar -> scope.launch { reply.text = soFar; speak(soFar, done = false) } } }
+            }
             log.state = ChatLog.State.IDLE
-            r.onSuccess { reply.text = it.ifBlank { "(No answer.)" }; if (spoken || app.settings.speak) voice.say(it.substringBefore("\n\n")) }
+            r.onSuccess { reply.text = it.ifBlank { "(No answer.)" }; speak(it, done = true) }
                 .onFailure { reply.text = "⚠ ${LlmErrors.friendly(it, app.settings.brain.model)}" }
         }
     }
@@ -212,6 +289,8 @@ class Jarvis(private val app: TucApp) {
     fun speak(text: String) = voice.say(text)
 
     companion object {
+        /** The name ear reads 100 ms at a time; after this it has let go of the microphone. */
+        private const val MIC_FREE_MS = 180L
         private val STOP = setOf("stop", "tigil", "itigil", "cancel", "tama na", "hinto")
         private val SETTING_WORDS = Regex("\\b(wi-?fi|bluetooth|data|hotspot|airplane|display|sound|tunog|battery|baterya|storage|location|notification|settings?|dark mode|nfc|brightness|liwanag|volume|vpn|password|security|wallpaper|font)\\b")
     }

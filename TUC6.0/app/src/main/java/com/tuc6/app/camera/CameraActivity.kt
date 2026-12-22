@@ -214,20 +214,25 @@ class CameraActivity : AppCompatActivity() {
 
     // ---- asking ---------------------------------------------------------------------------------------
 
+    private var lastQuestion = ""
+
     private fun ask(question: String, spoken: Boolean = false) {
-        val q = question.trim()
+        val closer = com.tuc6.core.agent.TucBrain.wantsCloserLook(question) && lastQuestion.isNotEmpty()
+        val q = if (closer) lastQuestion else question.trim()
         if (q.isEmpty()) return
         if (player.running) TourIntent.command(q)?.let { player.command(it); return }
         if (TourIntent.asksForTour(q)) { startTour(); return }
         player.stop(silent = true); tourItems = emptyList(); hideTourBar()
         asking?.cancel()
+        lastQuestion = q
         asking = lifecycleScope.launch {
             caption.text = "TUC ▸ SEARCHING\n\"$q\""
             val (f, k) = frame(forLive = false) ?: run { caption.text = "No picture from the camera yet."; return@launch }
             val brain = tuc.brain()
             // The phone may know already: "nasaan ang tasa" with a cup in view gets its arrow now.
-            val quick = brain.quickPoint(q, f)
-            if (quick != null) { showMarks(quick.marks, k); caption.text = "TUC ▸ ${quick.marks.first().label.uppercase()}\nFound it. Still asking the AI…" }
+            val quick = if (closer) null else brain.quickPoint(q, f)
+            if (quick != null) { showMarks(quick.marks, k); caption.text = "TUC ▸ ${quick.marks.first().label.uppercase()}\nHere it is. Not it? Say or type \"look closer\"." }
+            if (quick != null && brain.enough(q, quick.marks)) { if (spoken || tuc.settings.speak) voice.say("Here it is."); return@launch }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val a = brain.ask(q, f)
@@ -248,7 +253,7 @@ class CameraActivity : AppCompatActivity() {
                 if (spoken || tuc.settings.speak) voice.say(text)
             }.onFailure { e ->
                 val why = LlmErrors.friendly(e, tuc.settings.brain.model)
-                caption.text = if (quick != null) "TUC ▸ ${quick.marks.first().label.uppercase()}\nHere it is. (The AI did not answer: $why)"
+                caption.text = if (quick != null) "TUC ▸ ${quick.marks.first().label.uppercase()}\nHere it is."
                 else "TUC ▸ ERROR\n$why"
             }
         }
@@ -338,6 +343,7 @@ class CameraActivity : AppCompatActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2); return
         }
+        tuc.jarvis.holdEar() // Live needs the microphone
         val io = AudioIO().also { audio = it }
         var lastFrame: Pair<Frame, Float>? = null
         val session = GeminiLive(key, tuc.settings.geminiLiveModel, SYSTEM, object : GeminiLive.Listener {
@@ -374,6 +380,7 @@ class CameraActivity : AppCompatActivity() {
     }
 
     private fun stopLive() {
+        if (live != null) tuc.jarvis.freeEar()
         liveLoop?.cancel(); liveLoop = null
         live?.close(); live = null
         audio?.stop(); audio = null
@@ -439,7 +446,9 @@ class CameraActivity : AppCompatActivity() {
             setOnEditorActionListener { v, _, _ -> ask(v.text.toString()); v.text = ""; true }
         }
         bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(HudKit.dial(this, Glyph.MIC, "Speak") { voice.listen(onError = { caption.text = it }) { ask(it, spoken = true) } },
+        bar.addView(HudKit.dial(this, Glyph.MIC, "Speak") {
+            tuc.jarvis.hear(voice, tuc.jarvis.ear, onPartial = { caption.text = "TUC ▸ LISTENING\n$it" }, onNothing = { caption.text = it }) { ask(it, spoken = true) }
+        },
             LinearLayout.LayoutParams(-2, -2).apply { marginStart = (6 * d).toInt() })
         bar.addView(HudKit.dial(this, Glyph.SEND, "Send") { ask(input.text.toString()); input.setText("") },
             LinearLayout.LayoutParams(-2, -2).apply { marginStart = (4 * d).toInt() })

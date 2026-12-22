@@ -154,6 +154,8 @@ class GoogleLink(private val activity: AppCompatActivity, private val onStatus: 
 /** Reads the models a key can use and makes the newest Gemini TUC's brain. Blocking: call off the main thread. */
 object GeminiSetup {
     private const val RECHECK_MS = 3 * 24 * 3600_000L
+    /** Android keeps an idle connection for about five minutes. */
+    private const val WARM_MS = 4 * 60_000L
 
     /** Google's server; tests put their own here. */
     @androidx.annotation.VisibleForTesting
@@ -178,6 +180,7 @@ object GeminiSetup {
             else -> ""
         }
         s.brain = cfg
+        s.geminiModels = usable(models)
         s.geminiAuto = true
         s.geminiLiveKey = key
         GeminiModels.pickLive(models)?.let { s.geminiLiveModel = it }
@@ -190,15 +193,31 @@ object GeminiSetup {
     fun refreshIfStale(s: Settings) {
         val b = s.brain
         if (b.kind != ProviderKind.GEMINI || b.apiKey.isBlank() || !s.geminiAuto) return
-        if (System.currentTimeMillis() - s.geminiCheckedAt < RECHECK_MS) return
+        // No list yet (signed in with an older TUC): read it now, so the other models can stand in.
+        if (s.geminiModels.isNotEmpty() && System.currentTimeMillis() - s.geminiCheckedAt < RECHECK_MS) return
         runCatching {
             val models = GeminiModels.parse(get(listUrl, b.apiKey))
             if (models.isEmpty()) return
+            s.geminiModels = usable(models)
             val tier = if (b.model.contains("pro")) GeminiModels.Tier.SMART else GeminiModels.Tier.FAST
             GeminiModels.pickBrain(models, tier)?.let { if (it != b.model) s.brain = b.copy(model = it) }
             if (s.geminiLiveKey == b.apiKey) GeminiModels.pickLive(models)?.let { s.geminiLiveModel = it }
             s.geminiCheckedAt = System.currentTimeMillis()
         }
+    }
+
+    private fun usable(models: List<GeminiModels.Model>) =
+        models.filter { "generateContent" in it.methods && it.id.startsWith("gemini-") }.map { it.id }
+
+    @Volatile private var warmedAt = 0L
+
+    /** Opens the connection to Google ahead of a question, so the question does not wait for it. */
+    fun warm(s: Settings) {
+        val b = s.brain
+        val now = System.currentTimeMillis()
+        if (b.kind != ProviderKind.GEMINI || b.apiKey.isBlank() || now - warmedAt < WARM_MS) return
+        warmedAt = now
+        Thread { runCatching { get("$server/v1beta/models?pageSize=1", b.apiKey) } }.start()
     }
 
     private fun config(key: String, model: String) = ProviderConfig(ProviderKind.GEMINI, server, key, model)
@@ -214,9 +233,10 @@ object GeminiSetup {
                 val msg = runCatching { JsonTools.errorMessage(JsonTools.json.parseToJsonElement(text)) }.getOrNull()
                 throw LlmException("HTTP $code: ${msg ?: text.take(200)}", code)
             }
-            return text
-        } finally {
+            return text // read to its end: the connection stays open for the next question
+        } catch (t: java.io.IOException) {
             c.disconnect()
+            throw t
         }
     }
 }

@@ -16,6 +16,7 @@ object GeminiModels {
     /** Google's moving aliases: always a current model, used until the list has been read. */
     const val FAST_ALIAS = "gemini-flash-latest"
     const val SMART_ALIAS = "gemini-pro-latest"
+    const val LITE_ALIAS = "gemini-flash-lite-latest"
 
     /** FAST: Flash (quick, generous free limit). SMART: Pro (points better, slower, small free limit). */
     enum class Tier { FAST, SMART }
@@ -83,6 +84,33 @@ object GeminiModels {
     /** Models to try in turn when signing in: the tier's best, then Flash, then Google's own alias. */
     fun candidates(models: List<Model>, tier: Tier): List<String> =
         listOfNotNull(pickBrain(models, tier), pickBrain(models, Tier.FAST), FAST_ALIAS).distinct()
+
+    /**
+     * The models that stand in for one another at run time: Google counts the free limit per model,
+     * so when one is used up or busy the next still answers. Pointing and orders start with the
+     * tier's best model; [chat] (words only) starts with Flash-Lite, which is the quickest and has
+     * the largest free limit, and so leaves Flash for pointing. With SMART, chat starts with Flash.
+     * [ids]: the key's models, empty until the list has been read.
+     */
+    fun lineup(ids: List<String>, tier: Tier, chat: Boolean = false): List<String> {
+        fun newest(lite: Boolean): List<String> = ids.mapNotNull { id ->
+            val g = BRAIN.find(id) ?: return@mapNotNull null
+            val suffix = g.groupValues[3]
+            val plain = if (lite) suffix.startsWith("lite") else true
+            val rest = if (lite) suffix.removePrefix("lite") else suffix
+            if (g.groupValues[2] != "flash" || !plain || NOT_A_BRAIN.any { it in rest }) null
+            else Triple(id, g.groupValues[1].toDouble(), "preview" !in rest)
+        }.sortedWith(compareByDescending<Triple<String, Double, Boolean>> { it.third }.thenByDescending { it.second }.thenBy { it.first.length })
+            .distinctBy { it.second }.map { it.first }
+        val flash = newest(lite = false).ifEmpty { listOf(FAST_ALIAS) }
+        val lite = newest(lite = true).ifEmpty { listOf(LITE_ALIAS) }
+        val first = when {
+            chat && tier == Tier.FAST -> listOf(lite.first(), flash.first())
+            tier == Tier.SMART && !chat -> listOfNotNull(pickBrain(ids.map { Model(it, setOf("generateContent")) }, tier), flash.first(), lite.first())
+            else -> listOf(flash.first(), lite.first())
+        }
+        return (first + flash.drop(1).take(1) + lite.drop(1).take(1)).distinct()
+    }
 
     /** The newest model that talks live (bidiGenerateContent), Flash first. */
     fun pickLive(models: List<Model>): String? = models.filter { "bidiGenerateContent" in it.methods && it.id.startsWith("gemini") }

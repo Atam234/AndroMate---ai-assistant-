@@ -3,6 +3,7 @@ package com.tuc6.core.agent
 import com.tuc6.core.grounding.GroundingParser
 import com.tuc6.core.grounding.Prompts
 import com.tuc6.core.llm.LlmClient
+import com.tuc6.core.llm.Thinking
 import com.tuc6.core.llm.VisionRequest
 import com.tuc6.core.llm.Wire
 import com.tuc6.core.model.Certainty
@@ -38,6 +39,8 @@ class TucBrain(
     private val grounder: LlmClient? = null,
     private val snapper: Snapper = Snapper(),
     private val language: String = "the language of the question",
+    /** Answers the chat's questions in words; a quicker model than the one that points, if there is one. */
+    private val talker: LlmClient = brain,
 ) {
     private val maxMarks = 4
 
@@ -59,12 +62,20 @@ class TucBrain(
     }
 
     /**
+     * The quick arrow answers [question] by itself: a plain "show me X", and X was found by name.
+     * Then the AI is not asked at all, which saves the wait and the free quota.
+     */
+    fun enough(question: String, quick: List<PlacedMark>?): Boolean =
+        !quick.isNullOrEmpty() && quick.all { it.certainty == Certainty.CONFIRMED } &&
+            FastPointer.subject(question) != null && !Mentions.wantsMany(question)
+
+    /**
      * "Isa-isahin": everything in view, one entry each, merged with the phone's own detections.
      * Throws when the AI fails; the caller then tours the detections alone ([Inventory.fromDetections]).
      */
     fun inventory(frame: Frame, language: String = "English", max: Int = 12): List<TourItem> {
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
-        val reply = brain.ask(VisionRequest("", Prompts.inventory(frame, space, language, max), frame.jpeg, frame.width, frame.height))
+        val reply = brain.ask(VisionRequest("", Prompts.inventory(frame, space, language, max), frame.jpeg, frame.width, frame.height, Thinking.MINIMAL))
         return Inventory.merge(Inventory.parse(reply, space, frame), frame, max)
     }
 
@@ -73,7 +84,7 @@ class TucBrain(
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
         val many = Mentions.wantsMany(question)
         val reply = brain.ask(
-            VisionRequest(Prompts.system(frame.source, space, language, many), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height),
+            VisionRequest(Prompts.system(frame.source, space, language, many), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, Thinking.MINIMAL),
         )
         val limit = if (many) Mentions.MAX_MANY else maxMarks
         val marks = dedupe(GroundingParser.parse(reply, space).take(limit).mapNotNull { place(it, frame) })
@@ -105,14 +116,16 @@ class TucBrain(
     /**
      * The chat inside the app: an answer in words, no screen and no marks, like any LLM chat.
      * [about] tells the model what this phone and TUC can do, so it can say how to ask for it.
+     * [onText] gets the answer so far while it is being written, on a background thread.
      */
-    fun chat(question: String, history: List<Pair<String, String>> = emptyList(), about: String = ""): String {
-        val reply = brain.ask(VisionRequest(Prompts.chat(language, about), Prompts.chatTurns(question, history), null, 0, 0))
-        return GroundingParser.speakable(reply).ifBlank { reply.trim() }
+    fun chat(question: String, history: List<Pair<String, String>> = emptyList(), about: String = "", onText: (String) -> Unit = {}): String {
+        fun clean(t: String) = GroundingParser.speakable(t).ifBlank { t.trim() }
+        val req = VisionRequest(Prompts.chat(language, about), Prompts.chatTurns(question, history), null, 0, 0, Thinking.MINIMAL)
+        return clean(talker.stream(req) { onText(clean(it)) })
     }
 
     /** Checks the key and model with a text-only call; returns the model's short reply. */
-    fun ping(): String = brain.ask(VisionRequest("", "Reply with exactly: OK", null, 0, 0)).trim()
+    fun ping(): String = brain.ask(VisionRequest("", "Reply with exactly: OK", null, 0, 0, Thinking.MINIMAL)).trim()
 
     /** A free-form question about the frame (lesson writing); the reply text as is. */
     fun raw(prompt: String, frame: Frame): String {
@@ -125,7 +138,7 @@ class TucBrain(
         val client = grounder ?: brain
         val space = Wire.coordSpace(client.config, frame.width, frame.height)
         val prompt = Prompts.ground(description, space)
-        val reply = runCatching { client.ask(VisionRequest("", prompt, frame.jpeg, frame.width, frame.height)) }.getOrNull() ?: return null
+        val reply = runCatching { client.ask(VisionRequest("", prompt, frame.jpeg, frame.width, frame.height, Thinking.MINIMAL)) }.getOrNull() ?: return null
         val rect = GroundingParser.parsePoint(reply, space) ?: return null
         return snapper.place(RawMark(shape, MarkTarget.Place(rect, description), description), frame)
     }
@@ -146,5 +159,15 @@ class TucBrain(
         val out = mutableListOf<PlacedMark>()
         for (m in marks) if (out.none { it.rect.iou(m.rect) > 0.7f }) out += m
         return out
+    }
+
+    companion object {
+        private val CLOSER = setOf(
+            "look closer", "look again", "not it", "not that", "that is not it", "wrong one", "that is wrong",
+            "hindi yan", "hindi iyan", "hindi yun", "mali", "mali yan", "tingnan mo ulit", "tingnan mong mabuti",
+        )
+
+        /** The quick arrow was not what the user meant: the AI should look for itself. */
+        fun wantsCloserLook(text: String): Boolean = text.lowercase().trim().trimEnd('.', '!').replace("that's", "that is") in CLOSER
     }
 }
