@@ -2,6 +2,7 @@ package com.tuc6.core.snap
 
 import com.tuc6.core.model.Certainty
 import com.tuc6.core.model.Frame
+import com.tuc6.core.model.FrameSource
 import com.tuc6.core.model.MarkShape
 import com.tuc6.core.model.MarkTarget
 import com.tuc6.core.model.PlacedMark
@@ -23,6 +24,11 @@ class Snapper(
 ) {
     /** The mark in frame pixels, or null when it cannot be placed honestly. */
     fun place(mark: RawMark, frame: Frame): PlacedMark? {
+        // In the camera nothing else knows where things end: the box the model drew round it is the thing.
+        (mark.target as? MarkTarget.Place)?.takeIf { frame.source == FrameSource.CAMERA && !it.rect.isPoint }?.let { t ->
+            val r = t.rect.toPixels(frame.width, frame.height).clampTo(frame.bounds)
+            return if (r.w < MIN_SIDE_PX || r.h < MIN_SIDE_PX) null else PlacedMark(mark.shape, r, mark.label, Certainty.CONFIRMED, note = mark.note)
+        }
         val first = locate(mark.target, mark.shape, frame) ?: return null
         val to = mark.to?.let { locate(it, MarkShape.CIRCLE, frame) ?: return null }
         if (!sizeOk(mark.shape, first.rect, frame)) return null

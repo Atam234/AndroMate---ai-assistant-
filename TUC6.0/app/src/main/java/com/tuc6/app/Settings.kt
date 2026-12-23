@@ -85,8 +85,14 @@ class Settings(context: Context) {
         set(v) = p.edit().putString("live.model", v).apply()
 
     var language: String
-        get() = p.getString("language", null)?.takeUnless { it.startsWith("the language of the question") } ?: "English"
-        set(v) = p.edit().putString("language", v).apply()
+        get() = p.getString("language.answer", null)?.takeIf { it.isNotBlank() } ?: AUTO
+        set(v) = p.edit().putString("language.answer", v.trim()).apply()
+    /** Answers come in the language you speak. (Before 7.4 every phone had "English" here, chosen or not, so the old setting is not read.) */
+    val languageAuto: Boolean get() = language.equals(AUTO, ignoreCase = true)
+    /** Your last words were Tagalog (true) or English (false); null before any. */
+    var spokeTagalog: Boolean?
+        get() = if (p.contains("spoke.tagalog")) p.getBoolean("spoke.tagalog", true) else null
+        set(v) = p.edit().apply { if (v == null) remove("spoke.tagalog") else putBoolean("spoke.tagalog", v) }.apply()
 
     /** How long arrows stay, in seconds; 0 = until you tap what they point at (or clear them). */
     var markHold: Int
@@ -116,9 +122,13 @@ class Settings(context: Context) {
         get() = p.getString("voice.filipino", "")!!
         set(v) = p.edit().putString("voice.filipino", v).apply()
 
-    /** Listen for the wake word ("Jarvis, ...") while the phone is in use. */
+    /**
+     * Listen for the wake word ("Jarvis, ...") while the phone is in use. On unless you turned it off:
+     * it still needs the microphone to be allowed, and shows a notification with a switch. The name is
+     * recognised on the phone; nothing is sent anywhere before it was heard.
+     */
     var wakeOn: Boolean
-        get() = p.getBoolean("wake.on", false)
+        get() = p.getBoolean("wake.on", true)
         set(v) = p.edit().putBoolean("wake.on", v).apply()
 
     /** The name that wakes TUC. "Jarvis" is tuned on-device; other names are spelled for the model too. */
@@ -200,6 +210,7 @@ class Settings(context: Context) {
     }
 
     companion object {
+        const val AUTO = "Auto"
         const val MARK_LIMIT_MS = 10 * 60_000L
         /** Until the model list has been read; then the newest live model the key can use. */
         const val DEFAULT_LIVE_MODEL = "gemini-4-live"

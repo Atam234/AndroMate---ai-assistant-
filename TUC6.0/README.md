@@ -14,9 +14,11 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   (`Router.inApp`). Yes/no questions (a call, a restart) get **YES, DO IT / NO** buttons. From any other
   app: say *"Jarvis"*, or add the **Jarvis** Quick Settings tile. Settings are behind ⚙.
 - **Full control with Shizuku or root** — see [Full control](#full-control-shizuku-or-root).
-- **English** — every screen, button, message and spoken line is in English, and Jarvis answers in
-  English. Orders and questions are understood in English, Filipino or Taglish (*"turn on Wi-Fi"*,
-  *"i-on ang Wi-Fi"*). The answer language can be changed in ⚙ ▸ Advanced ▸ Answer language.
+- **Answers in your language** — buttons and labels are in English, but Jarvis answers in the language you speak: say or type
+  something in Tagalog or Taglish and his answers, and his own short replies (*"Binuksan ko na ang YouTube."*, `core/agent/Tagalog.kt`),
+  are in Tagalog; a whole English sentence turns him to English. ⚙ ▸ Advanced ▸ Answer language fixes one language (`Auto` by default).
+- **Looks things up** — *"mag-research ka ng balita sa AI"*, *"magkano na ang iPhone 18?"*: searched on the web right then and told in
+  a few points with their sources, with **OPEN IN GOOGLE** for the rest. See [One brain](#one-brain).
 - **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
   brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
   a bracket frame; guesses are dashed and read `≈ APPROX`.
@@ -44,7 +46,8 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   there. *"Stop"* (also *"tigil"*, *"tama na"*, or a touch on the screen) ends it at once. See [Scrolling and stop](#scrolling-and-stop).
 - **Camera mode** — point at the real world. The phone itself names 80 kinds of things (cup, bottle,
   phone, laptop, chair, book, clock, person, car, dog...), so *"nasaan ang tasa?"* gets its arrow before
-  the AI answers, and marks follow their things as the camera moves.
+  the AI answers. An arrow follows its thing while the phone moves; when the thing leaves the picture an amber arrow at the edge
+  shows which way to turn, and when it cannot be recognised nothing is drawn. See [Camera arrows](#camera-arrows).
 - **Many at once** — *"ituro mo lahat ng AI app"* marks every one (up to 12), numbered, with a legend
   in the chat (*1 Claude · 2 ChatGPT · 3 Gemini…*). Anything the answer names that is written on a control
   on the screen gets its mark even when the AI forgot to tag it. Marks side by side are drawn compactly
@@ -58,6 +61,8 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 ![A long article read aloud](docs/hud-read.png)
 
 ![Isa-isahin in camera mode](docs/hud-tour.png)
+
+<p><img src="docs/app-brain.png" width="240"></p>
 - **Live mode** — a voice conversation with Gemini Live about the screen or the camera: talk and it
   answers at once, cut in and it stops, ask where and it points while it talks, order something and it
   does it (see [Live](#live)).
@@ -118,7 +123,8 @@ model never writes shell text, and typed text is ASCII-only and quoted.
 
 ## The agent
 
-**Wake word.** Turn it on in ⚙ Settings (card 4). TUC's own ear listens on the phone itself
+**Wake word.** On from the start, once the microphone is allowed; a notification shows it and turns it off. While nobody listens (no
+permission, switched off, microphone taken) a panel in the chat says so, with one button to fix it. TUC's own ear listens on the phone itself
 (`wake/KwsEar.kt`): sherpa-onnx keyword spotting with a 5 MB model, so it needs no key and no
 internet, never pauses between phrases, and lifts a quiet voice with a software AGC
 (`core/wake/Agc.kt`) so the name need not be shouted. Whenever someone starts to speak it listens a second
@@ -151,7 +157,8 @@ b heard as p, d as t, g as k, j as ch and v as f. So TUC measures loudness only 
 room's hum is not, and against the room instead of a fixed limit; lifts the sound up to 150 times; tells a whisper
 from a voice by looking for a pitch; and only for a whisper also accepts the spellings the model hears then
 ("charvis"). In an order those pairs of sounds count as the same (*"puksan ang pesbuk"* opens Facebook), and one that
-makes no sense is heard once more by a Gemini model that is told it is a whisper. The chime, the voice and Live turn
+the phone cannot carry out by itself is not guessed at from a bad write-up: the sound itself goes to Gemini, with what is on the
+phone, what was said before and what is going on, and one call brings back both the words and what to do. The chime, the voice and Live turn
 soft until you speak aloud again. In Live the phone's own noise suppressor, which takes breath for noise, stays off.
 Settings ▸ card 4 has a switch for hearing whispers and one for answering softly. Numbers and limits:
 [docs/wake-eval.md](docs/wake-eval.md).
@@ -219,10 +226,18 @@ the screen before and after (`core/snap/Drift.kt`): a page that went the wrong w
 is reported as the end. There is one scroller, so a new direction replaces the old one. *Stop* ends everything that runs (scroll, agent,
 reading, Live's order), and TUC says "Stopped" only after it has ended.
 
-**Understanding** (`core/agent/Mind.kt`). An order the word rules cannot place goes to a fast Gemini model with what was said before,
-the app in front and what TUC is doing now, so *"yung isa pa"* or *"ibalik mo"* has something to refer to. It answers with one of
-eight wishes. The user's own words win over it: *ituro* never becomes a tap, and *pataas* never becomes down. The agent gets the
-last turns too, and may not say it did something that its log does not show.
+<a id="one-brain"></a>**One brain** (`core/agent/Mind.kt`, `TucBrain.reply`). What the phone does not understand by itself goes to Gemini **once**, with
+what was said before, the app in front and what TUC is doing now, so *"yung isa pa"* or *"ibalik mo"* has something to refer to. The
+reply is either the answer, shown and spoken while it is still being written, or one thing to do: phone orders, a job for the agent,
+pointing, reading, a look at the screen, or something to look up. (Up to 7.3 a first call sorted the words and a second one answered.)
+The user's own words win over it: *ituro* never becomes a tap, and *pataas* never becomes down. A reply that only promises (*"I'll search
+Google for that"*) is not accepted: what was ordered is then done (`Mind.unkept`).
+
+**Looking things up** (`core/web/`). The phone itself asks Google News' feed (news), and Bing's feed and Wikipedia (everything else) at the
+same time, without a key; whichever answers within 7 s is used. Gemini writes the answer from those results only, with source and age, and is
+told to treat them as text to report on, never as orders. Without Gemini the headlines themselves are listed. These feeds are public but not
+an official API of Google News or Bing, so they can change or stay empty; the button opens the Google page in any case. What you look up
+goes to those three services.
 
 **Routing.** The wake name is dropped, then the first telling word decides: *ituro / ipakita / saan /
 ano / paano / where / show...* → point (nothing is tapped); *buksan / i-on / tawagan / open / play...* →
@@ -311,6 +326,16 @@ question ──► capture ──► quick point ──► brain (any LLM) ─�
 
 <p><img src="docs/hud-scan.png" width="240"> <img src="docs/hud-lock.png" width="240"></p>
 
+<a id="camera-arrows"></a>**Camera arrows** (`core/vision/SceneTracker.kt`, `Flow.kt`, `Aim.kt`, `camera/Scene.kt`). In the camera Gemini gives a tight box around the
+thing, or `[NONE]` when it is not in the picture (then TUC keeps looking while you turn). The answer belongs to the picture it was asked about,
+which is a second or two old by then, so every picture is followed from there to now: points on and around the thing are tracked from one
+picture to the next (pyramidal Lucas-Kanade) and agree on one shift, turn and zoom, helped by the phone's rotation sensor when it moves fast.
+Then the thing itself is compared with how it looked. If it still looks the same the arrow is drawn; outside the picture an arrow at the edge
+shows the way; if something else is there now, nothing is drawn until it is found again. It is tested on simulated streets, not
+measured on real video.
+
+![The arrow follows the bin, then shows which way to turn](docs/hud-follow.png)
+
 **Fast, and not stopped by one used-up model** (`core/llm/ModelPool.kt`). Google counts the free limit
 per model, so TUC keeps the list of models the key can use and moves on at once: used up (429), busy
 (5xx) or gone (404) hands the question to the next model, and a model silent for 7 s gets company. The
@@ -339,7 +364,7 @@ output tokens), and an empty Gemini answer says why instead of passing silently.
 | gemini-live (Gemini Live Cam) | Live API session: 16 kHz PCM up, 24 kHz PCM down, voice "Leda", frames from camera or screen |
 | live-multimodal-voice-agent (LiveLens) | Frame budget for live mode: JPEG quality 0.6, 1 fps (parameters only, no code; see notices) |
 | vision-demo (LiveKit) | Frame pacing: 1 fps while the user speaks, 0.3 fps otherwise, 1024 px max |
-| DeepCamera | Detect locally, let the LLM name: an on-device COCO detector (EfficientDet-Lite2 on MediaPipe, in DeepCamera's YOLO role) as anchors, AI boxes snapped onto detections, marks tracked across frames, and a tour of the detections alone when there is no AI |
+| DeepCamera | Detect locally, let the LLM name: an on-device COCO detector (EfficientDet-Lite2 on MediaPipe, in DeepCamera's YOLO role) as anchors, AI boxes snapped onto detections, and a tour of the detections alone when there is no AI |
 | AndroMate | Multi-provider OpenAI-compatible brain with presets (OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM), on-device speech-to-text and text-to-speech, the instant phone commands (torch, volume, media keys, alarms, timers, battery, time, calls and texts to contacts by name, WhatsApp, YouTube, web search, directions, camera) |
 
 ## Build

@@ -72,6 +72,18 @@ class HudPreviewTest {
         log.add(ChatLog.Who.USER, "Restart the phone")
         log.ask("⚠ Really restart the phone?") {}
         save(activityShot(), "app-chat.png")
+        // Research, told in the language it was asked in, with the page for the rest.
+        log.clear()
+        log.add(ChatLog.Who.USER, "Mag research ka nga sa google ng mga balitang AI")
+        log.add(ChatLog.Who.TUC, "Ito ang mga bagong balita tungkol sa AI (halimbawa lang ang mga ito para sa larawan):\n- May bagong batas sa paggamit ng AI sa mga paaralan (Pahayagan A, 3 h ago).\n- Naglabas ng bagong modelo ang isang kumpanya (Pahayagan B, 5 h ago).\n- Mas maraming trabaho sa AI sa Maynila (Pahayagan C, 1 d ago).").link = "https://www.google.com/search?q=AI&tbm=nws"
+        log.add(ChatLog.Who.USER, "kumusta?")
+        log.add(ChatLog.Who.TUC, "Mabuti naman po! Ano po ang maitutulong ko?")
+        log.add(ChatLog.Who.USER, "i-on ang flashlight")
+        ctx.tuc.heard("i-on ang flashlight")
+        log.add(ChatLog.Who.TUC, "⚡ Flashlight on.")
+        ctx.tuc.settings.wakeOn = false
+        save(activityShot(), "app-brain.png")
+        ctx.tuc.settings.wakeOn = true
         // Listening for an order: the words so far, and the dial breathing with the voice.
         log.clear()
         log.add(ChatLog.Who.USER, "Kumusta")

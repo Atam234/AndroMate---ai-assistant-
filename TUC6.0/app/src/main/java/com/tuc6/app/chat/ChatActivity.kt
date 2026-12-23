@@ -58,7 +58,9 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     private val views = HashMap<Long, View>()
     private var shown = -1
     private lateinit var earChip: HudButton
-    private lateinit var offPanel: LinearLayout
+    private lateinit var offPanel: View
+    private lateinit var earPanel: View
+    private lateinit var earText: TextView
     private lateinit var offText: TextView
     /** How many of the latest messages are on the page; older ones come with "Earlier messages". */
     private var page = PAGE
@@ -158,6 +160,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(12)) }
         scroll = ScrollView(this).apply { addView(list); isFillViewport = true; isVerticalScrollBarEnabled = false }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(earPanel())
         root.addView(offPanel())
         root.addView(tools())
         root.addView(inputRow())
@@ -195,19 +198,56 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     }
 
     /** Shown while TUC is off in Accessibility: what that stops, why it went off, and one tap to fix it. */
-    private fun offPanel() = LinearLayout(this).apply {
+    private fun offPanel(): View {
+        offText = Hud.label(HudTextView(this), sizeSp = 12.5f, color = Hud.AMBER)
+        return trouble(offText, "Turn on", Glyph.POWER) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }.also { offPanel = it }
+    }
+
+    /** Shown while calling "Jarvis" would do nothing, so that nobody calls in vain. */
+    private fun earPanel(): View {
+        earText = Hud.label(HudTextView(this), sizeSp = 14f, color = Hud.AMBER)
+        return trouble(earText, "Let him hear me", Glyph.MIC) { earOn() }.also { earPanel = it }
+    }
+
+    private fun trouble(text: TextView, fix: String, glyph: Glyph, onFix: () -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         background = Hud.PanelDrawable(context)
         setPadding(dp(14), dp(8), dp(10), dp(8))
         visibility = View.GONE
-        offText = Hud.label(HudTextView(context), sizeSp = 12.5f, color = Hud.AMBER)
-        addView(offText, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(HudKit.chip(context, "Turn on", Glyph.POWER, Hud.AMBER) { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(HudKit.chip(context, fix, glyph, Hud.AMBER, onFix), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), dp(4), dp(10), 0) }
-        offPanel = this
     }
+
+    /** Why calling the name does nothing now, or "". */
+    private fun deaf(): String {
+        val name = tuc.settings.wakeName
+        val ear = tuc.jarvis.ear
+        return when {
+            !micAllowed() -> "$name cannot hear you: the microphone is not allowed yet."
+            !tuc.settings.wakeOn -> "$name does not hear you call: listening for the name is off."
+            log.state == ChatLog.State.IDLE && ear != null && !ear.running && ear.lastError.isNotBlank() -> "$name cannot hear you now: ${ear.lastError}"
+            else -> ""
+        }
+    }
+
+    private fun earOn() {
+        if (!micAllowed()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 2)
+            // Refused twice, Android no longer asks: then only its own page helps.
+            if (asked && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+            asked = true
+            return
+        }
+        tuc.settings.wakeOn = true
+        WakeService.start(this)
+        tuc.jarvis.applyWake()
+        tuc.jarvis.freeEar()
+        toast("Say \"${tuc.settings.wakeName}\", wait for the chime, then speak.")
+        refreshPower()
+    }
+    private var asked = false
 
     private fun whyOff(): String {
         val listed = AccessGuard.enabledInSettings(this)
@@ -296,6 +336,9 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             val on = tuc.jarvis.reads(m)
             extra.addView(chip(if (on) "Stop reading" else "Read aloud", if (on) Glyph.STOP else Glyph.SOUND, if (on) Hud.AMBER else Hud.CYAN) { tuc.jarvis.readAloud(m) })
         }
+        if (m.link.isNotBlank()) extra.addView(chip("Open in Google", Glyph.TARGET) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(m.link))) }.onFailure { toast("No browser on this phone.") }
+        })
         m.replay?.let { i ->
             extra.addView(chip("Point again on screen", Glyph.POINT) { TucAccessibilityService.instance?.replay(i) })
         }
@@ -348,9 +391,9 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     /** "Jarvis" on or off, right from the chat. With TUC off in Accessibility the app itself listens. */
     private fun toggleEar() {
         val s = tuc.settings
-        if (s.wakeOn) { s.wakeOn = false; WakeService.stop(this) }
-        else if (!micAllowed()) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 2); return }
-        else { s.wakeOn = true; WakeService.start(this); toast("Say \"${s.wakeName}\", wait for the chime, then speak.") }
+        if (!s.wakeOn || !micAllowed()) { earOn(); return }
+        s.wakeOn = false
+        WakeService.stop(this)
         tuc.jarvis.applyWake()
         refreshPower()
     }
@@ -358,7 +401,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (!micAllowed()) return
-        if (requestCode == 1) mic() else if (requestCode == 2 && !tuc.settings.wakeOn) toggleEar()
+        if (requestCode == 1) mic() else if (requestCode == 2) earOn()
     }
 
     private fun live() {
@@ -393,10 +436,13 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         val via = Privileged.via().label
         val ear = tuc.jarvis.ear
         val hears = ear != null && ear.running && ear.lastError.isBlank()
-        val wake = tuc.settings.wakeOn
+        val wake = tuc.settings.wakeOn && micAllowed()
         earChip.text = if (!wake) "Hear \"${tuc.settings.wakeName}\": off" else if (hears) "Hears \"${tuc.settings.wakeName}\"" else "Not hearing"
         earChip.setTextColor(if (!wake) Hud.TEXT_DIM else if (hears) Hud.CYAN else Hud.AMBER)
         if (wake && !hears && ear != null && log.state == ChatLog.State.IDLE && ear.lastError != log.status) log.setStatus(ear.lastError)
+        val deaf = deaf()
+        earText.text = deaf
+        earPanel.visibility = if (deaf.isBlank()) View.GONE else View.VISIBLE
         offPanel.visibility = if (acc) View.GONE else View.VISIBLE
         val brain = tuc.settings.brain
         val thinks = brain.apiKey.isNotBlank()
@@ -404,7 +450,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             if (tuc.settings.geminiReady) "✓ GEMINI" else if (thinks) "✓ AI" else "✗ SIGN IN",
             if (acc) "✓ ACCESSIBILITY" else "✗ ACCESSIBILITY",
             if (via.isNotBlank()) "✓ ${via.uppercase()}" else "✗ SHIZUKU",
-            if (hears) "🎙 \"${tuc.settings.wakeName.uppercase()}\"" else "○ WAKE",
+            if (hears) "🎙 \"${tuc.settings.wakeName.uppercase()}\"" else "✗ \"${tuc.settings.wakeName.uppercase()}\"",
         ).joinToString("  ·  ") + if (!acc || via.isBlank() || !thinks) "   ▸ fix" else ""
         powerLine.setTextColor(if (acc && via.isNotBlank() && thinks) Hud.TEXT_DIM else Hud.AMBER)
         refreshState()

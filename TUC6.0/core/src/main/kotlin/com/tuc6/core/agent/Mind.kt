@@ -1,5 +1,6 @@
 package com.tuc6.core.agent
 
+import com.tuc6.core.web.LookUp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,10 +20,12 @@ data class Now(
 )
 
 /**
- * Understands an order that the phone's own rules do not know, with one short question to a quick
- * model: no picture, no steps. "Ang dilim ng screen" becomes "brightness up"; "yung isa naman" is
- * understood from what was said before. What comes back is one of a few kinds of wishes, and the
- * orders among them are in TUC's own plain words, so the same rules and the same questions before
+ * Jarvis' one thought: what was said goes to the AI once, with what is going on, and what comes
+ * back is either the answer, in words, or something for the phone to do ([Wish]). So "ang dilim ng
+ * screen" becomes "brightness up", "yung isa naman" is understood from what was said before, and a
+ * question is answered while the words are still being written.
+ *
+ * Orders come back in TUC's own plain words, so the same rules and the same questions before
  * anything risky apply as when the user had said it that way.
  */
 object Mind {
@@ -40,7 +43,15 @@ object Mind {
         data class Talk(val question: String) : Wish()
         /** It is not clear what is wanted: ask this. */
         data class Ask(val question: String) : Wish()
+        /** Find this out on the internet. */
+        data class Find(val what: LookUp) : Wish()
         data object Stop : Wish()
+    }
+
+    /** What came back: something to do, or words. */
+    sealed class Reply {
+        data class Act(val wish: Wish) : Reply()
+        data class Say(val text: String) : Reply()
     }
 
     /** What the phone does by itself, as told to the model. Each line's examples are understood by [QuickCommand] (a test sees to it). */
@@ -55,49 +66,87 @@ object Mind {
         "call Ana", "text Ana: I am on my way", "whatsapp Ana: I am on my way", "play lofi music on youtube", "google weather in Manila", "navigate to SM North", "restart phone", "shutdown",
     )
 
-    /** [mode]: what the words alone suggest. True when a moment of thought is worth it. */
-    fun worthAsking(said: String, mode: Router.Mode, now: Now): Boolean {
-        val words = said.lowercase().split(Regex("[\\s,.!?]+")).filter { it.isNotBlank() }
-        if (words.firstOrNull() in GREETING && words.size <= 4 && Router.wants(said) != Router.Mode.DO) return false
-        return when (mode) {
-            Router.Mode.DO -> true
-            Router.Mode.TEACH, Router.Mode.POINT -> false
-            // A question is answered at once; "ang ingay naman" may want something done.
-            Router.Mode.CHAT -> Router.wants(said) == Router.Mode.DO && words.size <= 40 || words.isNotEmpty() && !said.trim().endsWith("?") && words.first() !in QUESTIONS && words.size <= (if (now.doing.isBlank()) 9 else 16) && words.any { it !in SMALL_TALK }
-        }
-    }
-    private val QUESTIONS = setOf("ano", "anong", "sino", "sinong", "kailan", "bakit", "paano", "pano", "magkano", "ilan", "ilang", "alin", "what", "whats", "what's", "who", "when", "why", "how", "which", "is", "are", "does", "do", "did", "tell", "explain", "ipaliwanag", "write", "isulat", "gumawa", "translate")
-    private val GREETING = setOf("hello", "hi", "kumusta", "kamusta", "musta", "salamat", "thanks", "thank", "good", "magandang", "maraming", "bye")
-    private val SMALL_TALK = setOf("hello", "hi", "hey", "kumusta", "kamusta", "musta", "salamat", "thanks", "thank", "you", "ka", "po", "good", "morning", "evening", "afternoon", "magandang", "umaga", "hapon", "gabi", "araw", "ok", "okay", "galing", "ang", "mo", "nice", "wow", "haha", "jarvis", "maraming", "very", "much", "bye", "na", "sige")
-
-    fun prompt(said: String, now: Now, apps: List<String>, whispered: Boolean = false): String = buildString {
-        append("You are the understanding of TUC (called Jarvis), an assistant that runs the user's Android phone. Decide what the user wants now. You do not do it and you do not answer it: reply with ONE JSON object and nothing else.\n\n")
+    /** Who Jarvis is and the two ways to reply. [language]: what to answer in; [about]: the phone now. */
+    fun system(language: String, apps: List<String>, about: String = "", whispered: Boolean = false): String = buildString {
+        append("You are Jarvis (the app is called TUC6.0), the assistant that runs this person's Android phone. Each time they speak, reply in exactly ONE of two ways.\n\n")
+        append("1. WORDS, when they talk with you or ask something you know: the answer itself, in $language. Correct, clear and friendly; a sentence or two for a simple question, as much as it takes for a hard one. ")
+        append("You do not see their screen here, so never make up what is on it.\n\n")
+        append("2. ONE JSON object and nothing else, when something is to be done, shown, read or looked up. The phone carries it out the moment it arrives:\n")
         append("{\"kind\":\"do\",\"orders\":[\"scroll up\"]}   the phone does this by itself. One or more of these orders, in English, in the order they should happen, written exactly like these: ")
         append(CAN.joinToString("; ")).append(". Keep names, messages and searches in the user's own words.\n")
+        append("{\"kind\":\"look_up\",\"query\":\"...\",\"news\":false}   something to be found out on the internet: they say research, search, look up or hanapin (outside an app), or it is about news, prices, results, people or anything that may have changed lately. ")
+        append("The query is what you would type into Google; news: true for the news.\n")
         append("{\"kind\":\"work\",\"goal\":\"...\"}   something else to be done on the screen, step by step (tap, type, look for something inside an app). The goal says everything needed, also what is only understood from before, and nothing they did not ask for.\n")
         append("{\"kind\":\"show\",\"thing\":\"...\"}   they want to be shown where something is on the screen, not to have it tapped.\n")
         append("{\"kind\":\"see\"}   a question about what is on the screen now.\n")
         append("{\"kind\":\"read\",\"whole\":true}   read the screen aloud; whole: the entire page.\n")
-        append("{\"kind\":\"talk\"}   conversation, or a question that has nothing to do with the screen.\n")
-        append("{\"kind\":\"stop\"}   end what is being done now.\n")
-        append("{\"kind\":\"ask\",\"say\":\"...\"}   only when it is truly unclear: one short question, in the user's language.\n\n")
+        append("{\"kind\":\"stop\"}   end what is being done now.\n\n")
+        append("Words do nothing on the phone; only the JSON does. So never write that you will do, open or search something, and never tell them what to say or type to get it done: give the JSON.\n\n")
         append("How to understand them:\n")
         append("- They speak Tagalog, Taglish or English. pataas, paitaas, taas, akyat = up; pababa, ibaba, baba = down; kaliwa = left; kanan = right; konti = a little; tuloy-tuloy = keep going; tigil, hinto, tama na, wag na = stop. \"Scroll up\" shows what is higher on the page.\n")
-        append("- Their words were written down by ear").append(if (whispered) " from a whisper, where b sounds like p, d like t, g like k, v like f" else "").append(": when a word makes no sense, take the one that sounds like it and fits what is going on.\n")
-        append("- A correction (\"hindi, pataas\", \"no, the other one\", \"mali\") changes the last order: give the corrected order in full. \"Ulit\", \"isa pa\", \"more\" repeat it.\n")
+        append("- Their words were often written down by ear").append(if (whispered) ", this time from a whisper, where b sounds like p, d like t, g like k, v like f" else "").append(": when a word makes no sense, take the one that sounds like it and fits what is going on (\"pesbuk\" is Facebook).\n")
+        append("- A correction (\"hindi, pataas\", \"no, the other one\", \"mali\") changes the last order: give the corrected order in full. \"Ulit\", \"isa pa\", \"more\" repeat it. \"Gawin mo na\", \"sige\" and \"oo\" after you spoke of doing something mean: do it now.\n")
         append("- A complaint is a wish: \"ang dilim\" wants more brightness, \"ang ingay\" less volume, \"ang init ng phone\" the apps closed.\n")
         append("- Prefer do over work whenever its orders are enough. Opening an app and then doing something inside it is work.\n")
-        append("- Never add anything they did not ask for. Being asked where something is, is never a wish to have it opened.\n\n")
-        append("Now").append(if (now.doing.isBlank()) ": TUC is doing nothing." else ": TUC is ${now.doing}.").append('\n')
-        if (now.asked.isNotBlank()) append("TUC is waiting for an answer to: ").append(clip(now.asked, 300)).append(". If this is that answer, give the whole order again with it filled in.\n")
-        if (now.app.isNotBlank()) append("App in front: ").append(now.app).append('\n')
-        if (apps.isNotEmpty()) append("Apps on this phone: ").append(apps.take(MAX_APPS).joinToString(", ") { it.replace(Regex("[\\n\\r,]+"), " ").take(28) }).append('\n')
+        append("- Never add anything they did not ask for. Being asked where something is, is never a wish to have it opened.\n")
+        append("- When it is truly unclear what they want, ask one short question, in words.\n")
+        if (apps.isNotEmpty()) append("\nApps on this phone: ").append(apps.take(MAX_APPS).joinToString(", ") { it.replace(Regex("[\\n\\r,]+"), " ").take(28) }).append('\n')
+        if (about.isNotBlank()) append("\nThis phone now: ").append(about).append('\n')
+    }
+
+    /** What is said now, and what goes before it. */
+    fun turn(said: String, now: Now): String = buildString {
         if (now.turns.isNotEmpty()) {
             append("Said before (oldest first):\n")
-            for ((q, a) in now.turns.takeLast(4)) append("User: ").append(clip(q, 200)).append("\nTUC: ").append(clip(a, 200)).append('\n')
+            for ((q, a) in now.turns.takeLast(6)) append("User: ").append(clip(q, 500)).append("\nYou: ").append(clip(a, 700)).append('\n')
+            append('\n')
         }
-        append("\nThe user says now: ").append(clip(said, 600))
+        append("Now").append(if (now.doing.isBlank()) ": you are doing nothing." else ": you are ${now.doing}.").append('\n')
+        if (now.asked.isNotBlank()) append("You are waiting for an answer to: ").append(clip(now.asked, 300)).append(". If this is that answer, give the whole order again with it filled in, as work.\n")
+        if (now.app.isNotBlank()) append("App in front: ").append(now.app).append('\n')
+        append("\nThe user says now: ").append(clip(said, 2000))
     }
+
+    /** What follows [system] when the words come as a recording: they are written down first, then replied to. [guess]: a first write-up of it. */
+    fun byEar(guess: String) = "\n\nThis time what they say comes as a recording. First write, on a line of its own, HEARD: and then exactly the words they said, in the language they said them (without the name Jarvis, a beep or voices in the background). " +
+        "On the next line comes your reply to those words, in one of the two ways above. When nobody speaks to the phone, write only: HEARD: (nothing)" +
+        if (guess.isBlank()) "" else "\nSomeone who listened badly wrote down: \"${clip(guess, 200)}\". It may be wrong; trust your own ears."
+
+    /** The words in what has arrived so far, for showing while they are being written; null while it is, or may become, something to do. */
+    fun words(soFar: String): String? {
+        val t = soFar.trimStart()
+        if (t.isEmpty() || t[0] == '{' || t[0] == '`' || t[0] == '[') return null
+        return t.substringBefore("{\"").substringBefore("```").trim().ifEmpty { null }
+    }
+
+    /** The whole reply, held against what was [said]; null when it makes no sense. */
+    fun read(reply: String, said: String): Reply? {
+        val t = reply.trim()
+        if (t.isEmpty()) return null
+        if ("\"kind\"" in t) parse(t, said)?.let { return if (it is Wish.Ask) Reply.Say(it.question) else Reply.Act(check(it, said)) }
+        val text = words(t) ?: return null
+        return unkept(said, text)?.let { Reply.Act(check(it, said)) } ?: Reply.Say(text)
+    }
+
+    /**
+     * Words that promise something ("I'll search Google for that") do nothing. When something was
+     * ordered and only a promise came back, this is what has to be done; null when the words are fine.
+     */
+    fun unkept(said: String, reply: String): Wish? {
+        val look = LookUp.of(said)
+        if (look == null && Router.wants(said) != Router.Mode.DO) return null
+        val lines = reply.lines().map { it.trim().trim('"', '`', '*', '\u201c', '\u201d', '.') }.filter { it.isNotEmpty() }
+        val promise = lines.isNotEmpty() && lines.size <= 4 && reply.length < 320 && PROMISE.containsMatchIn(lines[0].lowercase())
+        // The order, written out on a line of its own.
+        val written = lines.lastOrNull()?.takeIf { it.split(' ').size <= 14 && (lines.size > 1 || !it.contains(',')) && Router.inApp(it) == Router.Mode.DO }
+        if (!promise && written == null) return null
+        if (look != null) return Wish.Find(look)
+        return written?.let { w -> QuickCommand.parse(w)?.takeIf { it != QuickCommand.Stop }?.let { Wish.Do(listOf(it), listOf(w)) } } ?: Wish.Work(said)
+    }
+    private val PROMISE = Regex(
+        "^(?:(?:ok(?:ay)?|sige|sure|got it|alright|opo|oo|yes|of course)[,.! ]*(?:po)?[,.! ]*)?(?:i'll|i will|i am going to|i'm going to|let me|i'm (?:open|search|look|turn|do|call)|i am (?:open|search|look|turn|do|call)|just say|just type|say |type |" +
+            "sandali|saglit|hahanapin ko|maghahanap|bubuksan ko|isasara ko|gagawin ko|titingnan ko|tatawagan ko|papatayin ko|magre-?re?search|magri-?ri?search|i-?re-?research|i-?se-?search|isesearch|sasaliksikin|sabihin mo|i-type mo)",
+    )
 
     /** The model's reply, or null when it makes no sense (then the rules on the phone decide). */
     fun parse(reply: String, said: String): Wish? {
@@ -120,6 +169,7 @@ object Mind {
             "see" -> Wish.See(said)
             "read" -> Wish.Read((o["whole"] as? JsonPrimitive)?.booleanOrNull ?: false)
             "talk" -> Wish.Talk(said)
+            "look_up", "lookup", "search" -> LookUp(str("query").ifBlank { LookUp.of(said)?.query.orEmpty() }, (o["news"] as? JsonPrimitive)?.booleanOrNull ?: false).takeIf { it.query.isNotBlank() || it.news }?.let { Wish.Find(it) }
             "stop" -> Wish.Stop
             "ask" -> str("say").takeIf { it.isNotBlank() }?.let { Wish.Ask(it) }
             else -> null

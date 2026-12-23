@@ -17,6 +17,9 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import com.tuc6.app.tuc
+import com.tuc6.core.agent.Mind
+import com.tuc6.core.agent.QuickCommand
+import com.tuc6.core.agent.Router
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Endpointer
 import com.tuc6.core.hear.Finish
@@ -25,6 +28,8 @@ import com.tuc6.core.hear.Sound
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.hear.Wav
 import com.tuc6.core.llm.GeminiModels
+import com.tuc6.core.read.ReadIntent
+import com.tuc6.core.web.LookUp
 
 /**
  * Hearing with Gemini: TUC records the order itself and Gemini writes down what was said, already
@@ -91,36 +96,52 @@ class SmartEars(private val ctx: Context) {
                 Softly.said(tape.soft)
                 val stopped = System.nanoTime()
                 val quiet = tape.quietMs
-                fun heard(said: String, by: String) {
+                fun heard(said: String, by: String, reply: Mind.Reply? = null) {
                     if (!current()) return
                     drop(); fails = 0
                     last = "Your last order${if (how == Sound.How.WHISPER) ", a whisper," else ""} was understood ${"%.1f".format(java.util.Locale.US, (quiet + (System.nanoTime() - stopped) / 1_000_000) / 1000f)} s after your last word ($by)."
                     val order = order(said)
-                    if (order.isBlank()) onNothing(NOTHING) else onText(Hearing.repair(order, names, how))
+                    if (order.isBlank()) { onNothing(NOTHING); return }
+                    val text = Hearing.repair(order, names, how)
+                    if (reply != null) ctx.tuc.jarvis.foresee(text, reply)
+                    onText(text)
                 }
                 var asked = false
-                /** The whole recording to the model that also answers questions. [otherwise]: what to go by when that fails. */
+                /**
+                 * The whole recording to the model that also acts and answers. It hears with all it knows of
+                 * what is going on, and gives its reply to it in the same go. [otherwise]: the words as written
+                 * down so far, a hint for it, and what to go by when that fails.
+                 */
                 fun again(otherwise: String = "") {
                     if (asked || !current()) return
                     asked = true
                     onPartial("understanding you…")
+                    val jarvis = ctx.tuc.jarvis
+                    val now = jarvis.now(); val about = jarvis.about()
                     Thread {
-                        val r = runCatching { ctx.tuc.brain().hear(Wav.of(pcm), names.apps, how, doing) }
+                        val r = runCatching {
+                            if (jarvis.wordsOnly) ctx.tuc.brain().hear(Wav.of(pcm), names.apps, how, doing) to null
+                            else ctx.tuc.brain().replyTo(Wav.of(pcm), otherwise, now, names.apps, about, how)
+                        }
                         main.post {
                             if (!current()) return@post
-                            val said = r.getOrNull().orEmpty()
+                            val said = r.getOrNull()?.first.orEmpty()
                             if (said.isBlank() && otherwise.isNotBlank()) heard(otherwise, "words as they came")
                             else if (r.isFailure) broken("Gemini could not listen just now.")
-                            else heard(said, "the whole recording")
+                            else heard(said, "the sound itself", r.getOrNull()?.second)
                         }
                     }.start()
                 }
                 val w = mine.writer
                 val by = w?.let { GeminiModels.pretty(it.model) }.orEmpty()
-                /** Written down live. A whisper that makes no order is heard once more, by a model that is told it is one. */
+                /**
+                 * Written down live. What the phone can do by itself with those words is done at once. A
+                 * whisper, or words that make no sense, would have to be thought about anyway: then the
+                 * AI gets the sound, not a doubtful write-up of it, and it still is one question.
+                 */
                 fun written(said: String) {
                     if (said.isBlank()) again()
-                    else if (how == Sound.How.WHISPER && Hearing.doubtful(order(said), names)) again(said)
+                    else if (Hearing.doubtful(order(said), names) || how == Sound.How.WHISPER && !clear(Hearing.repair(order(said), names, how))) again(said)
                     else heard(said, by)
                 }
                 if (w == null) again() else {
@@ -132,6 +153,9 @@ class SmartEars(private val ctx: Context) {
             }
         }
     }
+
+    /** Words the phone acts on without the AI. */
+    private fun clear(t: String) = QuickCommand.parse(t) != null || LookUp.of(t) != null || Router.looks(t) || ReadIntent.parse(t) != null
 
     private fun release() { runCatching { audio.abandonAudioFocusRequest(quietPlease) } }
 
@@ -147,7 +171,7 @@ class SmartEars(private val ctx: Context) {
         private const val CHIME_MS = 350
         /** After the name: still speaking by now means the order follows in the same breath. */
         private const val BREATH_MS = 260L
-        private const val TOO_LONG_MS = 10_000L
+        private const val TOO_LONG_MS = 14_000L
         /** Longest wait for the live line's last word. */
         private const val SETTLE_MS = 900L
 

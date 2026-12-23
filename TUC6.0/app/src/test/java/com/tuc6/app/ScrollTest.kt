@@ -48,6 +48,7 @@ class ScrollTest {
 
     @Before fun start() {
         ShadowTextToSpeech.reset()
+        ctx.tuc.settings.language = "English"
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = request.body.readUtf8()
@@ -172,7 +173,7 @@ class ScrollTest {
     /** The agent that never has enough of scrolling, as it happened to the user. */
     @Test fun stopEndsTheAgentToo() {
         brain()
-        ai = { if ("understanding of TUC" in it) """{"kind":"work","goal":"find the red shoes in this list"}""" else """{"action":"scroll","direction":"down","say":"Looking further down"}""" }
+        ai = { if ("You are Jarvis" in it) """{"kind":"work","goal":"find the red shoes in this list"}""" else """{"action":"scroll","direction":"down","say":"Looking further down"}""" }
         list.from(0)
         service.fromApp("hanapin mo sa listahan ang pulang sapatos at pindutin mo")
         waitFor("the agent at work") { turns.size >= 2 }
@@ -186,7 +187,7 @@ class ScrollTest {
 
     @Test fun theAgentDoesNotScrollForEver() {
         brain()
-        ai = { if ("understanding of TUC" in it) """{"kind":"work","goal":"find the red shoes in this list"}""" else """{"action":"scroll","direction":"down","say":"Looking further down"}""" }
+        ai = { if ("You are Jarvis" in it) """{"kind":"work","goal":"find the red shoes in this list"}""" else """{"action":"scroll","direction":"down","say":"Looking further down"}""" }
         list.from(0)
         service.fromApp("hanapin mo sa listahan ang pulang sapatos at pindutin mo")
         waitFor("giving up", 40_000) { replies.any { "did not find it" in it } }

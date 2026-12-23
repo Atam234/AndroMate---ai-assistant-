@@ -12,8 +12,8 @@ android {
         // AccessibilityService.takeScreenshot (API 30) is how TUC sees the screen without MediaProjection prompts.
         minSdk = 30
         targetSdk = 35
-        versionCode = 18
-        versionName = "7.3.0"
+        versionCode = 19
+        versionName = "7.4.0"
         // Phones only: the x86 copies of the native libraries (ML Kit, MediaPipe, Porcupine) were half the APK.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

@@ -13,8 +13,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlin.math.abs
-import kotlin.math.hypot
 
 /**
  * One thing in view during "isa-isahin". [rect] is in the pixels of the frame it was found in;
@@ -170,38 +168,4 @@ object TourIntent {
         "tigil", "itigil", "tama na", "hinto", "huminto", "stop", "tapos na", "ok na" -> Command.STOP
         else -> if (com.tuc6.core.agent.Halt.meant(text)) Command.STOP else null
     }
-}
-
-/**
- * Keeps tour marks on their things as the camera moves. Each item that was matched with a
- * detection follows the nearest detection of the same class; the items with no detection move by
- * the median shift of the ones that did, so the whole set slides together.
- */
-object TourTracker {
-    fun follow(items: List<TourItem>, detections: List<UiElement>): List<TourItem> {
-        if (items.isEmpty() || detections.isEmpty()) return items
-        val used = mutableSetOf<Int>()
-        val shifts = mutableListOf<Pair<Float, Float>>()
-        val moved = items.map { item ->
-            val cls = item.detection ?: return@map null
-            val reach = hypot(item.rect.w, item.rect.h).coerceAtLeast(40f)
-            val best = detections.filter { it.id !in used && it.text.equals(cls, ignoreCase = true) }
-                .minByOrNull { dist(it.bounds, item.rect) }
-                ?.takeIf { dist(it.bounds, item.rect) <= reach }
-                ?: return@map null
-            used += best.id
-            shifts += (best.bounds.center.x - item.rect.center.x) to (best.bounds.center.y - item.rect.center.y)
-            item.copy(rect = best.bounds)
-        }
-        val dx = median(shifts.map { it.first })
-        val dy = median(shifts.map { it.second })
-        return items.mapIndexed { i, item ->
-            moved[i] ?: if (shifts.isEmpty() || (abs(dx) < 1f && abs(dy) < 1f)) item
-            else item.copy(rect = Rect(item.rect.x + dx, item.rect.y + dy, item.rect.w, item.rect.h))
-        }
-    }
-
-    private fun dist(a: Rect, b: Rect) = hypot(a.center.x - b.center.x, a.center.y - b.center.y)
-
-    private fun median(v: List<Float>): Float = if (v.isEmpty()) 0f else v.sorted()[v.size / 2]
 }

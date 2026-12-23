@@ -3,6 +3,7 @@ package com.tuc6.app.chat
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.SystemClock
 import com.tuc6.app.TucApp
 import com.tuc6.app.access.TucAccessibilityService
 import com.tuc6.app.agent.AccessGuard
@@ -39,12 +40,17 @@ import com.tuc6.core.model.Rect
 import com.tuc6.core.read.PageText
 import com.tuc6.core.read.ReadIntent
 import com.tuc6.core.read.Reading
+import com.tuc6.core.web.LookUp
+import com.tuc6.core.web.Web
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -85,11 +91,12 @@ class Jarvis(private val app: TucApp) {
         app.scroller.motion != null -> app.scroller.motion!!.doing()
         agentCancel != null -> "carrying out an order"
         talking -> "reading aloud"
+        thought?.isActive == true -> "working on what was asked"
         else -> ""
     }
 
     /** No more talking, reading or answering. */
-    fun quiet() { talk++; reader.stop(); voice.hush() }
+    fun quiet() { talk++; thought?.cancel(); thought = null; reader.stop(); voice.hush() }
 
     /** The button under an answer: reads all of it, or stops. */
     fun readAloud(m: ChatLog.Msg) {
@@ -204,6 +211,7 @@ class Jarvis(private val app: TucApp) {
     /** Everything typed or said in the chat screen. */
     fun send(text: String, spoken: Boolean = false) {
         val t = text.trim()
+        app.heard(t)
         if (!spoken) Softly.said(false)
         if (t.isEmpty() || Halt.parse(t) == null && readerTook(t)) return
         TucAccessibilityService.instance?.let { it.fromApp(t, spoken); return }
@@ -231,24 +239,118 @@ class Jarvis(private val app: TucApp) {
             reply("To read other apps aloud, TUC must be on in Accessibility. To read something in front of you, open the camera here and tap \"Read\".", spoken)
             return
         }
+        LookUp.of(said)?.let { thought = lookUp(said, it, spoken); return }
         QuickCommand.parse(said, app.scroller.motion ?: lastMotion)?.let { quick(it, said, spoken); return }
         val mode = Router.inApp(said) { onPhone(it) }
-        val now = Now(doing(), turns = log.history(4))
+        if (!app.settings.brainReady || mode == Router.Mode.POINT || mode == Router.Mode.TEACH) { log.add(ChatLog.Who.USER, said); follow(said, spoken, mode); return }
+        thought?.cancel()
+        val now = now()
         log.add(ChatLog.Who.USER, said)
-        if (!app.settings.brainReady || !Mind.worthAsking(said, mode, now)) { follow(said, spoken, mode); return }
-        log.state = ChatLog.State.THINKING
-        scope.launch {
-            val asking = scope.async(Dispatchers.IO) { runCatching { app.brain().understand(said, now, Names.now().apps, if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE) }.getOrNull() }
-            val wish = withTimeoutOrNull(MIND_MS) { asking.await() }
-            log.state = ChatLog.State.IDLE
+        thought = think(said, now, spoken) { wish ->
             when (wish) {
                 is Mind.Wish.Do -> wish.orders.forEach { quick(it, said, spoken, addUser = false) }
                 is Mind.Wish.Work -> follow(wish.goal, spoken, Router.Mode.DO)
                 is Mind.Wish.Show, is Mind.Wish.See, is Mind.Wish.Read -> follow(said, spoken, Router.Mode.POINT)
-                is Mind.Wish.Talk -> follow(said, spoken, Router.Mode.CHAT)
+                is Mind.Wish.Talk -> chat(said, spoken, addUser = false)
+                is Mind.Wish.Find -> thought = lookUp(said, wish.what, spoken, addUser = false)
                 is Mind.Wish.Ask -> reply(wish.question, spoken)
                 Mind.Wish.Stop -> halted("", spoken)
                 null -> follow(said, spoken, mode)
+            }
+        }
+    }
+
+    // ---- thinking: one question to the AI, which acts or answers ---------------------------------------
+
+    private var thought: Job? = null
+    /** What the AI thought of an order while hearing it ([SmartEars]): then it need not be asked again. */
+    private var foreseen: Triple<String, Mind.Reply, Long>? = null
+    fun foresee(said: String, reply: Mind.Reply) { foreseen = Triple(said, reply, SystemClock.elapsedRealtime()) }
+    private fun foreseen(said: String): Mind.Reply? = foreseen?.takeIf { it.first.trim() == said.trim() && SystemClock.elapsedRealtime() - it.third < 5_000 }?.second.also { foreseen = null }
+    /** Only the words of an order are wanted (the camera has its own way of answering). */
+    @Volatile var wordsOnly = false
+
+    /** What is going on, so that few words are enough. */
+    fun now(): Now = TucAccessibilityService.instance?.now() ?: Now(doing(), turns = log.history(6))
+
+    /**
+     * Asks the AI once: words are shown, and spoken, as they are written; anything to be done goes
+     * to [act] (null: the reply made no sense). What the user said is in the chat already.
+     */
+    fun think(said: String, now: Now, spoken: Boolean, act: (Mind.Wish?) -> Unit): Job {
+        val before = log.state
+        val answer = log.add(ChatLog.Who.TUC, "⟳ …")
+        if (before != ChatLog.State.ACTING) log.state = ChatLog.State.THINKING
+        val aloud = if (spoken || app.settings.speak) Sentences() else null
+        var first = true
+        var written = false
+        var wanted = true
+        val mine = ++talk
+        fun speak(soFar: String, done: Boolean) = aloud?.next(soFar, done)?.forEach { if (mine == talk) { voice.say(it, add = !first); first = false } }
+        val ready = foreseen(said)
+        val how = if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE
+        return scope.launch {
+            try {
+                // Not waited for when stopped: the reply may still be on its way, and is then dropped.
+                val r = if (ready != null) Result.success(ready) else scope.async(Dispatchers.IO) {
+                    runCatching {
+                        app.brain().reply(said, now, Names.now().apps, about(), how) { soFar -> scope.launch { if (wanted && log.has(answer)) { written = true; answer.text = soFar; speak(soFar, done = false) } } }
+                    }
+                }.await()
+                wanted = false
+                ensureActive()
+                if (before != ChatLog.State.ACTING) log.state = ChatLog.State.IDLE
+                r.onSuccess {
+                    when (it) {
+                        is Mind.Reply.Say -> { answer.text = it.text; speak(it.text, done = true) }
+                        is Mind.Reply.Act -> { if (!written) log.remove(answer); act(it.wish) }
+                        null -> { if (!written) log.remove(answer); act(null) }
+                    }
+                }.onFailure { answer.text = "⚠ ${LlmErrors.friendly(it, app.settings.brain.model)}" }
+            } catch (e: CancellationException) {
+                wanted = false
+                if (answer.text.startsWith("⟳")) log.remove(answer)
+                throw e
+            }
+        }
+    }
+
+    /**
+     * "Mag-research ka ng balita sa AI": looked up on the web right now, and told in a few points with
+     * where they come from. Without the AI, the headlines themselves. The button opens Google for the rest.
+     */
+    fun lookUp(said: String, what: LookUp, spoken: Boolean, addUser: Boolean = true): Job {
+        if (addUser) log.add(ChatLog.Who.USER, said)
+        var wanted = true
+        val answer = log.add(ChatLog.Who.TUC, "⟳ Searching the web…")
+        log.state = ChatLog.State.THINKING
+        val aloud = if (spoken || app.settings.speak) Sentences() else null
+        var first = true
+        val mine = ++talk
+        fun speak(soFar: String, done: Boolean) = aloud?.next(soFar, done)?.forEach { if (mine == talk) { voice.say(it, add = !first); first = false } }
+        return scope.launch {
+            try {
+                val hits = scope.async(Dispatchers.IO) { Web.find(what, app.web) }.await()
+                ensureActive()
+                if (hits.isEmpty()) {
+                    log.state = ChatLog.State.IDLE
+                    answer.text = "I could not reach the web just now. Check the internet, or open it in Google."
+                    answer.link = Web.googlePage(what)
+                    if (aloud != null) voice.say(answer.text)
+                    return@launch
+                }
+                val r = scope.async(Dispatchers.IO) { runCatching { app.brain().report(said, what, hits) { soFar -> scope.launch { if (wanted && log.has(answer)) { answer.text = soFar; speak(soFar, done = false) } } } } }.await()
+                wanted = false
+                ensureActive()
+                log.state = ChatLog.State.IDLE
+                val text = r.getOrNull().orEmpty()
+                if (text.isNotBlank()) { answer.text = text; speak(text, done = true) }
+                else { answer.text = app.phrase("This is what I found:") + "\n" + Web.list(hits); if (aloud != null) voice.say("This is what I found:") }
+                answer.link = Web.googlePage(what)
+            } catch (e: CancellationException) {
+                wanted = false
+                if (answer.text.startsWith("⟳")) log.remove(answer)
+                throw e
             }
         }
     }
@@ -290,7 +392,7 @@ class Jarvis(private val app: TucApp) {
     }
 
     /** What this phone and TUC can do now, for the chat model. */
-    private fun about(): String {
+    fun about(): String {
         val battery = runCatching { app.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }.getOrNull()
         return listOf(
             "Today is " + SimpleDateFormat("EEEE, MMMM d, yyyy, h:mm a", Locale.US).format(Date()) + ".",
@@ -368,7 +470,7 @@ class Jarvis(private val app: TucApp) {
             val phone = ShellPhone(app, ask = { _, reason -> confirm(reason, cancel) }, progress = { e -> scope.launch { progress(e, cancel) } })
             val r = withContext(Dispatchers.IO) {
                 Thread.sleep(700) // the chat steps aside first: the agent must see the app behind it
-                runCatching { AgentLoop(app.client(), phone, app.settings.language, app.settings.agentMaxSteps).run(goal, earlier) { cancel.get() } }
+                runCatching { AgentLoop(app.client(), phone, app.answerLanguage, app.settings.agentMaxSteps).run(goal, earlier) { cancel.get() } }
                     .getOrElse { AgentResult(false, LlmErrors.friendly(it, app.settings.brain.model), 0) }
             }
             if (agentCancel !== cancel) return@launch // stopped or replaced: already reported
@@ -454,9 +556,8 @@ class Jarvis(private val app: TucApp) {
         /** The name ear reads 100 ms at a time; after this it has let go of the microphone. */
         private const val MIC_FREE_MS = 180L
         /** Hints and notes TUC adds under an answer: for the eye, not the ear. */
-        private val NOT_SAID = Regex("(?m)^(↗ tap to point again.*|\\(Say \"one by one\".*|READING ▸.*)$")
+        private val NOT_SAID = Regex("(?m)^(↗ .*|\\((?:Say|Sabihin ang) \".*|READING ▸.*)$")
         private val NOWHERE = Rect(0f, 0f, 0f, 0f)
-        private const val MIND_MS = 4_500L
         private val SETTING_WORDS = Regex("\\b(wi-?fi|bluetooth|data|hotspot|airplane|display|sound|tunog|battery|baterya|storage|location|notification|settings?|dark mode|nfc|brightness|liwanag|volume|vpn|password|security|wallpaper|font)\\b")
     }
 }

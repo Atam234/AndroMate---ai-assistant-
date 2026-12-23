@@ -27,7 +27,6 @@ import com.tuc6.core.tour.Inventory
 import com.tuc6.core.tour.Tour
 import com.tuc6.core.tour.TourIntent
 import com.tuc6.core.tour.TourItem
-import com.tuc6.core.tour.TourTracker
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -67,6 +66,7 @@ class VisionTest {
         assertTrue("box_2d" in list)
         assertTrue("5000: Object \"cup\" @500,100,700,220" in list, list)
         assertTrue("[y, x]" in Prompts.ground("the gear", CoordSpace.ThousandYX))
+        assertTrue("box_2d" in Prompts.ground("the gear", CoordSpace.ThousandYX, camera = true))
     }
 
     @Test fun geminiGetsRoomToThinkAndSaysWhyWhenEmpty() {
@@ -184,27 +184,43 @@ class VisionTest {
         assertNull(TourIntent.command("nasaan ang tasa"))
     }
 
-    @Test fun tourMarksFollowTheCamera() {
-        val items = listOf(
-            TourItem(Rect(100f, 400f, 120f, 160f), "tasa", detection = "cup"),
-            TourItem(Rect(500f, 600f, 100f, 50f), "kuwaderno", certainty = Certainty.APPROXIMATE),
-        )
-        // The camera moved 30 px left: the cup is found again there, the notebook slides with it.
-        val now = listOf(UiElement(1, "cup", "Object", Rect(70f, 402f, 120f, 160f), UiElement.Kind.OBJECT))
-        val moved = TourTracker.follow(items, now)
-        assertEquals(Rect(70f, 402f, 120f, 160f), moved[0].rect)
-        assertEquals(470f, moved[1].rect.x, 0.01f)
-        assertEquals(602f, moved[1].rect.y, 0.01f)
-    }
-
     @Test fun groundAsksGeminiInItsOwnFormat() {
         var sent = ""
-        val http = HttpTransport { _, _, body -> sent = body; """{"candidates":[{"content":{"parts":[{"text":"[{\"point\": [600, 160], \"label\": \"cup\"}]"}]},"finishReason":"STOP"}]}""" }
-        val m = TucBrain(LlmClient(gemini, http)).ground("the white cup", desk, MarkShape.ARROW)!!
-        assertTrue("[y, x]" in sent)
-        // [600, 160] is y first: (160, 480) in the 1000x800 picture, inside the cup's box, so it snaps onto it.
-        assertEquals(5000, m.elementId)
+        fun brain(reply: String) = TucBrain(LlmClient(gemini, HttpTransport { _, _, body -> sent = body; """{"candidates":[{"content":{"parts":[{"text":"${reply.replace("\"", "\\\"")}"}]},"finishReason":"STOP"}]}""" }))
+        // In the camera it is asked for a box, and the box is the thing: that is what the arrow follows.
+        val m = brain("""[{"box_2d": [500, 100, 700, 220], "label": "bin"}]""").ground("the green bin", desk, MarkShape.ARROW)!!
+        assertTrue("box_2d" in sent)
+        assertEquals(Rect(100f, 400f, 120f, 160f), m.rect) // y first: 100..220 across, 400..560 down in the 1000x800 picture
         assertEquals(Certainty.CONFIRMED, m.certainty)
+        assertNull(brain("[]").ground("the green bin", desk))
+        // On the phone's screen a point is enough: the control under it has its own edges.
+        val screen = Frame(FrameSource.SCREEN, desk.width, desk.height, null, desk.elements)
+        assertEquals(5000, brain("""[{"point": [600, 160], "label": "cup"}]""").ground("the white cup", screen)!!.elementId)
+        assertTrue("[y, x]" in sent)
+    }
+
+    @Test fun theCameraArrowComesBeforeTheSentenceIsFinished() {
+        val parts = listOf("[ARROW:500,1", "00,700,220:berdeng basurahan] Nas", "a tabi ng pader ang berdeng basurahan.")
+        val http = object : HttpTransport {
+            override fun post(url: String, headers: Map<String, String>, body: String) = error("streamed")
+            override fun lines(url: String, headers: Map<String, String>, body: String, onLine: (String) -> Unit) {
+                assertTrue("tight round" in body && "Reply in Tagalog" in body)
+                for (p in parts) onLine("""data: {"candidates":[{"content":{"parts":[{"text":"$p"}]}}]}""")
+            }
+        }
+        val seen = mutableListOf<String>()
+        val a = TucBrain(LlmClient(gemini, http), language = "Tagalog").look("nasaan ang basurahan", desk,
+            onMarks = { seen += "mark ${it.single().label} ${it.single().rect.x.toInt()}" }, onText = { seen += it })
+        assertEquals(listOf("mark berdeng basurahan 100", "Nas", "Nasa tabi ng pader ang berdeng basurahan."), seen)
+        assertEquals("Nasa tabi ng pader ang berdeng basurahan.", a.speech)
+        assertEquals(Rect(100f, 400f, 120f, 160f), a.marks.single().rect)
+    }
+
+    @Test fun whatIsNotThereGetsNoArrow() {
+        val brain = TucBrain(LlmClient(gemini.copy(kind = com.tuc6.core.llm.ProviderKind.OPENAI_COMPATIBLE), HttpTransport { _, _, _ -> """{"choices":[{"message":{"content":"[NONE] Wala akong nakikitang basurahan. Subukan mong lumingon sa kaliwa."}}]}""" }))
+        val a = brain.look("nasaan ang basurahan", desk)
+        assertTrue(brain.notThere(a) && a.marks.isEmpty())
+        assertEquals("Wala akong nakikitang basurahan. Subukan mong lumingon sa kaliwa.", a.speech)
     }
 
     /** The home screen from the user's report: five app icons, the AI names five and tags two. */

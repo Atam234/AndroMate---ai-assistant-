@@ -1,6 +1,8 @@
 package com.tuc6.app
 
 import android.app.Application
+import com.tuc6.core.agent.Spoken
+import com.tuc6.core.agent.Tagalog
 import com.tuc6.core.agent.TucBrain
 import com.tuc6.core.llm.GeminiModels
 import com.tuc6.core.llm.LlmClient
@@ -37,6 +39,9 @@ class TucApp : Application() {
         settings.lastCrash = "${java.text.SimpleDateFormat("MMM d HH:mm", java.util.Locale.US).format(java.util.Date())}: ${e.javaClass.simpleName}: ${e.message?.take(160)}$where"
     }
 
+    /** Pages of the web, for looking things up. */
+    var web: com.tuc6.core.web.Fetch = com.tuc6.core.web.UrlFetch()
+
     private val http = UrlConnectionTransport()
     /** Which Gemini models are used up or busy, remembered from one question to the next. */
     private val pool = ModelPool()
@@ -53,9 +58,30 @@ class TucApp : Application() {
         return LlmClient(b.copy(model = line.first()), http, backups = line.drop(1), pool = pool)
     }
 
+    // ---- the language you speak -----------------------------------------------------------------------
+
+    /** You speak Tagalog (or Taglish): so does Jarvis. Goes by your last words; before any, by the language chosen for listening. */
+    val tagalog: Boolean get() = when {
+        settings.languageAuto -> settings.spokeTagalog ?: settings.voiceLanguage.startsWith("fil")
+        else -> Spoken.wantsFilipino(settings.language)
+    }
+
+    /** Something you said or typed. "Open YouTube" and the like change nothing. */
+    fun heard(words: String) { Spoken.speaks(words)?.let { settings.spokeTagalog = it } }
+
+    /** The language the AI is told to answer in. */
+    val answerLanguage: String get() = when {
+        !settings.languageAuto -> settings.language
+        tagalog -> "natural everyday Tagalog as spoken in Manila (common English words mixed in are fine), because that is what the user speaks"
+        else -> "English"
+    }
+
+    /** One of TUC's own fixed sentences, in the language you speak. */
+    fun phrase(english: String): String = if (tagalog) Tagalog.of(english) else english
+
     /** A brain built from the current settings (cheap: connections are shared). */
     fun brain(): TucBrain =
-        TucBrain(client(), settings.grounder?.let { LlmClient(it, http) }, language = settings.language, talker = client(chat = true))
+        TucBrain(client(), settings.grounder?.let { LlmClient(it, http) }, language = answerLanguage, talker = client(chat = true))
 }
 
 val android.content.Context.tuc: TucApp get() = applicationContext as TucApp

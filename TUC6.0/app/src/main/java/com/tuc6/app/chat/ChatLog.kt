@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
+import com.tuc6.app.tuc
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
@@ -22,7 +23,11 @@ class ChatLog(private val ctx: Context) {
     enum class State { IDLE, LISTENING, THINKING, ACTING, LIVE }
 
     inner class Msg internal constructor(val id: Long, val who: Who, text: String, val time: Long) {
-        var text: String = text
+        /** TUC's own sentences appear in the language you speak ([TucApp.phrase]); the AI's already are. */
+        var text: String = if (who == Who.TUC) ctx.tuc.phrase(text) else text
+            set(v) { field = if (who == Who.TUC) ctx.tuc.phrase(v) else v; changed(this) }
+        /** A page with more about it, opened by a button under the message. */
+        var link: String = ""
             set(v) { field = v; changed(this) }
         /** Tapping the message points at its marks again (an index into the service's answers). */
         var replay: Int? = null
@@ -53,7 +58,12 @@ class ChatLog(private val ctx: Context) {
     val messages: List<Msg> get() = synchronized(list) { list.toList() }
 
     var state = State.IDLE
-        set(v) { if (field != v) { field = v; heard = ""; level = 0f; whisper = false; tellState() } }
+        set(v) {
+            if (field == v) return
+            // "LISTENING" must not stay up when nobody listens any more.
+            if (field == State.LISTENING && "LISTENING" in status) status = ""
+            field = v; heard = ""; level = 0f; whisper = false; tellState()
+        }
     /** The words heard so far, while listening. */
     var heard = ""
         set(v) { if (field != v) { field = v; tellState() } }
@@ -79,6 +89,11 @@ class ChatLog(private val ctx: Context) {
         tell(m)
         return m
     }
+
+    fun has(m: Msg) = synchronized(list) { m in list }
+
+    /** Takes [m] out again (it turned out that there was nothing to say). */
+    fun remove(m: Msg) { synchronized(list) { list.remove(m) }; tell(null) }
 
     fun setReplay(m: Msg, index: Int) { m.replay = index; tell(m) }
 
@@ -161,7 +176,7 @@ class ChatLog(private val ctx: Context) {
 
     private fun save() {
         val arr = JSONArray()
-        for (m in messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("w", m.who.name).put("t", m.text).put("at", m.time))
+        for (m in messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("w", m.who.name).put("t", m.text).put("at", m.time).put("l", m.link))
         Thread { runCatching { file.writeText(arr.toString()) } }.start()
     }
 
@@ -170,7 +185,7 @@ class ChatLog(private val ctx: Context) {
         synchronized(list) {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at"))
+                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at")).also { it.link = o.optString("l") }
             }
         }
     }

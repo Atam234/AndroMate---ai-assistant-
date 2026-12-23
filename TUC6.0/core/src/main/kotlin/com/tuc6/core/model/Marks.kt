@@ -40,7 +40,7 @@ data class RawMark(
 
 /** How sure TUC is that a mark lands on the thing. */
 enum class Certainty {
-    /** Snapped onto an accessibility node, an OCR word or a detected object. */
+    /** Snapped onto an accessibility node, an OCR word or a detected object, or boxed by the model in the camera view. */
     CONFIRMED,
     /** Only the model's own coordinates: drawn wider and lighter, "about here". */
     APPROXIMATE,

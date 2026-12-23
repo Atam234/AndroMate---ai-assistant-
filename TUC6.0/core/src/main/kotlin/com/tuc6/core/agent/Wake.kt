@@ -111,6 +111,13 @@ object Router {
     /** Words that are orders at the start of one, but mean little in the middle of a chat. */
     private val LOOSE = setOf("on", "off", "do", "go", "like", "back", "home", "text", "message", "picture", "set", "share", "alarm")
 
+    /** It can only be about what is on the screen: asked where, asked to be shown, or "ano ito?". Other questions the AI answers without looking. */
+    fun looks(text: String): Boolean {
+        val t = text.trim().lowercase()
+        val head = t.split(Regex("[\\s,?!.]+")).filter { it.isNotBlank() }.take(4)
+        return head.any { it in POINT_ONLY || stem(it) in POINT_ONLY || it in WHERE } || DEICTIC.containsMatchIn(t)
+    }
+
     fun route(text: String): Mode {
         val t = text.trim().lowercase()
         val words = t.split(Regex("[\\s,]+")).filter { it.isNotBlank() }.take(6)

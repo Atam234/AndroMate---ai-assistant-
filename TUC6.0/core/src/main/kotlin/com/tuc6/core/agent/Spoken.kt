@@ -10,6 +10,8 @@ object Spoken {
         "ano", "sino", "saan", "nasaan", "kailan", "bakit", "paano", "alin", "ilan", "gusto", "kailangan", "pwede", "puwede", "dapat", "ngayon",
         "bukas", "kanina", "mamaya", "salamat", "kumusta", "kamusta", "magandang", "maganda", "sige", "tapos", "isang", "bawat", "lahat", "ibang",
         "pindutin", "buksan", "tingnan", "sabihin", "hanapin", "maaari", "mas", "napaka", "ayan", "heto", "narito", "walang", "anuman",
+        "ituro", "ipakita", "isara", "patayin", "buhayin", "lakasan", "hinaan", "basahin", "tawagan", "itigil", "tigil", "hinto", "ulit", "ulitin", "susunod", "balik", "ibalik",
+        "pataas", "paitaas", "pababa", "paibaba", "pakaliwa", "pakanan", "magkano", "balita", "balitang", "ilaw", "liwanag", "tulungan", "gawin", "bilisan", "bagalan", "tuloy", "ituloy",
     )
     private val ENGLISH = setOf(
         "the", "is", "are", "was", "were", "to", "and", "of", "you", "your", "i", "it", "its", "in", "on", "for", "with", "can", "could", "that", "this",
@@ -19,17 +21,34 @@ object Spoken {
     /** Verb forms that only Filipino has ("nagawa" is not one of the words above, "nagbukas" shows itself). */
     private val VERB = Regex("(?:nag|naka|maka|ipag|pinag|magpa|pagka|kaka|nakaka)\\p{L}{3,}")
     private val WORD = Regex("[\\p{L}'’]+")
+    /** "i-on", "mag-scroll", "paki-open": a Filipino verb, whatever comes after the hyphen. */
+    private val HYPHEN = Regex("\\b(?:i|ipa|ma|mag|maki|na|nag|naka|pa|pag|paki|ni|pina|ika)-\\p{L}+")
     private val SIGN = Regex("(?![°©®])[\\p{So}\\uFE0F\\u200D]")
 
     /** True: read it with a Filipino voice (Taglish too); false: English; null: nothing in it tells. */
     fun filipino(text: String): Boolean? {
         var fil = 0
         var eng = 0
-        for (m in WORD.findAll(text.lowercase())) {
+        val low = text.lowercase()
+        fil += HYPHEN.findAll(low).count()
+        for (m in WORD.findAll(HYPHEN.replace(low, " "))) {
             val w = m.value
             if (w in FILIPINO || VERB.matches(w)) fil++ else if (w in ENGLISH) eng++
         }
         return if (fil == eng) null else fil > eng
+    }
+
+    /**
+     * What the person who said [text] speaks, to be answered in: true Filipino, false English, null when
+     * it does not tell. "Open YouTube", "scroll up" and "stop" do not: Filipinos say them too, so only a
+     * whole English sentence counts as English.
+     */
+    fun speaks(text: String): Boolean? {
+        val low = text.lowercase()
+        val words = WORD.findAll(HYPHEN.replace(low, " ")).map { it.value }.toList()
+        val fil = HYPHEN.findAll(low).count() + words.count { it in FILIPINO || VERB.matches(it) }
+        val eng = words.count { it in ENGLISH }
+        return when { fil > 0 && fil * 2 >= eng -> true; fil == 0 && words.size >= 5 && eng >= 3 -> false; else -> null }
     }
 
     /** An everyday word of either language, so not a name spelled by ear. */

@@ -49,6 +49,7 @@ class FastAndHearingTest {
     private lateinit var server: MockWebServer
 
     @Before fun start() {
+        app.settings.language = "English"
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {

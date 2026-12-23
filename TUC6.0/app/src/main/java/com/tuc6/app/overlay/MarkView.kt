@@ -39,6 +39,15 @@ class MarkView(context: Context) : View(context) {
         companion object { val IDENTITY = Mapping(1f, 0f, 0f) }
     }
 
+    /** Whether a thing can be seen now. In the camera view things go out of the picture and come back. */
+    enum class Sight {
+        SEEN,
+        /** Outside the picture: an arrow at the edge shows which way to turn. */
+        AWAY,
+        /** Not recognised just now: nothing is drawn, rather than an arrow on something else. */
+        LOST,
+    }
+
     var lifetimeMs = 12_000L
     private var marks: List<PlacedMark> = emptyList()
     private var mapping = Mapping.IDENTITY
@@ -63,6 +72,15 @@ class MarkView(context: Context) : View(context) {
     }
     private val clearer = Runnable { clear() }
     private val calm: Boolean get() = marks.isNotEmpty() && tapped < 0 && System.currentTimeMillis() - shownAt > CALM_AFTER_MS
+
+    /** For each of [marks]; empty: all of them can be seen. */
+    private var sights: List<Sight> = emptyList()
+    private fun sight(i: Int) = sights.getOrNull(i) ?: Sight.SEEN
+    /** The marks that are drawn, and the number each has among all. */
+    private var drawn: List<PlacedMark> = emptyList()
+    private var numbers: List<Int> = emptyList()
+    /** The part of the view no panel covers, for names and edge arrows (null: all of it). */
+    var free: Rect? = null
 
     /** The marks are kept but not drawn: what they point at is not on the screen just now. */
     var hidden = false
@@ -127,7 +145,7 @@ class MarkView(context: Context) : View(context) {
      */
     fun showTour(items: List<PlacedMark>, focus: Int, map: Mapping) {
         val again = focus != tourFocus || marks.isEmpty()
-        marks = items; mapping = map; tourFocus = focus
+        marks = items; mapping = map; tourFocus = focus; if (sights.size != items.size) sights = emptyList()
         page = null; hidden = false; tell()
         removeCallbacks(clearer)
         if (items.isEmpty()) { clear(); return }
@@ -138,7 +156,14 @@ class MarkView(context: Context) : View(context) {
     }
 
     /** Move existing marks (camera tracking, or following a scrolled screen) without replaying the lock-on. */
-    fun update(newMarks: List<PlacedMark>, map: Mapping) { marks = newMarks; mapping = map; invalidate() }
+    fun update(newMarks: List<PlacedMark>, map: Mapping, sight: List<Sight> = emptyList()) {
+        // In view again after none was: it locks on anew.
+        if (tourFocus < 0 && tapped < 0 && marks.isNotEmpty() && marks.indices.none { sight(it) == Sight.SEEN } && (sight.isEmpty() || Sight.SEEN in sight)) relock()
+        marks = newMarks; mapping = map; sights = sight; invalidate()
+    }
+
+    /** Plays the lock-on again without giving the marks a new life span. */
+    private fun relock() { val lived = System.currentTimeMillis() - shownAt; lifetimeMs = max(1_000L, lifetimeMs - lived); shownAt = System.currentTimeMillis(); now = shownAt }
 
     /** The marks now on screen, in frame pixels (for following them). */
     val current: List<PlacedMark> get() = marks
@@ -147,7 +172,7 @@ class MarkView(context: Context) : View(context) {
     val touring: Boolean get() = tourFocus >= 0
 
     fun clear() {
-        marks = emptyList(); scanRects = emptyList(); page = null; tapped = -1; tourFocus = -1; hidden = false
+        marks = emptyList(); sights = emptyList(); scanRects = emptyList(); page = null; tapped = -1; tourFocus = -1; hidden = false
         ticker.cancel(); removeCallbacks(clearer); invalidate(); tell()
     }
 
@@ -205,10 +230,14 @@ class MarkView(context: Context) : View(context) {
         page?.let { drawReading(canvas, mapping.rect(it)); return }
         if (marks.isEmpty()) { if (scanRects.isNotEmpty()) drawScan(canvas); return }
         if (hidden) return
-        val screen = Rect(0f, 0f, width.toFloat(), height.toFloat())
+        val screen = free ?: Rect(0f, 0f, width.toFloat(), height.toFloat())
         if (tourFocus >= 0) { drawTour(canvas, screen); return }
-        val targets = marks.map { mapping.rect(it.rect) }
-        if (tapped >= 0) { drawTapped(canvas, targets); return }
+        if (tapped >= 0) { drawTapped(canvas, marks.map { mapping.rect(it.rect) }); return }
+        marks.forEachIndexed { i, m -> if (sight(i) == Sight.AWAY) edgeArrow(canvas, mapping.rect(m.rect), m.label, screen) }
+        numbers = marks.indices.filter { sight(it) == Sight.SEEN }
+        drawn = numbers.map { marks[it] }
+        if (drawn.isEmpty()) return
+        val targets = drawn.map { mapping.rect(it.rect) }
         spotlight(canvas, targets)
         drawSweep(canvas)
         targets.forEach { converge(canvas, it, screen) }
@@ -217,19 +246,19 @@ class MarkView(context: Context) : View(context) {
         if (crowded(targets)) { drawMany(canvas, targets, screen); return }
         // Every target is kept clear of every name panel, and each panel of the ones placed before it.
         val signs = mutableListOf<Rect>()
-        marks.forEachIndexed { i, m ->
+        drawn.forEachIndexed { i, m ->
             val r = targets[i]
             val avoid = targets.filterIndexed { j, _ -> j != i } + signs
             val approx = m.certainty == Certainty.APPROXIMATE
             val color = when (m.shape) { MarkShape.WRONG -> Hud.AMBER; else -> Hud.CYAN }
-            val tag = "TGT·%02d ▸ %s".format(i + 1, if (approx) "≈ APPROX" else "LOCKED")
+            val tag = "TGT·%02d ▸ %s".format(numbers[i] + 1, if (approx) "≈ APPROX" else "LOCKED")
             val sign: Rect? = when (m.shape) {
                 MarkShape.ARROW -> { reticle(canvas, r, color, approx); callout(canvas, r, tag, m.label, color, screen, avoid) }
                 MarkShape.CIRCLE -> { reticle(canvas, r, color, approx); if (m.label.isNotBlank()) callout(canvas, r, tag, m.label, color, screen, avoid) else null }
                 MarkShape.BOX -> { brackets(canvas, r, color, approx, frame = true); if (m.label.isNotBlank()) callout(canvas, r, tag, m.label, color, screen, avoid) else null }
                 MarkShape.UNDERLINE -> { underline(canvas, r, color); null }
                 MarkShape.LINK -> { m.to?.let { link(canvas, r, mapping.rect(it)) }; null }
-                MarkShape.WRONG -> { reticle(canvas, r, Hud.AMBER, approx); callout(canvas, r, "TGT·%02d ▸ CHECK".format(i + 1), m.note.ifBlank { m.label }.let { "✕ $it" }, Hud.AMBER, screen, avoid) }
+                MarkShape.WRONG -> { reticle(canvas, r, Hud.AMBER, approx); callout(canvas, r, "TGT·%02d ▸ CHECK".format(numbers[i] + 1), m.note.ifBlank { m.label }.let { "✕ $it" }, Hud.AMBER, screen, avoid) }
                 MarkShape.RIGHT -> { tick(canvas, r); null }
             }
             sign?.let { signs += it }
@@ -238,7 +267,7 @@ class MarkView(context: Context) : View(context) {
 
     /** Five or more marks, or any two so close that their rings and panels would overlap. */
     private fun crowded(targets: List<Rect>): Boolean {
-        val pointy = marks.count { it.shape == MarkShape.ARROW || it.shape == MarkShape.CIRCLE || it.shape == MarkShape.BOX }
+        val pointy = drawn.count { it.shape == MarkShape.ARROW || it.shape == MarkShape.CIRCLE || it.shape == MarkShape.BOX }
         if (pointy >= 5) return true
         // What each mark covers on the screen: its ring, or for a big target its bracket frame.
         val feet = targets.map { r ->
@@ -252,7 +281,7 @@ class MarkView(context: Context) : View(context) {
     /** Every target with brackets, a numbered disc and, where it fits, a small name tag under (or over) it. */
     private fun drawMany(canvas: Canvas, targets: List<Rect>, screen: Rect) {
         val tags = mutableListOf<Rect>()
-        marks.forEachIndexed { i, m ->
+        drawn.forEachIndexed { i, m ->
             val r = targets[i]
             val approx = m.certainty == Certainty.APPROXIMATE
             when (m.shape) {
@@ -262,9 +291,9 @@ class MarkView(context: Context) : View(context) {
                 else -> brackets(canvas, r, if (m.shape == MarkShape.WRONG) Hud.AMBER else Hud.CYAN, approx, frame = false)
             }
         }
-        marks.forEachIndexed { i, m ->
+        drawn.forEachIndexed { i, m ->
             val r = targets[i]
-            chip(canvas, r, i + 1, m.certainty == Certainty.APPROXIMATE, current = true, corners = false)
+            chip(canvas, r, numbers[i] + 1, m.certainty == Certainty.APPROXIMATE, current = true, corners = false)
             if (m.label.isNotBlank()) nameTag(canvas, r, m.label, targets.filterIndexed { j, _ -> j != i } + tags, screen)?.let { tags += it }
         }
     }
@@ -294,9 +323,10 @@ class MarkView(context: Context) : View(context) {
     /** The others as numbered tags first, then the current one on top with its reticle and name. */
     private fun drawTour(canvas: Canvas, screen: Rect) {
         if (tourFocus == 0) drawSweep(canvas)
-        marks.forEachIndexed { i, m -> if (i != tourFocus) chip(canvas, mapping.rect(m.rect), i + 1, m.certainty == Certainty.APPROXIMATE) }
+        marks.forEachIndexed { i, m -> if (i != tourFocus && sight(i) == Sight.SEEN) chip(canvas, mapping.rect(m.rect), i + 1, m.certainty == Certainty.APPROXIMATE) }
         val m = marks.getOrNull(tourFocus) ?: return
         val r = mapping.rect(m.rect)
+        when (sight(tourFocus)) { Sight.SEEN -> {} Sight.AWAY -> { edgeArrow(canvas, r, m.label, screen); return } Sight.LOST -> return }
         val approx = m.certainty == Certainty.APPROXIMATE
         val tag = "OBJ·%02d/%02d ▸ %s".format(tourFocus + 1, marks.size, if (approx) "≈ APPROX" else "LOCKED")
         reticle(canvas, r, Hud.CYAN, approx)
@@ -329,6 +359,37 @@ class MarkView(context: Context) : View(context) {
         head.textAlign = Paint.Align.CENTER
         canvas.drawText("$n", cx, cy + head.textSize * 0.36f, head)
         head.textAlign = Paint.Align.LEFT
+    }
+
+    /** It is outside the picture: a beating arrow at the edge, on the side it is on, with its name. */
+    private fun edgeArrow(canvas: Canvas, r: Rect, label: String, screen: Rect) {
+        val mid = screen.center
+        val dir = (r.center - mid).normalized
+        if (dir.length == 0f) return
+        val box = screen.inset(34f * d)
+        val k = min(if (dir.x != 0f) box.w / 2 / abs(dir.x) else Float.MAX_VALUE, if (dir.y != 0f) box.h / 2 / abs(dir.y) else Float.MAX_VALUE)
+        val beat = sin(now / 180f) * 4f * d
+        val tip = mid + dir * (k + beat)
+        val side = dir.perpendicular
+        glow.pathEffect = null; setGlow(Hud.AMBER, 245, 9f)
+        for (n in 0..2) { // three chevrons, one behind the other
+            val at = tip - dir * (n * 11f * d); val w = (15f - n * 3f) * d
+            glow.strokeWidth = (3.4f - n * 0.8f) * d; glow.alpha = ((245 - n * 70) * fade).toInt()
+            val a = at - dir * w + side * w; val b = at - dir * w - side * w
+            canvas.drawPath(Path().apply { moveTo(a.x, a.y); lineTo(at.x, at.y); lineTo(b.x, b.y) }, glow)
+        }
+        small.textSize = 13f * d
+        val text = if (label.length > 24) label.take(23) + "…" else label
+        if (text.isBlank()) return
+        val tw = small.measureText(text) + 18f * d; val th = 24f * d
+        val c = tip - dir * (46f * d + abs(dir.x) * tw / 2)
+        val x = (c.x - tw / 2).coerceIn(screen.x + 6f * d, max(screen.x + 6f * d, screen.right - tw - 6f * d)); val y = (c.y - th / 2).coerceIn(screen.y + 4f * d, max(screen.y + 4f * d, screen.bottom - th - 4f * d))
+        fill.shader = null; fill.color = Hud.GLASS_DEEP; fill.alpha = (225 * fade).toInt()
+        canvas.drawRoundRect(RectF(x, y, x + tw, y + th), 6f * d, 6f * d, fill)
+        glow.strokeWidth = 1.3f * d; setGlow(Hud.AMBER, 210, 4f)
+        canvas.drawRoundRect(RectF(x, y, x + tw, y + th), 6f * d, 6f * d, glow)
+        small.color = Hud.TEXT; small.alpha = (255 * fade).toInt()
+        canvas.drawText(text, x + 9f * d, y + th / 2 + small.textSize * 0.35f, small)
     }
 
     // ---- pieces -------------------------------------------------------------------------------------

@@ -66,7 +66,7 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
     fun bar() { if (!svc.busy) svc.agentBar.live(head, words) }
 
     override val tools: List<LiveTool> = LiveTools.screen()
-    override fun system(apps: List<String>) = LiveTools.system(canDo = true, svc.tuc.settings.language, apps, name)
+    override fun system(apps: List<String>) = LiveTools.system(canDo = true, svc.tuc.answerLanguage, apps, name)
 
     override suspend fun look(): LiveTalk.Picture? {
         if (chat.isOpen || svc.busy) return null // the chat is no screen to talk about, and an order needs the screen for itself
@@ -128,6 +128,7 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
     override fun heard(text: String, first: Boolean) {
+        svc.tuc.heard(text)
         val m = heardMsg.takeUnless { first } ?: chat.add(ChatLog.Who.USER, "").also { heardMsg = it; points.clear() }
         m.text = text
         words = "YOU ▸ ${text.takeLast(140)}"; bar()

@@ -10,6 +10,7 @@ import com.tuc6.core.llm.VisionRequest
 import com.tuc6.core.llm.Wire
 import com.tuc6.core.model.Certainty
 import com.tuc6.core.model.Frame
+import com.tuc6.core.model.FrameSource
 import com.tuc6.core.model.MarkShape
 import com.tuc6.core.model.MarkTarget
 import com.tuc6.core.model.PlacedMark
@@ -22,6 +23,9 @@ import com.tuc6.core.snap.PhraseFinder
 import com.tuc6.core.snap.Snapper
 import com.tuc6.core.tour.Inventory
 import com.tuc6.core.tour.TourItem
+import com.tuc6.core.web.Hit
+import com.tuc6.core.web.LookUp
+import com.tuc6.core.web.Web
 
 /** What TUC says and where it points. */
 data class Answer(val speech: String, val marks: List<PlacedMark>, val raw: String = "", val quick: Boolean = false)
@@ -81,9 +85,31 @@ class TucBrain(
     fun hear(wav: ByteArray, apps: List<String>, how: Sound.How = Sound.How.VOICE, doing: String = ""): String =
         said(ears.ask(VisionRequest("", Prompts.hear(apps, how, doing), null, 0, 0, Thinking.MINIMAL, wav))).replace(Regex("\\s+"), " ")
 
-    /** What [said] wants, given what is going on ([Mind]); null when the model's reply makes no sense. */
-    fun understand(said: String, now: Now, apps: List<String>, how: Sound.How = Sound.How.VOICE): Mind.Wish? =
-        Mind.parse(talker.ask(VisionRequest("", Mind.prompt(said, now, apps, how == Sound.How.WHISPER), null, 0, 0, Thinking.MINIMAL)), said)?.let { Mind.check(it, said) }
+    /**
+     * One thought ([Mind]): what [said] is answered with, or what has to be done; null when the reply
+     * makes no sense. [onText] gets the words so far while an answer is being written.
+     */
+    fun reply(said: String, now: Now, apps: List<String>, about: String = "", how: Sound.How = Sound.How.VOICE, onText: (String) -> Unit = {}): Mind.Reply? {
+        val req = VisionRequest(Mind.system(language, apps, about, how == Sound.How.WHISPER), Mind.turn(said, now), null, 0, 0, thinking(said))
+        // A hard question goes to the better model, which may think for a moment; it still writes as it goes.
+        return Mind.read((if (Depth.hard(said)) brain else talker).stream(req) { soFar -> Mind.words(soFar)?.let(onText) }, said)
+    }
+
+    /** The same from the sound itself, which says more than words written down in haste: what was heard, and the reply to it. */
+    fun replyTo(wav: ByteArray, guess: String, now: Now, apps: List<String>, about: String = "", how: Sound.How = Sound.How.VOICE): Pair<String, Mind.Reply?> {
+        val req = VisionRequest(Mind.system(language, apps, about, how == Sound.How.WHISPER) + Mind.byEar(guess), Mind.turn("(in the recording)", now), null, 0, 0, Thinking.MINIMAL, wav)
+        // A whisper is hard to hear: the better model listens.
+        val all = (if (how == Sound.How.WHISPER) brain else ears).ask(req).trim()
+        // Without that line it either only wrote down the words, or only replied (to what [guess] says, then).
+        val line = all.lineSequence().firstOrNull { it.trim().startsWith("HEARD:", ignoreCase = true) }
+            ?: return if (guess.isNotBlank()) guess to Mind.read(all, guess) else said(all).takeIf { '{' !in it && '\n' !in it }.orEmpty() to null
+        val heard = said(line.substringAfter(':')).replace(Regex("\\s+"), " ")
+        return heard to if (heard.isBlank()) null else Mind.read(all.substringAfter(line), heard)
+    }
+
+    /** The answer to [asked] out of what the web had ([Web.find]). */
+    fun report(asked: String, l: LookUp, hits: List<Hit>, onText: (String) -> Unit = {}): String =
+        talker.stream(VisionRequest(Web.system(language), Web.results(asked, l, hits), null, 0, 0, Thinking.MINIMAL)) { onText(it.trim()) }.trim()
 
     /** All the text in the picture, for reading aloud; "" when there is none. */
     fun copyText(frame: Frame): String =
@@ -131,6 +157,34 @@ class TucBrain(
     }
 
     /**
+     * A question about the camera's picture. The answer is used as it is being written: [onMarks]
+     * gets the marks as soon as the model has placed them, [onText] the words so far (both on a
+     * background thread). [words]: what the phone itself read in the picture, asked for only when
+     * the model names a thing by the words on it.
+     */
+    fun look(
+        question: String, frame: Frame, history: List<Pair<String, String>> = emptyList(), words: () -> List<UiElement> = { emptyList() },
+        onMarks: (List<PlacedMark>) -> Unit = {}, onText: (String) -> Unit = {},
+    ): Answer {
+        val space = Wire.coordSpace(brain.config, frame.width, frame.height)
+        val many = Mentions.wantsMany(question)
+        val limit = if (many) Mentions.MAX_MANY else maxMarks
+        val read by lazy { Frame(frame.source, frame.width, frame.height, null, words()) }
+        fun marks(reply: String) = dedupe(GroundingParser.parse(reply, space).take(limit).mapNotNull { m -> snapper.place(m, if (m.target is MarkTarget.Place) frame else read) })
+        var shown = 0
+        val req = VisionRequest(Prompts.camera(space, language, many), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, thinking(question))
+        val reply = brain.stream(req) { soFar ->
+            val whole = soFar.replace(OPEN_TAG, "")
+            if (whole.count { it == ']' } > shown) { shown = whole.count { it == ']' }; marks(whole).takeIf { it.isNotEmpty() }?.let(onMarks) }
+            GroundingParser.speakable(whole).replace(Prompts.NOT_HERE, "").trim().takeIf { it.isNotEmpty() }?.let(onText)
+        }
+        return Answer(GroundingParser.speakable(reply).replace(Prompts.NOT_HERE, "").trim(), marks(reply), reply)
+    }
+
+    /** The AI looked and said it is not there. */
+    fun notThere(a: Answer) = a.marks.isEmpty() && Prompts.NOT_HERE in a.raw
+
+    /**
      * The AI's answer, unless the quick arrow is surer: when the AI marked nothing, or only guessed
      * places ("about here") while the quick pointer landed on the very control or words asked for,
      * the quick marks stay. [quick] must already be in the same pixels as [a].
@@ -170,7 +224,7 @@ class TucBrain(
     fun ground(description: String, frame: Frame, shape: MarkShape = MarkShape.ARROW): PlacedMark? {
         val client = grounder ?: brain
         val space = Wire.coordSpace(client.config, frame.width, frame.height)
-        val prompt = Prompts.ground(description, space)
+        val prompt = Prompts.ground(description, space, camera = frame.source == FrameSource.CAMERA)
         val reply = runCatching { client.ask(VisionRequest("", prompt, frame.jpeg, frame.width, frame.height, Thinking.MINIMAL)) }.getOrNull() ?: return null
         val rect = GroundingParser.parsePoint(reply, space) ?: return null
         return snapper.place(RawMark(shape, MarkTarget.Place(rect, description), description), frame)
@@ -195,6 +249,8 @@ class TucBrain(
     }
 
     companion object {
+        /** A tag that is still being written. */
+        private val OPEN_TAG = Regex("""\[[^\]]*$""")
         private val CLOSER = setOf(
             "look closer", "look again", "not it", "not that", "that is not it", "wrong one", "that is wrong",
             "hindi yan", "hindi iyan", "hindi yun", "mali", "mali yan", "tingnan mo ulit", "tingnan mong mabuti",

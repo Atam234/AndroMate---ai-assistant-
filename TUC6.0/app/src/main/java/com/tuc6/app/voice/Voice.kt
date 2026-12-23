@@ -72,7 +72,7 @@ class Voice(private val context: Context) {
 
     /** The voice for [s]: [filipino] when it is known, else by the words. With the answer language set to Filipino, one voice says everything, "Yes?" too. */
     private fun tune(t: TextToSpeech, s: String, add: Boolean, filipino: Boolean?) {
-        inFilipino = filipino ?: (Spoken.wantsFilipino(context.tuc.settings.language) || (add && inFilipino) || Spoken.filipino(s) == true)
+        inFilipino = filipino ?: (context.tuc.tagalog || (add && inFilipino) || Spoken.filipino(s) == true)
         if (inFilipino) {
             val usable = filipinoVoices.filter { !it.isNetworkConnectionRequired || android.os.SystemClock.elapsedRealtime() >= offlineUntil }
             val v = usable.firstOrNull { it.name == context.tuc.settings.filipinoVoice } ?: usable.firstOrNull()
@@ -214,7 +214,9 @@ class Voice(private val context: Context) {
      * said (or at once if it cannot be).
      */
     fun say(text: String, add: Boolean = false, filipino: Boolean? = null, onDone: (() -> Unit)? = null) {
-        val pieces = if (text.length > LONG) Reading.lines(text).ifEmpty { listOf(text) } else listOf(text)
+        // A page being read says its own language and stays as it is; TUC's own sentences are said in yours.
+        val own = if (filipino == null) context.tuc.phrase(text) else text
+        val pieces = if (own.length > LONG) Reading.lines(own).ifEmpty { listOf(own) } else listOf(own)
         pieces.forEachIndexed { i, p -> speak(p, add || i > 0, filipino, again = false, onDone.takeIf { i == pieces.lastIndex }) }
     }
 

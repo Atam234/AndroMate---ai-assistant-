@@ -169,12 +169,12 @@ class SmartEarsTest {
 
     @Test fun aWhisperThatMakesNoOrderIsHeardOnceMore() {
         writes("chapter", "chapter book scent")
-        says = "buksan ang pesbuk"
+        says = "HEARD: buksan ang pesbuk"
         listen(Tape().also { whispered = it })
         say(whispered, room(800) + breath(1300) + room(3000))
         waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
         assertEquals(listOf("buksan ang Facebook"), heard)
-        assertTrue("This person whispers" in bodies.single())
+        assertTrue("whisper" in bodies.single() && "chapter book scent" in bodies.single())
         // When that fails too, the words there are count.
         code = 500; heard.clear(); bodies.clear()
         listen(Tape().also { whispered = it })

@@ -1,5 +1,7 @@
 package com.tuc6.core
 
+import com.tuc6.core.agent.TucBrain
+import com.tuc6.core.web.LookUp
 import com.tuc6.core.agent.Direction
 import com.tuc6.core.agent.Mind
 import com.tuc6.core.agent.Motion
@@ -50,19 +52,67 @@ class MindTest {
         assertIs<Mind.Wish.See>(Mind.check(Mind.Wish.Do(listOf(assertNotNull(QuickCommand.parse("open YouTube"))), listOf("open YouTube")), "nasaan ang youtube"))
     }
 
-    @Test fun onlyUnclearWordsAreWorthAsking() {
-        assertFalse(Mind.worthAsking("nasaan ang bluetooth", Router.Mode.POINT, Now()))
-        assertFalse(Mind.worthAsking("ano ang capital ng France?", Router.Mode.CHAT, Now()))
-        assertFalse(Mind.worthAsking("salamat jarvis", Router.Mode.CHAT, Now()))
-        assertTrue(Mind.worthAsking("ang dilim ng screen", Router.Mode.CHAT, Now()))
-        assertTrue(Mind.worthAsking("order mo ako ng pagkain", Router.Mode.DO, Now()))
-        assertTrue(Mind.worthAsking("hanapin mo sa listahan ang pulang sapatos at pindutin mo", Router.Mode.CHAT, Now()))
+    @Test fun thePromptSaysWhatIsGoingOn() {
+        val now = Now("scrolling down without stopping", "com.facebook.katana", listOf("open facebook" to "Opened Facebook."))
+        val p = Mind.system("Tagalog", listOf("Facebook", "Bad\nName"), "Battery: 40%.") + Mind.turn("yung isa pa", now)
+        for (w in listOf("scrolling down without stopping", "com.facebook.katana", "open facebook", "Opened Facebook.", "Bad Name", "yung isa pa", "in Tagalog", "Battery: 40%")) assertTrue(w in p, w)
+        assertTrue("whisper" in Mind.system("English", emptyList(), whispered = true))
+        // The fault of 7.3: the model was told to write down which order to type, and nothing was done.
+        assertFalse("which order to type" in p || "which order to type" in com.tuc6.core.grounding.Prompts.chat("Tagalog", ""))
     }
 
-    @Test fun thePromptSaysWhatIsGoingOn() {
-        val p = Mind.prompt("yung isa pa", Now("scrolling down without stopping", "com.facebook.katana", listOf("open facebook" to "Opened Facebook.")), listOf("Facebook", "Bad\nName"))
-        for (w in listOf("scrolling down without stopping", "com.facebook.katana", "open facebook", "Opened Facebook.", "Bad Name", "yung isa pa")) assertTrue(w in p, w)
-        assertTrue("whisper" in Mind.prompt("x", Now(), emptyList(), whispered = true))
+    @Test fun itEitherActsOrAnswers() {
+        assertEquals(Mind.Reply.Say("Mabuti naman ako! Ikaw?"), Mind.read("Mabuti naman ako! Ikaw?", "kumusta?"))
+        val act = assertIs<Mind.Reply.Act>(Mind.read("""{"kind":"do","orders":["brightness up"]}""", "ang dilim"))
+        assertEquals("brightness up", assertIs<Mind.Wish.Do>(act.wish).words.single())
+        // With a word before it, or in a code block, it is still something to do.
+        for (r in listOf("Sige po!\n{\"kind\":\"look_up\",\"query\":\"presyo ng iPhone 18\",\"news\":false}", "```json\n{\"kind\":\"look_up\",\"query\":\"presyo ng iPhone 18\"}\n```"))
+            assertEquals(LookUp("presyo ng iPhone 18"), assertIs<Mind.Wish.Find>(assertIs<Mind.Reply.Act>(Mind.read(r, "magkano ang iphone 18")).wish).what)
+        assertEquals(Mind.Reply.Say("Alin po?"), Mind.read("""{"kind":"ask","say":"Alin po?"}""", "yung isa"))
+        assertNull(Mind.read("""{"kind":""", "x"))
+        assertNull(Mind.read("", "x"))
+    }
+
+    @Test fun onlyWordsAreShownWhileTheyAreWritten() {
+        for (t in listOf("", "  ", "{", "{\"kind\"", "```json", "[")) assertNull(Mind.words(t), t)
+        assertEquals("Ang Paris", Mind.words("Ang Paris"))
+        assertEquals("Sige po!", Mind.words("Sige po!\n{\"kind\":\"do\""))
+    }
+
+    /** Word for word from the user's screenshot. */
+    @Test fun aPromiseIsKept() {
+        val said = "Mag research ka nga sa google ng mga balitang AI"
+        val wrote = "I'll search Google for AI news right now.\n\nopen Google and search AI news"
+        assertEquals(LookUp("AI", news = true), assertIs<Mind.Wish.Find>(assertIs<Mind.Reply.Act>(Mind.read(wrote, said)).wish).what)
+        assertEquals("open YouTube", assertIs<Mind.Wish.Do>(assertIs<Mind.Reply.Act>(Mind.read("Sige, bubuksan ko.\n\nopen YouTube", "buksan mo nga ang yutub")).wish).words.single())
+        assertIs<Mind.Wish.Work>(assertIs<Mind.Reply.Act>(Mind.read("Sige po, isesearch ko na sa Shopee ang pulang sapatos.", "i-search mo sa shopee ang pulang sapatos")).wish)
+        // Real answers stay answers, also when they speak of opening things or were asked for in order words.
+        assertIs<Mind.Reply.Say>(Mind.read("Pindutin ang Settings, tapos Display.", "paano magpalit ng wallpaper"))
+        assertIs<Mind.Reply.Say>(Mind.read("Mahal kong Ana,\n\nSalamat sa lahat ng ginawa mo.\n\nNagmamahal,\nBen", "isulat mo ako ng sulat para kay Ana"))
+        assertIs<Mind.Reply.Say>(Mind.read("Sandali lang ang buhay, kaya mahalin mo ito.", "ano ang payo mo"))
+    }
+
+    @Test fun whatToLookUp() {
+        for ((said, want) in listOf(
+            "Mag research ka nga sa google ng mga balitang AI" to LookUp("AI", true), "ano ang balita ngayon" to LookUp("", true),
+            "Jarvis, mag-research ka tungkol sa black holes" to LookUp("black holes"), "i-research mo ang kasaysayan ng Maynila" to LookUp("kasaysayan ng Maynila"),
+            "latest news about Gilas" to LookUp("Gilas", true), "give me the headlines" to LookUp("", true), "may balita ba sa bagyo" to LookUp("bagyo", true),
+            "saliksikin mo ang presyo ng bigas" to LookUp("presyo ng bigas"),
+        )) assertEquals(want, LookUp.of(said), said)
+        for (no in listOf("buksan ang news app", "basahin mo ang balita", "nasaan ang balita", "i-search mo sa youtube ang lofi", "kumusta ka", "i-post mo ang balita sa facebook", "maganda ang balita niya", "")) assertNull(LookUp.of(no), no)
+    }
+
+    @Test fun oneRecordingIsHeardAndAnsweredInOneCall() {
+        var calls = 0; var sent = ""
+        val cfg = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, "https://x.test/v1beta", "k", "gemini-x")
+        fun brain(reply: String) = TucBrain(com.tuc6.core.llm.LlmClient(cfg, { _, _, body -> calls++; sent = body; """{"candidates":[{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(reply)}}]},"finishReason":"STOP"}]}""" }), language = "Tagalog")
+        val (heard, reply) = brain("HEARD: ang dilim naman\n{\"kind\":\"do\",\"orders\":[\"brightness up\"]}").replyTo(ByteArray(8), "ang tilim naman", Now(app = "com.x"), listOf("YouTube"), how = com.tuc6.core.hear.Sound.How.WHISPER)
+        assertEquals("ang dilim naman", heard)
+        assertIs<Mind.Wish.Do>(assertIs<Mind.Reply.Act>(reply).wish)
+        assertTrue(calls == 1 && "ang tilim naman" in sent && "audio/wav" in sent && "whisper" in sent)
+        assertEquals("puksan" to Mind.Reply.Say("Alin po?"), brain("Alin po?").replyTo(ByteArray(8), "puksan", Now(), emptyList()))
+        assertEquals("" to null, brain("HEARD: (nothing)").replyTo(ByteArray(8), "", Now(), emptyList()))
+        assertEquals("kumusta" to Mind.Reply.Say("Mabuti po!"), brain("HEARD: kumusta\nMabuti po!").replyTo(ByteArray(8), "", Now(), emptyList()))
     }
 
     @Test fun yesAndNo() {

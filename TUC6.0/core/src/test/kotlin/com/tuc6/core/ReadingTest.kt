@@ -10,10 +10,6 @@ import com.tuc6.core.read.PageText
 import com.tuc6.core.read.ReadIntent
 import com.tuc6.core.read.Reading
 import com.tuc6.core.snap.Follow
-import com.tuc6.core.vision.Shift
-import com.tuc6.core.vision.ViewFollower
-import kotlin.math.abs
-import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -115,12 +111,6 @@ class ReadingTest {
         assertTrue(Follow.blind(page.take(2)) && !Follow.blind(page))
     }
 
-    /** A made-up view, looked at from [ox], [oy]. */
-    private fun view(ox: Float, oy: Float, light: Int = 0) = IntArray(Shift.W * Shift.H) { i ->
-        val x = i % Shift.W + ox; val y = i / Shift.W + oy
-        (128 + 50 * sin(x * 0.31f) * sin(y * 0.23f) + 40 * sin(x * 0.11f + y * 0.17f) + light).toInt().coerceIn(0, 255)
-    }
-
     @Test fun rowsThatLookAlikeAreAllRead() {
         fun part(t: String, x: Float, y: Float) = PageText.Part(t, Rect(x, y, 200f, 40f))
         val menu = listOf("Coke" to "50.00", "Sprite" to "50.00", "Royal" to "60.00", "Pepsi" to "50.00", "Water" to "50.00", "Juice" to "50.00")
@@ -133,22 +123,5 @@ class ReadingTest {
         assertEquals(1, read.count { it.startsWith("Menu") })
         val alike = Reading(listOf(part("Number one of the story is right here", 0f, 0f)))
         assertEquals(1, alike.add(listOf(part("Number two of the story is right here", 0f, 300f))))
-    }
-
-    @Test fun aLongPanAddsUpAndComesBack() {
-        val f = ViewFollower(view(0f, 0f))
-        for (i in 1..20) f.next(view(i * 1.5f, 0f))
-        assertEquals(-30f, f.dx * Shift.W, 1.5f)
-        for (i in 19 downTo 0) f.next(view(i * 1.5f, 0f))
-        assertEquals(0f, f.dx * Shift.W, 1.5f)
-        repeat(3) { f.next(IntArray(Shift.W * Shift.H) { i -> (i * 7919 + it) % 256 }) }
-        assertEquals(3, f.lost)
-    }
-
-    @Test fun theArrowStaysOnThingsWhenTheCameraMoves() {
-        val m = Shift.between(view(0f, 0f), view(3f, -2f, light = 12)) // the camera went right and up, so things went left and down
-        assertTrue(m.sure && abs(m.dx * Shift.W + 3f) < 0.6f && abs(m.dy * Shift.H - 2f) < 0.6f, "$m")
-        assertEquals(0f, Shift.between(view(0f, 0f), view(0f, 0f)).dx, 0.01f)
-        assertTrue(!Shift.between(view(0f, 0f), IntArray(Shift.W * Shift.H) { (it * 7919) % 256 }).sure) // another view altogether
     }
 }

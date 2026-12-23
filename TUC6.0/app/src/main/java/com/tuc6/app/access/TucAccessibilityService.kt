@@ -40,6 +40,7 @@ import com.tuc6.app.voice.Names
 import com.tuc6.app.voice.Softly
 import com.tuc6.core.agent.Halt
 import com.tuc6.core.agent.Mind
+import com.tuc6.core.web.LookUp
 import com.tuc6.core.agent.Motion
 import com.tuc6.core.agent.Now
 import com.tuc6.core.agent.QuickCommand
@@ -230,10 +231,13 @@ class TucAccessibilityService : AccessibilityService() {
         if (TourIntent.asksForTour(said)) { screenTour(said, spoken); return }
         if (com.tuc6.core.agent.TucBrain.wantsCloserLook(said)) lastQuestion?.let { ask(it, spoken, closer = true); return }
         val pending = pendingGoal
+        if (pending == null) LookUp.of(said)?.let { chat.add(ChatLog.Who.USER, said); findOut(said, it, spoken); return }
         // Scroll, flashlight, volume, alarm, "tawagan si Mama", "buksan ang YouTube": done at once, no AI.
         QuickCommand.parse(said, motionNow)?.let { if (pending == null || aside(it) || it is QuickCommand.Scroll || it is QuickCommand.Global) { quick(it, said, spoken); return } }
         val mode = if (inApp) Router.inApp(said, ::onPhone) else Router.route(said)
-        if (tuc.settings.brainReady && (pending != null && mode != Router.Mode.POINT || Mind.worthAsking(said, mode, now()))) think(said, spoken, mode)
+        // What can only be about the screen goes straight to looking; everything else is thought about once.
+        val looks = mode == Router.Mode.TEACH || mode == Router.Mode.POINT && (inApp || Router.looks(said))
+        if (tuc.settings.brainReady && !looks) think(said, spoken, mode)
         else follow(said, spoken, mode)
     }
 
@@ -250,22 +254,15 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Asks a quick model what is wanted, telling it what is going on and what was said before
-     * ([Mind]): the difference between hearing words and understanding them. When it does not answer
-     * in time, the words alone decide.
+     * One question to the AI, with what is going on and what was said before ([Mind]). It either
+     * answers, and the words come as they are written, or says what is to be done, which is done.
      */
     private fun think(said: String, spoken: Boolean, mode: Router.Mode) {
         val now = now()
-        val whispered = Softly.now
         val working = agentCancel != null || scroller.motion != null
         chat.add(ChatLog.Who.USER, said)
-        if (!working) { job?.cancel(); chat.state = ChatLog.State.THINKING; status("${tuc.settings.wakeName.uppercase()} ▸ THINKING", said) }
-        val mine = scope.launch {
-            val asking = scope.async(Dispatchers.IO) {
-                runCatching { tuc.brain().understand(said, now, Names.now().apps, if (whispered) Sound.How.WHISPER else Sound.How.VOICE) }.getOrNull()
-            }
-            val wish = withTimeoutOrNull(MIND_MS) { asking.await() }
-            if (!isActive) return@launch
+        if (!working) { job?.cancel(); status("${tuc.settings.wakeName.uppercase()} ▸ THINKING", said) }
+        val mine = tuc.jarvis.think(said, now, spoken) { wish ->
             rest()
             when (wish) {
                 null -> follow(said, spoken, mode, added = true)
@@ -275,16 +272,32 @@ class TucAccessibilityService : AccessibilityService() {
                 is Mind.Wish.See -> ask(said, spoken, addUser = false)
                 is Mind.Wish.Read -> readScreen(said, wish.whole, addUser = false)
                 is Mind.Wish.Talk -> tuc.jarvis.chat(said, spoken, addUser = false)
-                is Mind.Wish.Ask -> { chat.add(ChatLog.Who.TUC, wish.question); status("${tuc.settings.wakeName.uppercase()} ▸ ?", wish.question); if (aloud(spoken)) voice.say(wish.question) { reader.unhold(); scroller.unhold() } }
+                is Mind.Wish.Find -> findOut(said, wish.what, spoken)
+                is Mind.Wish.Ask -> { chat.add(ChatLog.Who.TUC, wish.question); if (aloud(spoken)) voice.say(wish.question) }
                 Mind.Wish.Stop -> halted(said, spoken, addUser = false)
             }
         }
         if (!working) job = mine
+        // Whatever was held while the name was called goes on; and in another app the answer shows on the strip.
+        mine.invokeOnCompletion { scope.launch { reader.unhold(); scroller.unhold(); showAnswer() } }
+    }
+
+    private fun findOut(said: String, what: LookUp, spoken: Boolean) {
+        job?.cancel()
+        status("${tuc.settings.wakeName.uppercase()} ▸ SEARCHING THE WEB", what.query)
+        job = tuc.jarvis.lookUp(said, what, spoken, addUser = false).also { it.invokeOnCompletion { scope.launch { rest(); showAnswer() } } }
+    }
+
+    /** Asked from another app: what was answered is read there, not only in the chat. */
+    private fun showAnswer() {
+        if (chat.isOpen || agentCancel != null) return
+        chat.messages.lastOrNull()?.takeIf { it.who == ChatLog.Who.TUC && it.question == null && !it.text.startsWith("⟳") && !it.text.startsWith("⚡") }
+            ?.let { status("${tuc.settings.wakeName.uppercase()} ▸ ANSWER", it.text.take(600)) }
     }
 
     /** What is going on, for understanding few words. */
-    private fun now() = Now(
-        doing(), ScreenEyes.frontApp(this).takeIf { it != packageName }.orEmpty(), chat.history(4),
+    internal fun now() = Now(
+        doing(), ScreenEyes.frontApp(this).takeIf { it != packageName }.orEmpty(), chat.history(6),
         asked = pendingGoal?.let { g -> "$g → ${chat.messages.lastOrNull { it.who == ChatLog.Who.TUC && it.text.startsWith("?") }?.text?.removePrefix("?")?.trim().orEmpty().substringBefore("\n")}" }.orEmpty(),
     )
 
@@ -609,7 +622,7 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     private fun tourLanguage(): String {
-        return tuc.settings.language
+        return tuc.answerLanguage
     }
 
     private fun renderTour(t: Tour) {
@@ -663,7 +676,7 @@ class TucAccessibilityService : AccessibilityService() {
             onPartial = { status(if (chat.whisper) "TUC ▸ LISTENING ▸ WHISPER" else "TUC ▸ LISTENING", "… $it") },
             // Nothing said after the name (or it woke by mistake): no alarm, just say so quietly.
             onNothing = { status("TUC ▸ READY", "$it Call again: \"${tuc.settings.wakeName}\"."); reader.unhold(); scroller.unhold(); tuc.jarvis.unhold(); rest() },
-        ) { route(it, spoken = true, inApp = inApp) }
+        ) { tuc.heard(it); route(it, spoken = true, inApp = inApp) }
     }
 
     /** Starts, stops or restarts the ear to match the settings (also called when they change). */
@@ -684,7 +697,7 @@ class TucAccessibilityService : AccessibilityService() {
     /** The wake word was heard. [command] is what followed it; blank means "listen for it now". */
     fun onWake(command: String) {
         reader.hold(); scroller.hold(); tuc.jarvis.hold() // called while TUC talks, reads or scrolls: hold still and listen
-        if (command.isNotBlank()) { ear.resume(); route(Hearing.repair(command, Names.now()), spoken = true); return }
+        if (command.isNotBlank()) { ear.resume(); tuc.heard(command); route(Hearing.repair(command, Names.now()), spoken = true); return }
         if (agentCancel != null && !questionOpen) { halted("", spoken = true, addUser = false); ear.resume(); return } // the name alone while working = stop
         if (voice.speaking) voice.hush()
         chat.state = ChatLog.State.LISTENING
@@ -826,7 +839,7 @@ class TucAccessibilityService : AccessibilityService() {
         val hands = AgentHands(cancel, spoken)
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { AgentLoop(tuc.client(), hands, tuc.settings.language, tuc.settings.agentMaxSteps).run(fullGoal, earlier) { cancel.get() } }
+                runCatching { AgentLoop(tuc.client(), hands, tuc.answerLanguage, tuc.settings.agentMaxSteps).run(fullGoal, earlier) { cancel.get() } }
                     .getOrElse { AgentResult(false, LlmErrors.friendly(it, tuc.settings.brain.model), 0) }
             }
             if (agentCancel !== cancel) return@launch // stopped or replaced: already reported
@@ -1243,7 +1256,7 @@ class TucAccessibilityService : AccessibilityService() {
     /** The HUD caption at the bottom of the screen: a readout line and the message. */
     internal fun status(head: String, s: String) {
         if (chat.isOpen) { chat.setStatus(head); return }
-        caption.text = "$head\n$s"
+        caption.text = "$head\n${tuc.phrase(s)}"
         caption.visibility = if (s.isBlank()) View.GONE else View.VISIBLE
         caption.removeCallbacks(hideCaption)
         caption.postDelayed(hideCaption, (6_000L + s.length * 60L).coerceAtMost(30_000L)) // time enough to read it
@@ -1290,8 +1303,6 @@ class TucAccessibilityService : AccessibilityService() {
         private val REPLIES = listOf("Yes?", "Yes, sir?", "Go ahead.")
 
         private val SKIP = setOf("next", "susunod", "laktaw", "skip", "sunod")
-        /** How long the quick model may take to understand an order; then the words alone decide. */
-        private const val MIND_MS = 4_500L
         /** How long after a scroll "pa" and "pataas naman" are about it. */
         private const val FRESH_MS = 90_000L
         private val TEACH_PREFIX = Regex("^(turuan mo ako|turuan mo ko|turuan ako|teach me|ituro mo sa akin kung paano|ituro mo kung paano|ipakita mo kung paano|show me how)\\s*(kung paano |paano |how to |to |mag-?)?", RegexOption.IGNORE_CASE)

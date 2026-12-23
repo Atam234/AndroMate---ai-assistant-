@@ -34,6 +34,7 @@ class SpeakingVoiceTest {
     private fun engine() = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
 
     private fun speaker(): Voice = Voice(ctx).also {
+        if (ctx.tuc.settings.languageAuto) ctx.tuc.settings.language = "English"
         engine().onInitListener.onInit(TextToSpeech.SUCCESS)
         ShadowLooper.idleMainLooper()
         assertTrue(it.ready)

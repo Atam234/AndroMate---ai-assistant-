@@ -1,5 +1,6 @@
 package com.tuc6.app.overlay
 
+import com.tuc6.app.tuc
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
@@ -104,7 +105,7 @@ class AgentBar(
     fun step(headline: String, text: String) {
         style(Hud.CYAN)
         head.text = headline
-        body.text = text
+        body.text = root.context.tuc.phrase(text)
         answers.visibility = View.GONE
     }
 
@@ -114,7 +115,7 @@ class AgentBar(
         answer = onAnswer
         style(Hud.AMBER)
         head.text = headline
-        body.text = text
+        body.text = root.context.tuc.phrase(text)
         answers.visibility = View.VISIBLE
         root.visibility = View.VISIBLE
     }

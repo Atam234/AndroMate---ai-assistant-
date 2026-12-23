@@ -192,7 +192,7 @@ class MainActivity : AppCompatActivity() {
         batteryButton.setTextColor(if (free) Hud.TEXT_DIM else Hud.AMBER)
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val ear = tuc.jarvis.ear
-        val wake = s.wakeOn
+        val wake = s.wakeOn && mic
         wakeSwitch.text = if (wake) "Turn off \"${s.wakeName}\"" else "Turn on \"${s.wakeName}\""
         wakeSwitch.glyph = if (wake) Glyph.STOP else Glyph.MIC
         wakeSwitch.setTextColor(if (wake) Hud.AMBER else Hud.CYAN)
@@ -450,7 +450,7 @@ class MainActivity : AppCompatActivity() {
             liveModel = field(c, "Live model", s.geminiLiveModel)
         })
         advanced.addView(card("BEHAVIOUR", Glyph.GEAR) { c ->
-            language = field(c, "Answer language", s.language)
+            language = field(c, "Answer language (Auto = the one you speak)", s.language)
             speak = HudKit.check(CheckBox(this)).apply { text = "Also read answers to typed questions out loud"; isChecked = s.speak; setTextColor(Hud.TEXT) }
             c.addView(speak)
         })
@@ -594,7 +594,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleWake() {
         save()
-        if (s.wakeOn) { s.wakeOn = false; WakeService.stop(this); refreshStates(); return }
+        if (s.wakeOn && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { s.wakeOn = false; WakeService.stop(this); refreshStates(); return }
         val need = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (Manifest.permission.RECORD_AUDIO in need) { requestPermissions(need.toTypedArray(), 2); toast("Allow the microphone, then tap again."); return }

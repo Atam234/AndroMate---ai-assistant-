@@ -37,6 +37,7 @@ class ServiceTest {
 
     @Before fun start() {
         ShadowTextToSpeech.reset()
+        ctx.tuc.settings.language = "English"
         service = Robolectric.buildService(TucAccessibilityService::class.java).create().get()
         page("com.shop", emptyList())
         TucAccessibilityService::class.java.getDeclaredMethod("onServiceConnected").apply { isAccessible = true }.invoke(service)

@@ -70,7 +70,8 @@
             android:name=".camera.CameraActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:theme="@style/Theme.TUC.Fullscreen" />
+            android:theme="@style/Theme.TUC.Fullscreen"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
 
         <service
             android:name=".access.TucAccessibilityService"
