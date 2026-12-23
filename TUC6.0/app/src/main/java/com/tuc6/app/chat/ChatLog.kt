@@ -37,6 +37,13 @@ class ChatLog(private val ctx: Context) {
             internal set
         var answered: Boolean? = null
             internal set
+        /** Which of these is meant: a button for each until one is picked. */
+        var choices: List<String> = emptyList()
+            internal set
+        internal var pick: ((String?) -> Unit)? = null
+        /** The one that was picked, "" for none of them. */
+        var picked: String? = null
+            internal set
         fun append(s: String) { text += s }
         /** Show it anew (its buttons changed). */
         fun touch() = changed(this)
@@ -105,6 +112,19 @@ class ChatLog(private val ctx: Context) {
         m.question = null; m.answered = yes
         tell(m)
         cb(yes)
+    }
+
+    /** Asks which of [options] is meant; [onPick] runs once, on the main thread, with null for none of them. */
+    fun choose(text: String, options: List<String>, onPick: (String?) -> Unit): Msg = add(Who.TUC, text).also { it.choices = options; it.pick = onPick; tell(it) }
+
+    /** The question of [choose] that still waits: only while it is the last thing that was said. */
+    val choice: Msg? get() = messages.lastOrNull { it.who != Who.SYSTEM }?.takeIf { it.pick != null }
+
+    fun pick(m: Msg, option: String?) {
+        val cb = m.pick ?: return
+        m.pick = null; m.picked = option.orEmpty()
+        tell(m)
+        cb(option)
     }
 
     fun setStatus(s: String) { status = s; tellState() }

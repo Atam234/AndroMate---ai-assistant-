@@ -56,7 +56,7 @@ class LiveTalkTest {
         val calls = CopyOnWriteArrayList<Pair<LiveMessage.Call, String>>()
         var ended = ""
         override val tools = LiveTools.screen()
-        override fun system(apps: List<String>) = "Be brief."
+        override fun system() = "Be brief."
         override suspend fun look() = LiveTalk.Picture(byteArrayOf(1, 2, 3), null)
         override fun does(call: LiveMessage.Call, words: () -> String): LiveResult { calls += call to words(); return LiveResult("The arrow is on ${call.args["name"]}.", quiet = true) }
         override fun state(s: LiveTalk.State) { states += s }

@@ -35,6 +35,8 @@ data class Halt(val then: String = "") {
         fun parse(said: String): Halt? {
             val t = " " + clean(said) + " "
             if (GO_ON.containsMatchIn(t)) return null
+            // "Itigil ang live" ends the Live talk, and does not start one either.
+            if (Own.parse(QuickCommand.clean(said)) != null) return null
             // "Huwag kang mag-scroll pababa" is a stop; "huwag pababa, pataas" is a way ([Motion]).
             NO_SCROLL.find(t)?.let { m -> if (Motion.scrolls(m.groupValues[1]) && rest(t.removeRange(m.range).replace(WAY, " "), "") == "") return Halt() }
             NO_MORE.find(t)?.let { m -> if (rest(t.removeRange(m.range), "") == "") return Halt() }
@@ -59,6 +61,7 @@ data class Halt(val then: String = "") {
          */
         fun meant(said: String): Boolean {
             if (parse(said) != null) return true
+            if (Own.parse(QuickCommand.clean(said)) != null) return false
             val t = " " + clean(said) + " "
             if (HOLD.matches(t.trim())) return true
             return STOP.containsMatchIn(t) && !GO_ON.containsMatchIn(t) && !OTHER.containsMatchIn(t) && t.trim().split(' ').size <= 9

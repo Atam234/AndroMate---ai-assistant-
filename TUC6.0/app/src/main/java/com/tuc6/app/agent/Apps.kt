@@ -3,6 +3,7 @@ package com.tuc6.app.agent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import com.tuc6.core.hear.Hearing
 
 /** The installed apps by the names people call them ("YouTube", "fb", "play store"). */
 object Apps {
@@ -15,20 +16,16 @@ object Apps {
             .distinctBy { it.pkg }
     }
 
-    private val NICKNAMES = mapOf(
-        "fb" to "facebook", "messenger" to "messenger", "ig" to "instagram", "yt" to "youtube", "tiktok" to "tiktok",
-        "play store" to "play store", "playstore" to "play store", "gmail" to "gmail", "maps" to "maps", "gcash" to "gcash",
-        "settings" to "settings", "setting" to "settings", "kamera" to "camera", "orasan" to "clock", "kalkulator" to "calculator",
-        "mensahe" to "messages", "telepono" to "phone", "litrato" to "gallery", "mga litrato" to "gallery",
-    )
-
-    /** The app the [name] means: same name, then starts with it, then contains it. */
+    /**
+     * The app the [name] means: same name, then starts with it, then contains it. Two or three letters
+     * are only the start of a word when they are a whole word: "lo" is not Loklok.
+     */
     fun find(ctx: Context, name: String, apps: List<App> = list(ctx)): App? {
-        val n = name.lowercase().trim().removeSuffix(" app").let { NICKNAMES[it] ?: it }
+        val n = name.lowercase().trim().removeSuffix(" app").let { Hearing.NICKNAMES[it] ?: it }
         if (n.isBlank()) return null
         return apps.firstOrNull { it.label.lowercase() == n || it.pkg == n }
-            ?: apps.firstOrNull { it.label.lowercase().startsWith(n) }
-            ?: apps.firstOrNull { it.label.lowercase().contains(n) || (n.length > 3 && n.contains(it.label.lowercase())) }
+            ?: apps.firstOrNull { val l = it.label.lowercase(); l.startsWith("$n ") || n.length > 3 && l.startsWith(n) }
+            ?: apps.firstOrNull { val l = it.label.lowercase(); " $l ".contains(" $n ") || n.length > 3 && (l.contains(n) || l.length > 2 && " $n ".contains(" $l ")) }
             ?: if (n == "gallery") apps.firstOrNull { it.label.lowercase().let { l -> l.contains("photos") || l.contains("gallery") } } else null
     }
 

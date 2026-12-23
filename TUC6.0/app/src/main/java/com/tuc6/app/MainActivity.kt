@@ -74,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var teachButton: HudButton
     private lateinit var forgetButton: HudButton
     private lateinit var teachState: TextView
+    private lateinit var namesState: TextView
+    private lateinit var namesForget: View
     private var teachNote = ""
     private val teacher by lazy { VoiceTeacher(this, ::lesson) }
     /** How the last order was heard, and how fast. */
@@ -207,6 +209,10 @@ class MainActivity : AppCompatActivity() {
         teachButton.text = if (teacher.running) "Cancel" else if (learned == null) "Teach it how I say the name" else "Teach it again"
         teachButton.glyph = if (teacher.running) Glyph.CROSS else Glyph.PERSON
         forgetButton.visibility = if (learned == null || teacher.running) View.GONE else View.VISIBLE
+        val names = s.namesLearned
+        namesState.text = if (names.isEmpty()) "When it is not sure which app you said, it asks, and remembers your answer here. Nothing yet."
+        else names.entries.toList().takeLast(12).joinToString("\n") { "\"${it.key}\" is ${it.value}" }
+        namesForget.visibility = if (names.isEmpty()) View.GONE else View.VISIBLE
         teachState.text = teachNote.ifBlank {
             if (learned == null) "If it does not hear you well, do this once, about 30 seconds: say \"${s.wakeName}\" 3 times as you always do, then whisper it 3 times. TUC learns your accent on the phone itself; the recordings are not kept or sent."
             else "✓ It knows how you say \"${s.wakeName}\": ${learned.spoken.size} ways aloud, ${learned.whispered.size} whispered. If it now wakes up by mistake, tap Forget."
@@ -389,6 +395,9 @@ class MainActivity : AppCompatActivity() {
             c.addView(choices(earsButtons, listOf(true to "Gemini (smartest)", false to "The phone")) { s.smartEars = it; com.tuc6.app.voice.SmartEars.forgive() })
             earsState = note("").also { c.addView(it) }
             c.addView(note("Gemini writes your words down while you say them, and knows Tagalog, Taglish and app names by their sound (\"pesbuk\" is Facebook). Only the name with what you say right after it, or after the microphone button, is recorded, and it goes to Google Gemini on your account; with a free key Google may use it to improve its products. While Live is on, everything the microphone hears and what your screen or camera shows goes there too. The phone's recognizer takes over when Gemini cannot listen."))
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "NAMES IT LEARNED FROM YOU"; setPadding(0, dp(10), 0, 0) })
+            namesState = note("").also { c.addView(it) }
+            namesForget = hudButton("Forget these names", Glyph.CROSS, solid = false) { com.tuc6.app.voice.Names.forgetLearned(this); refreshStates() }.also { c.addView(it) }
             c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE LANGUAGE YOU SPEAK"; setPadding(0, dp(10), 0, 0) })
             c.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL

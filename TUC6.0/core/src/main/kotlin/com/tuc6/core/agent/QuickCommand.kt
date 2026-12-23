@@ -43,6 +43,8 @@ sealed class QuickCommand {
     data class Power(val restart: Boolean) : QuickCommand()
     /** Reads the notifications aloud, or clears them ([clear]). */
     data class Notifications(val clear: Boolean) : QuickCommand()
+    /** One of TUC's own parts: its Live talk, its camera, its settings, its chat. Only Live can be turned off. */
+    data class Mine(val part: Own, val on: Boolean = true) : QuickCommand()
     /** Moves the page; UP shows what is higher up. */
     data class Scroll(val motion: Motion) : QuickCommand()
     /** Ends whatever TUC is doing. */
@@ -62,6 +64,8 @@ sealed class QuickCommand {
             message(said.trim().replace(Regex("\\s+"), " "))?.let { return it }
             val t = clean(said)
             if (t.isEmpty()) return null
+            // TUC's own parts first: "stop live" ends Live, "buksan ang live" is no app.
+            Own.parse(t)?.let { return it }
             if (Halt.parse(said) == Halt()) return Stop
             info(t)?.let { return it }
             navigate(t)?.let { return it }

@@ -291,6 +291,7 @@ class CameraActivity : AppCompatActivity() {
         if (closer && ReadIntent.parse(lastQuestion) != null) { read(careful = true); return }
         if (TourIntent.asksForTour(q)) { startTour(); return }
         (QuickCommand.parse(q) as? QuickCommand.Torch)?.let { torch(it.on); return }
+        (QuickCommand.parse(q) as? QuickCommand.Mine)?.takeIf { it.part == com.tuc6.core.agent.Own.LIVE }?.let { if (it.on != (live != null)) toggleLive(); return }
         player.stop(silent = true); reader.stop(silent = true); hideTourBar()
         asking?.cancel()
         clearMarks()
@@ -560,7 +561,7 @@ class CameraActivity : AppCompatActivity() {
         private val points = mutableSetOf<String>()
 
         override val tools = LiveTools.camera()
-        override fun system(apps: List<String>) = LiveTools.system(canDo = false, tuc.answerLanguage, emptyList(), tuc.settings.wakeName)
+        override fun system() = LiveTools.system(canDo = false, tuc.answerLanguage, tuc.settings.wakeName)
         override suspend fun look(): LiveTalk.Picture? {
             // Only the picture: finding things in it is for when Gemini points.
             val bmp = scene.latest ?: return null

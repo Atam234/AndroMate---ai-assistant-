@@ -65,6 +65,7 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
             else if (i != null) Outcome.Done(start(i, "Opened ${app.label}."))
             else null
         } ?: if (agentCan) Outcome.Agent else Outcome.Done("There is no \"${c.name}\" app on this phone.")
+        is QuickCommand.Mine -> Outcome.Done(kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) { ctx.tuc.jarvis.own(c) })
         is QuickCommand.ForceStop -> forceStop(c.app)
         QuickCommand.CloseAll -> closeAll()
         QuickCommand.ClearCache -> Outcome.Done(clearCache())

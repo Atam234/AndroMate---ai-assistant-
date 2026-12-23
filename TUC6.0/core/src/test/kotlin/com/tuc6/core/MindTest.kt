@@ -106,13 +106,13 @@ class MindTest {
         var calls = 0; var sent = ""
         val cfg = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, "https://x.test/v1beta", "k", "gemini-x")
         fun brain(reply: String) = TucBrain(com.tuc6.core.llm.LlmClient(cfg, { _, _, body -> calls++; sent = body; """{"candidates":[{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(reply)}}]},"finishReason":"STOP"}]}""" }), language = "Tagalog")
-        val (heard, reply) = brain("HEARD: ang dilim naman\n{\"kind\":\"do\",\"orders\":[\"brightness up\"]}").replyTo(ByteArray(8), "ang tilim naman", Now(app = "com.x"), listOf("YouTube"), how = com.tuc6.core.hear.Sound.How.WHISPER)
+        val (heard, reply) = brain("HEARD: ang dilim naman\n{\"kind\":\"do\",\"orders\":[\"brightness up\"]}").replyTo(ByteArray(8), "ang tilim naman", Now(app = "com.x"), how = com.tuc6.core.hear.Sound.How.WHISPER)
         assertEquals("ang dilim naman", heard)
         assertIs<Mind.Wish.Do>(assertIs<Mind.Reply.Act>(reply).wish)
         assertTrue(calls == 1 && "ang tilim naman" in sent && "audio/wav" in sent && "whisper" in sent)
-        assertEquals("puksan" to Mind.Reply.Say("Alin po?"), brain("Alin po?").replyTo(ByteArray(8), "puksan", Now(), emptyList()))
-        assertEquals("" to null, brain("HEARD: (nothing)").replyTo(ByteArray(8), "", Now(), emptyList()))
-        assertEquals("kumusta" to Mind.Reply.Say("Mabuti po!"), brain("HEARD: kumusta\nMabuti po!").replyTo(ByteArray(8), "", Now(), emptyList()))
+        assertEquals("puksan" to Mind.Reply.Say("Alin po?"), brain("Alin po?").replyTo(ByteArray(8), "puksan", Now()))
+        assertEquals("" to null, brain("HEARD: (nothing)").replyTo(ByteArray(8), "", Now()))
+        assertEquals("kumusta" to Mind.Reply.Say("Mabuti po!"), brain("HEARD: kumusta\nMabuti po!").replyTo(ByteArray(8), "", Now()))
     }
 
     @Test fun yesAndNo() {

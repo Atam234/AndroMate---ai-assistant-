@@ -149,7 +149,7 @@ class Voice(private val context: Context) {
             // Its other guesses too: the right one is often the second ("iyon ang ilaw" / "i-on ang ilaw").
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             if (android.os.Build.VERSION.SDK_INT >= 33)
-                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(Names.now().apps.take(60) + Hearing.SETTINGS))
+                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(Hearing.vocabulary(context.tuc.chat.choice?.choices.orEmpty())))
             // Long enough to breathe in the middle of a sentence without being cut off.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)

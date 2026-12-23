@@ -10,6 +10,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import com.tuc6.core.hear.Hush
+import com.tuc6.core.hear.Lift
 import com.tuc6.core.hear.NoiseFloor
 import com.tuc6.core.hear.SpeechBand
 import com.tuc6.core.live.EchoGate
@@ -69,7 +70,7 @@ class LiveMic(
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) return false
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val gate = EchoGate()
-            val agc = Agc(maxGain = LEAST_LIFT)
+            val lift = Lift(LEAST_LIFT)
             val band = SpeechBand()
             val held = ArrayDeque<ShortArray>()
             val buf = ShortArray(PIECE)
@@ -83,10 +84,10 @@ class LiveMic(
                 val pass = gate.passes(db, mine)
                 if (sense.starts(if (pass) db else NoiseFloor.SILENCE_DB)) onVoice(mine)
                 if (!mine) hush.add(pcm, n, sense.speaking, db, sense.room)
-                if (whispers) agc.maxGain = Agc.liftFor(sense.room, LEAST_LIFT)
+                if (whispers) lift.most = Agc.liftFor(sense.room, LEAST_LIFT)
                 if (pass) {
-                    while (held.isNotEmpty()) onSound(lift(held.removeFirst(), agc)) // how your word began, before the gate was sure
-                    onSound(lift(pcm, agc))
+                    while (held.isNotEmpty()) onSound(held.removeFirst().also { lift.process(it) }) // how your word began, before the gate was sure
+                    onSound(pcm.also { lift.process(it) })
                 } else {
                     held += pcm
                     while (held.size > HELD) held.removeFirst()
@@ -100,12 +101,6 @@ class LiveMic(
         } finally {
             runCatching { rec.stop() }; rec.release()
         }
-    }
-
-    private fun lift(pcm: ShortArray, agc: Agc): ShortArray {
-        val f = FloatArray(pcm.size) { pcm[it] / 32768f }
-        agc.process(f)
-        return ShortArray(pcm.size) { (f[it] * 32767f).toInt().toShort() }
     }
 
     private companion object {

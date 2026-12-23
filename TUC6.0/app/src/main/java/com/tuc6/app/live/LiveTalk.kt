@@ -39,8 +39,8 @@ class LiveTalk(private val ctx: Context, private val scope: CoroutineScope, priv
 
     interface View {
         val tools: List<LiveTool>
-        /** What Gemini is told; [apps]: the names on this phone. */
-        fun system(apps: List<String>): String
+        /** What Gemini is told. */
+        fun system(): String
         /** The picture as it is now, or null when there is none to show. */
         suspend fun look(): Picture?
         /** Does what Gemini asked for. On a thread of its own: it may take its time. [words]: what the user said last, "" while unknown. */
@@ -105,9 +105,8 @@ class LiveTalk(private val ctx: Context, private val scope: CoroutineScope, priv
             // An older TUC did not keep the list of live models: read it now, once.
             if (settings.geminiLiveModels.isEmpty()) runCatching { GeminiSetup.refreshIfStale(settings) }
             synchronized(lock) {
-                val names = Names.now()
-                system = view.system(names.apps)
-                hints = HearingHints(if (settings.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), Hearing.vocabulary(names.apps))
+                system = view.system()
+                hints = HearingHints(if (settings.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), Hearing.vocabulary())
                 val models = GeminiModels.talkers(settings.geminiLiveModel, settings.geminiLiveModels)
                 ladder = LiveLadder(models, levels[models.first()] ?: LiveWire.Level.FULL)
                 open()

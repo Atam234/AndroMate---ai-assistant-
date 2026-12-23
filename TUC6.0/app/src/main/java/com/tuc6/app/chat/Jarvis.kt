@@ -27,6 +27,7 @@ import com.tuc6.core.agent.Halt
 import com.tuc6.core.agent.Mind
 import com.tuc6.core.agent.Motion
 import com.tuc6.core.agent.Now
+import com.tuc6.core.agent.Own
 import com.tuc6.core.agent.QuickCommand
 import com.tuc6.core.agent.YesNo
 import com.tuc6.core.hear.Sound
@@ -227,6 +228,7 @@ class Jarvis(private val app: TucApp) {
 
     private fun withoutAccessibility(text: String, spoken: Boolean) {
         val said = Wake.command(text, app.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
+        if (chose(said, spoken)) return
         log.messages.lastOrNull { it.who == ChatLog.Who.TUC }?.takeIf { it.question != null }?.let { m -> YesNo.of(said)?.let { log.add(ChatLog.Who.USER, said); log.answer(m, it); return } }
         (Halt.parse(said) ?: Halt().takeIf { doing().isNotBlank() && Halt.meant(said) })?.let { h ->
             halted(if (h.then.isBlank()) said else "", spoken && h.then.isBlank())
@@ -254,6 +256,7 @@ class Jarvis(private val app: TucApp) {
                 is Mind.Wish.Talk -> chat(said, spoken, addUser = false)
                 is Mind.Wish.Find -> thought = lookUp(said, wish.what, spoken, addUser = false)
                 is Mind.Wish.Ask -> reply(wish.question, spoken)
+                is Mind.Wish.Which -> which(wish, spoken)
                 Mind.Wish.Stop -> halted("", spoken)
                 null -> follow(said, spoken, mode)
             }
@@ -410,11 +413,90 @@ class Jarvis(private val app: TucApp) {
     private fun onPhone(subject: String): Boolean =
         Apps.find(app, subject) != null || SETTING_WORDS.containsMatchIn(subject.lowercase())
 
+    // ---- TUC's own parts, and names that were not clear ------------------------------------------------
+
+    /** "Buksan ang live", "camera ni Jarvis", "settings mo". Returns what to say about it. Main thread. */
+    fun own(c: QuickCommand.Mine): String {
+        val svc = TucAccessibilityService.instance
+        fun screen(of: Class<*>): String {
+            app.startActivity(android.content.Intent(app, of).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            return "Opened ${c.part.title}."
+        }
+        return when (c.part) {
+            Own.LIVE -> when {
+                svc == null -> if (c.on) "Live sees your screen, so TUC must be on in Accessibility first. Tap \"Turn on\"." else "Live is off."
+                c.on == svc.living -> if (c.on) "Live is already on: just talk." else "Live is off."
+                else -> { val why = svc.toggleLive(); why.ifBlank { if (c.on) "Live is on: just talk." else "Live is off." } }
+            }
+            Own.CAMERA -> screen(com.tuc6.app.camera.CameraActivity::class.java)
+            Own.SETTINGS -> screen(com.tuc6.app.MainActivity::class.java)
+            Own.CHAT -> screen(ChatActivity::class.java)
+        }
+    }
+
+    /**
+     * An app is to be opened or closed, and none has that name. When some sound like it, which one is
+     * asked; nothing is opened on a guess. False: go on as usual (it may be something on the screen).
+     */
+    internal fun unclear(cmd: QuickCommand, spoken: Boolean): Boolean {
+        val name = (cmd as? QuickCommand.OpenApp)?.name ?: (cmd as? QuickCommand.ForceStop)?.app ?: return false
+        val near = Hearing.near(name, Names.now(), if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE)
+        if (near.isEmpty()) return false
+        choose(name, near, cmd is QuickCommand.ForceStop, spoken)
+        return true
+    }
+
+    /** The AI named an app that sounds nothing like what was said. */
+    internal fun which(w: Mind.Wish.Which, spoken: Boolean) {
+        val options = Hearing.options(w.name, w.app, Names.now(), if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE)
+        if (options.isEmpty()) reply("There is no \"${w.name}\" app on this phone.", spoken)
+        else choose(w.name, options, w.order is QuickCommand.ForceStop, spoken)
+    }
+
+    /** Asks which of [options] was meant by [name]: a tap or a word answers, and is remembered for the next time it sounds like that. */
+    private fun choose(name: String, options: List<String>, close: Boolean, spoken: Boolean) {
+        log.state = ChatLog.State.IDLE
+        val question = "I heard \"$name\". Which one do you mean?"
+        log.choose(question, options) { picked ->
+            if (picked == null) return@choose
+            Names.learn(app, name, picked)
+            val order = "${if (close) "isara" else "buksan"} ang $picked"
+            val cmd = QuickCommand.parse(order) ?: return@choose
+            TucAccessibilityService.instance?.let { it.quick(cmd, order, spoken, addUser = false); return@choose }
+            quick(cmd, order, spoken, addUser = false)
+        }
+        TucAccessibilityService.instance?.status("TUC ▸ WHICH ONE?", options.joinToString("  ·  "))
+        if (spoken) voice.say("Which one: ${options.joinToString(", ")}?") { if (log.choice != null && log.state == ChatLog.State.IDLE) listen() }
+    }
+
+    /** [said] answers the question [choose] asked. Anything else is a new order, and the question is dropped. */
+    internal fun chose(said: String, spoken: Boolean): Boolean {
+        val (words, options) = doubt.also { doubt = null } ?: (null to emptyList())
+        if (words == said && options.isNotEmpty()) {
+            log.add(ChatLog.Who.USER, said)
+            val o = QuickCommand.parse(said)
+            choose((o as? QuickCommand.OpenApp)?.name ?: (o as? QuickCommand.ForceStop)?.app ?: said, options, o is QuickCommand.ForceStop, spoken)
+            return true
+        }
+        val m = log.choice ?: return false
+        val picked = Hearing.pick(said, m.choices, if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE)
+        val none = picked == null && (YesNo.of(said) == false || NONE.matches(said.trim().lowercase().trimEnd('.', '!')))
+        if (picked != null || none) log.add(ChatLog.Who.USER, said)
+        log.pick(m, picked)
+        if (none) reply("OK, tell me again what to open.", spoken)
+        return picked != null || none
+    }
+
+    /** The order was written down twice, in two ways ([Hearing.torn]): the words that come next are to be asked about. */
+    fun doubt(said: String, options: List<String>) { doubt = said to options }
+    private var doubt: Pair<String, List<String>>? = null
+
     // ---- instant commands ----------------------------------------------------------------------------
 
     private fun quick(cmd: QuickCommand, said: String, spoken: Boolean, addUser: Boolean = true) {
         if (addUser) log.add(ChatLog.Who.USER, said)
         if (cmd == QuickCommand.Stop) { halted("", spoken); return }
+        if (unclear(cmd, spoken)) return
         if (cmd is QuickCommand.Scroll) { scroll(cmd.motion, spoken); return }
         log.state = ChatLog.State.THINKING
         scope.launch {
@@ -558,6 +640,7 @@ class Jarvis(private val app: TucApp) {
         /** Hints and notes TUC adds under an answer: for the eye, not the ear. */
         private val NOT_SAID = Regex("(?m)^(↗ .*|\\((?:Say|Sabihin ang) \".*|READING ▸.*)$")
         private val NOWHERE = Rect(0f, 0f, 0f, 0f)
+        private val NONE = Regex("(?:none|neither|none of them|none of these|wala|wala diyan|wala dyan|wala sa kanila|wala po|hindi iyan|hindi yan|hindi iyon)(?: po)?")
         private val SETTING_WORDS = Regex("\\b(wi-?fi|bluetooth|data|hotspot|airplane|display|sound|tunog|battery|baterya|storage|location|notification|settings?|dark mode|nfc|brightness|liwanag|volume|vpn|password|security|wallpaper|font)\\b")
     }
 }

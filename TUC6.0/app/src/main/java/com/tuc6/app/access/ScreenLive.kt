@@ -8,6 +8,7 @@ import com.tuc6.app.voice.Names
 import com.tuc6.core.agent.Direction
 import com.tuc6.core.agent.Halt
 import com.tuc6.core.agent.Motion
+import com.tuc6.core.agent.Own
 import com.tuc6.core.agent.QuickCommand
 import com.tuc6.core.hear.Hearing
 import com.tuc6.core.live.LiveMessage
@@ -66,7 +67,7 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
     fun bar() { if (!svc.busy) svc.agentBar.live(head, words) }
 
     override val tools: List<LiveTool> = LiveTools.screen()
-    override fun system(apps: List<String>) = LiveTools.system(canDo = true, svc.tuc.answerLanguage, apps, name)
+    override fun system() = LiveTools.system(canDo = true, svc.tuc.answerLanguage, name)
 
     override suspend fun look(): LiveTalk.Picture? {
         if (chat.isOpen || svc.busy) return null // the chat is no screen to talk about, and an order needs the screen for itself
@@ -104,6 +105,8 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
             val was = svc.stopAll()
             acted = Acted(QuickCommand.Stop, "It has stopped: $was.", now(), text)
         }
+        // "Patayin ang live" ends it, whatever Gemini makes of that.
+        if (Own.parse(QuickCommand.clean(text)) == QuickCommand.Mine(Own.LIVE, on = false)) { svc.later(300) { if (svc.living) svc.toggleLive() }; return }
         val rest = if (stopped) Halt.parse(text)?.then.orEmpty() else text
         soon?.cancel()
         val scroll = rest.takeIf { it.isNotBlank() }?.let { QuickCommand.parse(it, svc.motionNow) } as? QuickCommand.Scroll ?: return
@@ -233,6 +236,9 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
         val own = QuickCommand.parse(words(), svc.motionNow)
         val quick = QuickCommand.parse(said).let { if (it is QuickCommand.Scroll && own is QuickCommand.Scroll) own else it }
         already(quick, words())?.let { return it }
+        ((quick as? QuickCommand.OpenApp)?.name ?: (quick as? QuickCommand.ForceStop)?.app)?.let { app ->
+            Hearing.misfit(words(), app)?.let { return LiveResult("Not done: they said \"$it\", which does not sound like $app. Ask in a few words which app they mean.") }
+        }
         if (quick == QuickCommand.Stop) return stopNow()
         val result = CompletableFuture<String>()
         scope.launch {

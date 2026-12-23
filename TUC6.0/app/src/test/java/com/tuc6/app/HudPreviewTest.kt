@@ -84,6 +84,13 @@ class HudPreviewTest {
         ctx.tuc.settings.wakeOn = false
         save(activityShot(), "app-brain.png")
         ctx.tuc.settings.wakeOn = true
+        // Not sure which app was said: it asks, and opens nothing by itself.
+        log.clear()
+        log.add(ChatLog.Who.USER, "buksan ang live")
+        log.add(ChatLog.Who.TUC, "⚡ Naka-on na ang Live: magsalita lang po.")
+        log.add(ChatLog.Who.USER, "buksan ang laik")
+        log.choose("Ang dinig ko po ay \"laik\". Alin po rito?", listOf("Live", "Loklok")) {}
+        save(activityShot(), "app-which.png")
         // Listening for an order: the words so far, and the dial breathing with the voice.
         log.clear()
         log.add(ChatLog.Who.USER, "Kumusta")
@@ -206,7 +213,8 @@ class HudPreviewTest {
 
     /** The new choices in Settings: who listens to an order, and how long an arrow stays. */
     @Test fun hearingAndArrowCards() {
-        for ((words, name) in listOf("Gemini writes your words down" to "app-hearing.png", "in a quiet place" to "app-whisper.png", "How long an arrow stays" to "app-arrows.png", "TEACH IT YOUR VOICE" to "app-teach.png")) {
+        ctx.tuc.settings.learnName("laik", "Live")
+        for ((words, name) in listOf("Gemini writes your words down" to "app-hearing.png", "in a quiet place" to "app-whisper.png", "How long an arrow stays" to "app-arrows.png", "TEACH IT YOUR VOICE" to "app-teach.png", "NAMES IT LEARNED FROM YOU" to "app-names.png")) {
             val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
             org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
             val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

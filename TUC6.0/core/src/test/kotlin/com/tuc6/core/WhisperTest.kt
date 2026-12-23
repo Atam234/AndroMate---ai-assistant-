@@ -118,9 +118,9 @@ class WhisperTest {
         assertFalse(Hearing.doubtful("ano ang kapital ng France", names))
         assertTrue(Hearing.doubtful("chapter book scent", names))
         assertTrue(Hearing.doubtful("", names))
-        assertTrue("whispers" in Prompts.hear(emptyList(), w) && "whispers" !in Prompts.hear(emptyList()))
+        assertTrue("whispers" in Prompts.hear(w) && "whispers" !in Prompts.hear())
         assertEquals(Router.Mode.DO, Router.wants(Hearing.repair("puksan ang kukel", names, w)))
     }
 
-    @Test fun orderWordsAreExpected() = assertTrue(Hearing.WORDS.size <= 16 && "buksan" in Hearing.WORDS && "pataas" in Hearing.WORDS)
+    @Test fun orderWordsAreExpected() = assertTrue(Hearing.WORDS.size <= 24 && "buksan" in Hearing.WORDS && "pataas" in Hearing.WORDS)
 }

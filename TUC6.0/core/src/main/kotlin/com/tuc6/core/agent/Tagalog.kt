@@ -16,6 +16,13 @@ object Tagalog {
         "I did not hear you." to "Hindi ko po kayo narinig.", "Call again: \"{x}\"." to "Tawagin ulit ako: \"{x}\".",
         "Say it again after the chime." to "Ulitin po pagkatapos ng tunog.",
         "Open TUC6.0 to chat, or say \"{x}\"." to "Buksan ang TUC6.0 para mag-chat, o sabihin ang \"{x}\".",
+        // which one was meant; TUC's own parts
+        "I heard \"{x}\"." to "Ang dinig ko po ay \"{x}\".", "Which one do you mean?" to "Alin po rito?", "Which one: {x}?" to "Alin po rito: {x}?",
+        "OK, tell me again what to open." to "Sige po, sabihin ulit kung ano ang bubuksan.",
+        "Live is on: just talk." to "Naka-on na ang Live: magsalita lang po.", "Live is already on: just talk." to "Naka-on na po ang Live: magsalita lang.", "Live is off." to "Naka-off na ang Live.",
+        "Live sees your screen, so TUC must be on in Accessibility first." to "Nakikita ng Live ang screen mo, kaya kailangan munang i-on ang TUC sa Accessibility.", "Tap \"Turn on\"." to "Pindutin ang \"Turn on\".",
+        "Sign in with Google first (⚙ Settings ▸ 1): Live talks with Gemini." to "Mag-sign in muna sa Google (⚙ Settings ▸ 1): Gemini ang kausap sa Live.",
+        "Live needs the microphone." to "Kailangan ng Live ang mikropono.", "Tap the microphone button here once to allow it." to "Pindutin nang isang beses ang mic dito para payagan.",
         // done at once
         "Opened the camera." to "Binuksan ko na ang camera.", "Opened {x}." to "Binuksan ko na ang {x}.", "Closed the background apps." to "Isinara ko na ang mga app sa likod.",
         "Closed {x}." to "Isinara ko na ang {x}.", "There is no \"{x}\" app on this phone." to "Walang \"{x}\" na app sa phone na ito.", "There is no \"{x}\" app." to "Walang \"{x}\" na app.",

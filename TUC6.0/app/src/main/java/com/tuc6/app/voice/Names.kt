@@ -6,7 +6,9 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.provider.ContactsContract
 import com.tuc6.app.agent.Apps
+import com.tuc6.app.tuc
 import com.tuc6.core.hear.Hearing
+import com.tuc6.core.snap.TextMatch
 
 /**
  * The names an order can hold on this phone, for matching what was heard by sound. The people come
@@ -27,11 +29,20 @@ object Names {
         Thread { runCatching { cached = read(ctx.applicationContext) } }.start()
     }
 
+    /** "Layb" turned out to be Live: from now on it is, on this phone. An app's own name never comes to mean another one. */
+    fun learn(ctx: Context, heard: String, meant: String) {
+        val h = TextMatch.normalize(heard)
+        if (h.isEmpty() || h == TextMatch.normalize(meant) || cached.apps.any { TextMatch.normalize(it) == h }) return
+        ctx.tuc.settings.learnName(h, meant)
+        cached = Hearing.Names(cached.apps, cached.people, ctx.tuc.settings.namesLearned)
+    }
+    fun forgetLearned(ctx: Context) { ctx.tuc.settings.forgetNames(); cached = Hearing.Names(cached.apps, cached.people) }
+
     /** Reads them anew next time (an app was added, or another test starts). */
     @androidx.annotation.VisibleForTesting
     fun forget() { readAt = 0L }
 
-    private fun read(ctx: Context) = Hearing.Names(Apps.list(ctx).map { it.label }.filter { it.isNotBlank() }.distinct(), people(ctx))
+    private fun read(ctx: Context) = Hearing.Names(Apps.list(ctx).map { it.label }.filter { it.isNotBlank() }.distinct(), people(ctx), ctx.tuc.settings.namesLearned)
 
     private fun people(ctx: Context): List<String> {
         if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return emptyList()

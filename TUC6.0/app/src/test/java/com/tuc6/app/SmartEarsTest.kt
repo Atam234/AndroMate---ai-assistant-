@@ -53,6 +53,8 @@ class SmartEarsTest {
     private val ctx: Context = ApplicationProvider.getApplicationContext()
     private val bodies = CopyOnWriteArrayList<String>()
     @Volatile private var says = "buksan ang pesbuk"
+    /** What it says the first times, before [says]. */
+    private val firstSays = java.util.concurrent.ConcurrentLinkedQueue<String>()
     @Volatile private var code = 200
     /** Google's live speech-to-text; null: it does not exist for this key. */
     @Volatile private var writer: FakeLive? = null
@@ -69,7 +71,7 @@ class SmartEarsTest {
                 if (request.getHeader("Upgrade") != null) return writer?.upgrade() ?: MockResponse().setResponseCode(404)
                 bodies += request.body.readUtf8()
                 if (code != 200) return MockResponse().setResponseCode(code).setBody("""{"error":{"code":$code,"message":"no"}}""")
-                val piece = """{"candidates":[{"content":{"parts":[{"text":"$says"}]}}]}"""
+                val piece = """{"candidates":[{"content":{"parts":[{"text":"${firstSays.poll() ?: says}"}]}}]}"""
                 return if ("alt=sse" in request.path.orEmpty()) MockResponse().setHeader("Content-Type", "text/event-stream").setBody("data: $piece\r\n\r\n")
                 else MockResponse().setBody(piece)
             }
@@ -78,7 +80,7 @@ class SmartEarsTest {
         GeminiSetup.server = "http://127.0.0.1:${server.port}"
         ctx.tuc.settings.brain = ProviderConfig(ProviderKind.GEMINI, GeminiSetup.server, "AQ.k", "gemini-3.8-flash")
         shadowOf(ctx as Application).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        installed("com.facebook.katana", "Facebook"); installed("com.google.android.youtube", "YouTube")
+        installed("com.facebook.katana", "Facebook"); installed("com.google.android.youtube", "YouTube"); installed("com.loklok", "Loklok")
         SmartEars.forgive()
         internet(true)
         writer = null
@@ -133,7 +135,7 @@ class SmartEarsTest {
         assertEquals("", error)
         val sent = bodies.single().replace("\\/", "/")
         assertTrue("audio/wav" in sent && "UklGR" in sent) // a WAV file ("RIFF")
-        assertTrue("Facebook" in sent && "YouTube" in sent) // Gemini is told what is on this phone
+        assertTrue("Loklok" !in sent) // Gemini is not told which apps there are: it would hear one in every unclear word
         assertEquals(0, ready) // said in one breath: no chime in the middle of it
     }
 
@@ -166,6 +168,33 @@ class SmartEarsTest {
         assertEquals(1f, Softly.volume(ctx), 0f)
     }
     private lateinit var whispered: Tape
+
+    /** What happened on the phone: "buksan ang live" was answered with "Oo, bubuksan ko ang Loklok", and that was taken for the order. */
+    @Test fun whatGeminiAnswersIsNotTakenForTheOrder() {
+        firstSays += "Oo, bubuksan ko ang Loklok."
+        says = "buksan ang layb"
+        val tape = afterTheName()
+        listen(tape)
+        say(tape, sound(1200, voice = 0.02f) + sound(2000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals(listOf("buksan ang Live"), heard)
+        assertEquals(2, bodies.size)
+        // Written so by the live line: the sound itself is heard again.
+        heard.clear(); bodies.clear(); says = "HEARD: buksan ang live"
+        writes("oo bubuksan", "Oo, bubuksan ko ang Loklok")
+        listen(afterTheName().also { whispered = it })
+        say(whispered, sound(1200, voice = 0.02f) + sound(3000))
+        waitFor("the order again") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals(listOf("buksan ang live"), heard)
+        assertTrue(bodies.single(), "bubuksan ko ang Loklok" !in bodies.single())
+        // Nothing but answers: then nothing was heard, and nothing is opened.
+        heard.clear(); writer = null; says = "Sige, bubuksan ko ang Loklok"
+        listen(afterTheName().also { whispered = it })
+        say(whispered, sound(1200, voice = 0.02f) + sound(3000))
+        waitFor("no order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertTrue(heard.isEmpty())
+        assertEquals("I did not hear you.", error)
+    }
 
     @Test fun aWhisperThatMakesNoOrderIsHeardOnceMore() {
         writes("chapter", "chapter book scent")
@@ -214,7 +243,7 @@ class SmartEarsTest {
         assertTrue("$quiet ms", quiet in 540..700) // a whole order: no long wait
         val line = google.lines.single()
         assertEquals("gemini-3.5-transcribe-live", line.model)
-        assertTrue("Facebook" in line.got.first().toString())
+        assertTrue(line.got.first().toString().let { "buksan ang live" in it && "Loklok" !in it })
         assertTrue(SmartEars.last, "Transcribe" in SmartEars.last)
     }
 

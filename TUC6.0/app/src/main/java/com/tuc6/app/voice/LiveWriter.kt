@@ -6,6 +6,7 @@ import com.tuc6.app.brain.GeminiSetup
 import com.tuc6.app.live.LiveLine
 import com.tuc6.app.tuc
 import com.tuc6.core.hear.Hearing
+import com.tuc6.core.hear.Lift
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.live.HearingHints
 import com.tuc6.core.live.LiveLadder
@@ -13,7 +14,6 @@ import com.tuc6.core.live.LiveMessage
 import com.tuc6.core.live.LiveWire
 import com.tuc6.core.live.LiveWords
 import com.tuc6.core.llm.GeminiModels
-import com.tuc6.core.wake.Agc
 
 /**
  * Writes an order down while it is being said: the sound goes to Gemini's live speech-to-text as it
@@ -21,13 +21,13 @@ import com.tuc6.core.wake.Agc
  * The line opens at once; sound goes out only from the moment someone speaks. The tape keeps
  * everything, so a line that comes late, or breaks, loses nothing. [onWords] runs on the line's thread.
  */
-internal class LiveWriter(private val ctx: Context, private val tape: Tape, private val names: Hearing.Names, private val onWords: (String) -> Unit) {
+internal class LiveWriter(private val ctx: Context, private val tape: Tape, /** The names to choose from, when a question about them is open. */ private val options: List<String>, private val onWords: (String) -> Unit) {
     val model = GeminiModels.writer(ctx.tuc.settings.geminiLiveModels)
     private val ladder = LiveLadder(listOf(model), levels[model] ?: LiveWire.Level.FULL)
     private val words = LiveWords(sentences = true)
     private var line: LiveLine? = null
     private var sent = -1
-    private var agc = Agc()
+    private var lift = Lift()
     private var done: ((String?) -> Unit)? = null
     private var ending = false
     private var dead = false
@@ -43,7 +43,7 @@ internal class LiveWriter(private val ctx: Context, private val tape: Tape, priv
     private fun open() = synchronized(this) {
         if (dead) return@synchronized
         val s = ctx.tuc.settings
-        val hints = HearingHints(if (s.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), Hearing.vocabulary(names.apps))
+        val hints = HearingHints(if (s.voiceLanguage.startsWith("en")) listOf("en-US", "fil-PH") else listOf("fil-PH", "en-US"), Hearing.vocabulary(options))
         line = LiveLine(GeminiSetup.server, s.brain.apiKey, LiveWire.write(model, hints, ladder.level), ::got, ::ended)
     }
 
@@ -56,10 +56,8 @@ internal class LiveWriter(private val ctx: Context, private val tape: Tape, priv
         if (pcm.isEmpty()) return@synchronized
         sent += pcm.size
         // A quiet voice, or a whisper, is lifted on its way.
-        agc.maxGain = Agc.liftFor(tape.roomDb)
-        val f = FloatArray(pcm.size) { pcm[it] / 32768f }
-        agc.process(f)
-        for (i in f.indices) pcm[i] = (f[i] * 32767f).toInt().toShort()
+        lift.most = Lift.mostIn(tape.roomDb)
+        lift.process(pcm)
         for (i in pcm.indices step PIECE) l.send(LiveWire.sound(pcm.copyOfRange(i, minOf(i + PIECE, pcm.size))))
         if (ending) l.send(LiveWire.endOfSound())
     }
@@ -85,7 +83,7 @@ internal class LiveWriter(private val ctx: Context, private val tape: Tape, priv
             if (from !== line || dead) return
             val why = LiveLadder.why(code, reason, wasReady)
             // From the start of the order again: the tape has it all.
-            sent = -1; words.clear(); agc = Agc()
+            sent = -1; words.clear(); lift = Lift()
             if (++tries < MOST_TRIES && ladder.next(why)) { open(); return }
             dead = true
             rest(why, reason)

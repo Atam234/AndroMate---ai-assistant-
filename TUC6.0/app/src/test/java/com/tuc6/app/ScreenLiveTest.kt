@@ -125,6 +125,16 @@ class ScreenLiveTest {
         assertTrue(service.living)
     }
 
+    @Test fun anAppNobodyNamedIsNotOpenedAndLiveEndsWhenTold() {
+        user("buksan mo ang laik")
+        val r = call("do_order", """"order":"open Loklok"""")
+        assertTrue(r, r.startsWith("Not done") && "laik" in r)
+        assertTrue(service.living)
+        line.content(""""turnComplete":true""")
+        user("patayin mo na ang live")
+        waitFor("the end of Live") { !service.living }
+    }
+
     @Test fun anOrderNobodyHeardWaitsForATap() {
         val n = line.answers().size
         val audio = ctx.getSystemService(AudioManager::class.java)

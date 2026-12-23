@@ -131,6 +131,15 @@ class Settings(context: Context) {
         get() = p.getBoolean("wake.on", true)
         set(v) = p.edit().putBoolean("wake.on", v).apply()
 
+    /** Names this person picked for words that were written down wrongly, "layb" → Live ([com.tuc6.core.hear.Hearing.Names.learned]). Newest last. */
+    val namesLearned: Map<String, String>
+        get() = p.getString("names.learned", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+    fun learnName(heard: String, meant: String) {
+        val all = (namesLearned - heard).toList() + (heard to meant)
+        p.edit().putString("names.learned", all.takeLast(80).joinToString("\n") { "${it.first}\t${it.second}" }).apply()
+    }
+    fun forgetNames() = p.edit().remove("names.learned").apply()
+
     /** The name that wakes TUC. "Jarvis" is tuned on-device; other names are spelled for the model too. */
     var wakeName: String
         get() = p.getString("wake.name", "Jarvis")!!.ifBlank { "Jarvis" }

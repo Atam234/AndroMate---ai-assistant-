@@ -330,9 +330,14 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             extra.addView(chip("Yes, do it", Glyph.CHECK, Hud.CYAN) { log.answer(m, true) })
             extra.addView(chip("No", Glyph.CROSS, Hud.AMBER) { log.answer(m, false) })
         }
+        if (m.pick != null) {
+            for (o in m.choices) extra.addView(chip(o, if (o == com.tuc6.core.agent.Own.LIVE.title) Glyph.LIVE else Glyph.CHECK, Hud.CYAN) { log.pick(m, o) })
+            extra.addView(chip("None", Glyph.CROSS, Hud.AMBER) { log.pick(m, null) })
+        }
+        m.picked?.let { extra.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it.isBlank()) "✗ None" else "✓ $it"; setPadding(0, dp(6), 0, 0) }) }
         m.answered?.let { extra.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it) "✓ Yes" else "✗ No"; setPadding(0, dp(6), 0, 0) }) }
         // Any answer longer than a line can be read aloud, to its end.
-        if (m.who == ChatLog.Who.TUC && m.question == null && m.text.length >= READABLE && !m.text.startsWith("⟳")) {
+        if (m.who == ChatLog.Who.TUC && m.question == null && m.choices.isEmpty() && m.text.length >= READABLE && !m.text.startsWith("⟳")) {
             val on = tuc.jarvis.reads(m)
             extra.addView(chip(if (on) "Stop reading" else "Read aloud", if (on) Glyph.STOP else Glyph.SOUND, if (on) Hud.AMBER else Hud.CYAN) { tuc.jarvis.readAloud(m) })
         }
@@ -406,7 +411,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
 
     private fun live() {
         val svc = TucAccessibilityService.instance ?: return toast("Live needs TUC on in Accessibility.")
-        svc.toggleLive()
+        svc.toggleLive().takeIf { it.isNotBlank() }?.let { log.add(ChatLog.Who.SYSTEM, it) }
     }
 
     private fun newChat() { log.clear(); input.setText("") }

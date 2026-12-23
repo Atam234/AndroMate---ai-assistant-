@@ -150,3 +150,20 @@ fan are heard even now.
 "tigil" 4 to 8 of 27, "tama na" 2 to 4 of 18, "hinto" 0 to 3 of 18; "pataas" and "scroll up" 16 to 22 of 36; and "pababa" was taken for
 up 31 times. So only "stop" works without the name, and only while something runs. In 7 minutes of talk full of sound-alikes
 ("shop", "top", "stopped") it was heard wrongly 10 times.
+
+## What reaches Gemini of a quiet order
+
+Measured for 7.5.0 with `tools/kws-eval/lift.py`: 36 short English orders (three synthetic voices) at 45 and 50 dB SPL, said or whispered, plain
+or with what happens around a real phone. "Old" lifted by the loudest moment, "new" is `core/hear/Lift.kt`. The figure is the
+share of letters a small English recognizer got wrong; it is no Gemini, so only the difference between old and new counts.
+
+| Letters wrong, % (voice 50 dB, voice 45 dB, voice 50 dB beside a fan, whisper 50 dB) | live line, old | live line, new | recording, old | recording, new |
+|---|---|---|---|---|
+| plain | 10, 12, 18, 26 | 10, 10, 17, 26 | 10, 9, 18, 25 | 10, 10, 17, 26 |
+| a table or bus rumbles | 11, 15, 28, 27 | 8, 13, 15, 28 | 11, 13, 19, 26 | 8, 9, 16, 27 |
+| a tap on the phone just before | 23, 41, 55, 43 | 7, 10, 18, 26 | 34, 50, 70, 49 | 7, 10, 18, 26 |
+| the voice sinks at the end | 13, 28, 45, 31 | 14, 23, 39, 30 | 11, 24, 37, 29 | 14, 23, 38, 29 |
+| all | 27 | 18 | 27 | 18 |
+
+So the gain is after a tap (the phone put down, picked up, a cup) and in a rumble. In a clean recording nothing changed, and a
+whisper is not understood better by lifting alone. How a real phone, a real quiet Filipino voice and Gemini itself do is not measured.

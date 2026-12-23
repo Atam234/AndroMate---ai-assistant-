@@ -167,16 +167,16 @@ class HearingTest {
         assertEquals(Endpointer.State.NOTHING, run(Endpointer(), ShortArray(400 * 16), sound(7000)).first)
     }
 
-    @Test fun theOrderGoesToGeminiAsSoundWithTheAppNames() {
+    @Test fun theOrderGoesToGeminiAsSoundWithoutTheAppNames() {
         var body = ""
         val http = HttpTransport { _, _, b -> body = b; """{"candidates":[{"content":{"parts":[{"text":"\"buksan ang Facebook\"\n"}]}}]}""" }
         val brain = TucBrain(LlmClient(ProviderConfig(ProviderKind.GEMINI, "http://x", "k", "gemini-3.5-flash-lite"), http))
         val wav = Wav.of(sound(500, voice = 0.02f))
         assertEquals("RIFF", String(wav, 0, 4)); assertEquals(44 + 500 * 32, wav.size)
         assertTrue((44 until wav.size step 2).maxOf { kotlin.math.abs((wav[it].toInt() and 0xFF) or (wav[it + 1].toInt() shl 8)) } > 6000) // a quiet voice is lifted
-        assertEquals("buksan ang Facebook", brain.hear(wav, apps))
-        assertTrue("audio/wav" in body && "GCash" in body && "minimal" in body)
+        assertEquals("buksan ang Facebook", brain.hear(wav))
+        assertTrue("audio/wav" in body && "ElevenReader" !in body && "minimal" in body)
         val silent = TucBrain(LlmClient(ProviderConfig(ProviderKind.GEMINI, "http://x", "k", "m"), { _, _, _ -> """{"candidates":[{"content":{"parts":[{"text":"(nothing)"}]}}]}""" }))
-        assertEquals("", silent.hear(wav, apps))
+        assertEquals("", silent.hear(wav))
     }
 }

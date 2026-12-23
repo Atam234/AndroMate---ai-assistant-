@@ -1,5 +1,6 @@
 package com.tuc6.core.agent
 
+import com.tuc6.core.hear.Hearing
 import com.tuc6.core.web.LookUp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -43,6 +44,8 @@ object Mind {
         data class Talk(val question: String) : Wish()
         /** It is not clear what is wanted: ask this. */
         data class Ask(val question: String) : Wish()
+        /** [order] is about the app [app], but what was said there sounds like something else, [name]: it only guessed, so ask. */
+        data class Which(val name: String, val app: String, val order: QuickCommand) : Wish()
         /** Find this out on the internet. */
         data class Find(val what: LookUp) : Wish()
         data object Stop : Wish()
@@ -58,7 +61,7 @@ object Mind {
     val CAN = listOf(
         "scroll up", "scroll down", "scroll left", "scroll right", "scroll up a little", "scroll down 3 times", "scroll up to the end", "scroll down to the end", "keep scrolling down", "scroll down until Bluetooth",
         "go back", "go home", "recent apps", "notifications", "quick settings", "screenshot", "lock phone",
-        "open YouTube", "close YouTube", "close all apps", "clear cache",
+        "open YouTube", "close YouTube", "start live", "stop live", "open TUC camera", "open TUC settings", "close all apps", "clear cache",
         "turn on wifi", "turn off bluetooth", "turn on mobile data", "turn on airplane mode", "turn on do not disturb", "turn on auto-rotate", "turn on location", "turn on dark mode", "turn on battery saver", "turn on nfc", "turn on auto brightness", "turn on flashlight",
         "volume up", "volume down", "volume 40%", "mute", "unmute", "brightness up", "brightness down", "brightness 40%",
         "play", "pause", "next song", "previous song",
@@ -85,6 +88,8 @@ object Mind {
         append("How to understand them:\n")
         append("- They speak Tagalog, Taglish or English. pataas, paitaas, taas, akyat = up; pababa, ibaba, baba = down; kaliwa = left; kanan = right; konti = a little; tuloy-tuloy = keep going; tigil, hinto, tama na, wag na = stop. \"Scroll up\" shows what is higher on the page.\n")
         append("- Their words were often written down by ear").append(if (whispered) ", this time from a whisper, where b sounds like p, d like t, g like k, v like f" else "").append(": when a word makes no sense, take the one that sounds like it and fits what is going on (\"pesbuk\" is Facebook).\n")
+        append("- \"Live\" (also written layb, laiv, life) is Jarvis' own live talk, no app: \"buksan ang live\", \"mag-live tayo\" = start live.\n")
+        append("- Open or close only an app they named or described. When the name is unclear, or not among their apps, give it just as it was said (open layb): the phone finds it by its sound. Never put another app in its place.\n")
         append("- A correction (\"hindi, pataas\", \"no, the other one\", \"mali\") changes the last order: give the corrected order in full. \"Ulit\", \"isa pa\", \"more\" repeat it. \"Gawin mo na\", \"sige\" and \"oo\" after you spoke of doing something mean: do it now.\n")
         append("- A complaint is a wish: \"ang dilim\" wants more brightness, \"ang ingay\" less volume, \"ang init ng phone\" the apps closed.\n")
         append("- Prefer do over work whenever its orders are enough. Opening an app and then doing something inside it is work.\n")
@@ -109,6 +114,7 @@ object Mind {
 
     /** What follows [system] when the words come as a recording: they are written down first, then replied to. [guess]: a first write-up of it. */
     fun byEar(guess: String) = "\n\nThis time what they say comes as a recording. First write, on a line of its own, HEARD: and then exactly the words they said, in the language they said them (without the name Jarvis, a beep or voices in the background). " +
+        "They speak to you, so it is an order or a question (\"buksan mo\"), never what you would answer (\"oo, bubuksan ko\"). A name you are not sure of is written the way it sounds, not as an app you know of. " +
         "On the next line comes your reply to those words, in one of the two ways above. When nobody speaks to the phone, write only: HEARD: (nothing)" +
         if (guess.isBlank()) "" else "\nSomeone who listened badly wrote down: \"${clip(guess, 200)}\". It may be wrong; trust your own ears."
 
@@ -186,6 +192,10 @@ object Mind {
             if (!harmless) return Wish.See(said)
         }
         if (wish is Wish.Do) {
+            for (o in wish.orders) {
+                val app = (o as? QuickCommand.OpenApp)?.name ?: (o as? QuickCommand.ForceStop)?.app ?: continue
+                Hearing.misfit(said, app)?.let { return Wish.Which(it, app, o) }
+            }
             val own = plainWay(said) ?: return wish
             return wish.copy(orders = wish.orders.map { if (it is QuickCommand.Scroll && it.motion.direction == own.opposite()) QuickCommand.Scroll(it.motion.copy(direction = own)) else it })
         }

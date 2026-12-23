@@ -210,6 +210,7 @@ class TucAccessibilityService : AccessibilityService() {
      */
     private fun route(text: String, spoken: Boolean, inApp: Boolean = false) {
         val said = Wake.command(text, tuc.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
+        if (tuc.jarvis.chose(said, spoken)) return
         if (questionOpen) YesNo.of(said)?.let { chat.add(ChatLog.Who.USER, said); answerOpen(it); return }
         val halt = Halt.parse(said) ?: Halt().takeIf { doing().isNotBlank() && Halt.meant(said) }
         if (halt != null) {
@@ -268,6 +269,7 @@ class TucAccessibilityService : AccessibilityService() {
                 null -> follow(said, spoken, mode, added = true)
                 is Mind.Wish.Do -> { pendingGoal = null; quick(wish.orders, said, spoken, addUser = false, words = wish.words) }
                 is Mind.Wish.Work -> runAgent(wish.goal, spoken, addUser = false)
+                is Mind.Wish.Which -> tuc.jarvis.which(wish, spoken)
                 is Mind.Wish.Show -> ask("show me ${wish.thing}", spoken, addUser = false)
                 is Mind.Wish.See -> ask(said, spoken, addUser = false)
                 is Mind.Wish.Read -> readScreen(said, wish.whole, addUser = false)
@@ -715,6 +717,7 @@ class TucAccessibilityService : AccessibilityService() {
         if (cmds.singleOrNull() == QuickCommand.Stop) { halted(said, spoken, addUser); return }
         if (addUser) chat.add(ChatLog.Who.USER, said)
         val only = cmds.singleOrNull()
+        if (only != null && live == null && tuc.jarvis.unclear(only, spoken)) return
         if (only is QuickCommand.Scroll && turned(only.motion, spoken)) return
         val meanwhile = cmds.all(::aside) && doing().isNotBlank()
         if (!meanwhile) clearTheWay()
@@ -813,7 +816,8 @@ class TucAccessibilityService : AccessibilityService() {
         fun on() { reader.unhold(); scroller.unhold() } // what was held to listen goes on
         if (live?.orderEnded(say) == true) { on(); return }
         status("$name ▸ ⚡ DONE", say)
-        if (aloud.isNotBlank() && (reader.running || aloud(spoken))) voice.say(aloud) { on() } else on()
+        // Live has the microphone now ("buksan ang live"): it would take TUC's own voice for yours and answer it.
+        if (live == null && aloud.isNotBlank() && (reader.running || aloud(spoken))) voice.say(aloud) { on() } else on()
     }
 
     // ---- the agent: does what you order --------------------------------------------------------------
@@ -1071,18 +1075,18 @@ class TucAccessibilityService : AccessibilityService() {
     /** An order is being carried out, or its question waits for a yes. */
     internal val busy: Boolean get() = agentCancel != null || scroller.motion != null || agentBar.asking
 
-    fun toggleLive() {
-        if (live != null) { stopLive(); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ OFF"); return }
-        if (tuc.settings.liveKeyOrBrain.isBlank()) { chat.add(ChatLog.Who.SYSTEM, "Sign in with Google first (⚙ Settings ▸ 1): Live talks with Gemini."); return }
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            chat.add(ChatLog.Who.SYSTEM, "Live needs the microphone. Tap the microphone button here once to allow it."); return
-        }
+    fun toggleLive(): String {
+        if (live != null) { stopLive(); chat.add(ChatLog.Who.SYSTEM, "LIVE ▸ OFF"); return "" }
+        if (tuc.settings.liveKeyOrBrain.isBlank()) return "Sign in with Google first (⚙ Settings ▸ 1): Live talks with Gemini."
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            return "Live needs the microphone. Tap the microphone button here once to allow it."
         reader.stop(silent = true); player.stop(silent = true); hush()
         ear.pause() // Live needs the microphone
         chat.close()
         chat.state = ChatLog.State.LIVE
         chat.setLive(true)
         live = ScreenLive(this, scope).also { it.start() }
+        return ""
     }
 
     internal fun stopLive() {

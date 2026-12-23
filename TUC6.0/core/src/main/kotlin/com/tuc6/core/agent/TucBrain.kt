@@ -81,9 +81,10 @@ class TucBrain(
         return Answer("", listOf(PlacedMark(MarkShape.ARROW, e.bounds, e.text, Certainty.CONFIRMED, elementId = e.id)), quick = true)
     }
 
-    /** What the person said in [wav], in their own words; "" when nobody spoke. [apps]: names it may hear; [doing]: what TUC does meanwhile. */
-    fun hear(wav: ByteArray, apps: List<String>, how: Sound.How = Sound.How.VOICE, doing: String = ""): String =
-        said(ears.ask(VisionRequest("", Prompts.hear(apps, how, doing), null, 0, 0, Thinking.MINIMAL, wav))).replace(Regex("\\s+"), " ")
+    /** What the person said in [wav], in their own words; "" when nobody spoke, or it only answered. [doing]: what TUC does meanwhile. */
+    fun hear(wav: ByteArray, how: Sound.How = Sound.How.VOICE, doing: String = ""): String =
+        said((if (how == Sound.How.WHISPER) brain else ears).ask(VisionRequest("", Prompts.hear(how, doing), null, 0, 0, Thinking.MINIMAL, wav))).replace(Regex("\\s+"), " ")
+            .takeUnless { Hearing.isReply(it) || '{' in it }.orEmpty()
 
     /**
      * One thought ([Mind]): what [said] is answered with, or what has to be done; null when the reply
@@ -95,16 +96,23 @@ class TucBrain(
         return Mind.read((if (Depth.hard(said)) brain else talker).stream(req) { soFar -> Mind.words(soFar)?.let(onText) }, said)
     }
 
-    /** The same from the sound itself, which says more than words written down in haste: what was heard, and the reply to it. */
-    fun replyTo(wav: ByteArray, guess: String, now: Now, apps: List<String>, about: String = "", how: Sound.How = Sound.How.VOICE): Pair<String, Mind.Reply?> {
-        val req = VisionRequest(Mind.system(language, apps, about, how == Sound.How.WHISPER) + Mind.byEar(guess), Mind.turn("(in the recording)", now), null, 0, 0, Thinking.MINIMAL, wav)
+    /**
+     * The same from the sound itself, which says more than words written down in haste: what was heard,
+     * and the reply to it. It is not told which apps there are: it would hear one of them in every
+     * unclear word. What it answers is never taken for what was said ([Hearing.isReply]); then the
+     * words are asked for once more, and nothing else.
+     */
+    fun replyTo(wav: ByteArray, guess: String, now: Now, about: String = "", how: Sound.How = Sound.How.VOICE): Pair<String, Mind.Reply?> {
+        val req = VisionRequest(Mind.system(language, emptyList(), about, how == Sound.How.WHISPER) + Mind.byEar(guess), Mind.turn("(in the recording)", now), null, 0, 0, Thinking.MINIMAL, wav)
         // A whisper is hard to hear: the better model listens.
         val all = (if (how == Sound.How.WHISPER) brain else ears).ask(req).trim()
-        // Without that line it either only wrote down the words, or only replied (to what [guess] says, then).
         val line = all.lineSequence().firstOrNull { it.trim().startsWith("HEARD:", ignoreCase = true) }
-            ?: return if (guess.isNotBlank()) guess to Mind.read(all, guess) else said(all).takeIf { '{' !in it && '\n' !in it }.orEmpty() to null
-        val heard = said(line.substringAfter(':')).replace(Regex("\\s+"), " ")
-        return heard to if (heard.isBlank()) null else Mind.read(all.substringAfter(line), heard)
+        // Without that line it only replied, to what [guess] says if there is one.
+        if (line == null && guess.isNotBlank()) return guess to Mind.read(all, guess)
+        // Or it only wrote the words. An order is one; anything else may be its answer.
+        val heard = line?.let { said(it.substringAfter(':')).replace(Regex("\\s+"), " ") } ?: said(all).takeIf { '\n' !in it && '?' !in it && !Hearing.isReply(it) && QuickCommand.parse(it) != null }
+        if (heard == null || Hearing.isReply(heard)) return hear(wav, how, now.doing) to null
+        return heard to if (heard.isBlank()) null else line?.let { Mind.read(all.substringAfter(it), heard) }
     }
 
     /** The answer to [asked] out of what the web had ([Web.find]). */

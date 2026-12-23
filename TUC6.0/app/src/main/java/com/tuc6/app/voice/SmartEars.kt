@@ -24,6 +24,7 @@ import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Endpointer
 import com.tuc6.core.hear.Finish
 import com.tuc6.core.hear.Hearing
+import com.tuc6.core.hear.Lift
 import com.tuc6.core.hear.Sound
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.hear.Wav
@@ -72,9 +73,11 @@ class SmartEars(private val ctx: Context) {
         val names = Names.now()
         val name = ctx.tuc.settings.wakeName
         val doing = ctx.tuc.jarvis.doing()
+        // A question like "Live, or Loklok?" is open: then those are the words to expect.
+        val options = ctx.tuc.chat.choice?.choices.orEmpty()
         // The recording can begin with the name itself; the name alone is not an order.
         fun order(said: String) = Wake.command(said, name) ?: said
-        if (LiveWriter.usable(ctx)) mine.writer = LiveWriter(ctx, tape, names) { soFar ->
+        if (LiveWriter.usable(ctx)) mine.writer = LiveWriter(ctx, tape, options) { soFar ->
             tape.patienceMs = Finish.quietMs(soFar, names, name)
             main.post { if (current() && !tape.over) order(soFar).takeIf { it.isNotBlank() }?.let(onPartial) }
         }
@@ -96,14 +99,18 @@ class SmartEars(private val ctx: Context) {
                 Softly.said(tape.soft)
                 val stopped = System.nanoTime()
                 val quiet = tape.quietMs
-                fun heard(said: String, by: String, reply: Mind.Reply? = null) {
+                val room = tape.roomDb
+                fun heard(said: String, by: String, reply: Mind.Reply? = null, first: String = "") {
                     if (!current()) return
                     drop(); fails = 0
                     last = "Your last order${if (how == Sound.How.WHISPER) ", a whisper," else ""} was understood ${"%.1f".format(java.util.Locale.US, (quiet + (System.nanoTime() - stopped) / 1_000_000) / 1000f)} s after your last word ($by)."
                     val order = order(said)
                     if (order.isBlank()) { onNothing(NOTHING); return }
                     val text = Hearing.repair(order, names, how)
-                    if (reply != null) ctx.tuc.jarvis.foresee(text, reply)
+                    // Heard twice, and it was "loy" once and "Loklok" the next time: that is worth a question.
+                    val torn = if (first.isBlank()) emptyList() else Hearing.torn(order(first), text, names, how)
+                    if (torn.isNotEmpty()) ctx.tuc.jarvis.doubt(text, torn)
+                    else if (reply != null) ctx.tuc.jarvis.foresee(text, reply)
                     onText(text)
                 }
                 var asked = false
@@ -120,15 +127,16 @@ class SmartEars(private val ctx: Context) {
                     val now = jarvis.now(); val about = jarvis.about()
                     Thread {
                         val r = runCatching {
-                            if (jarvis.wordsOnly) ctx.tuc.brain().hear(Wav.of(pcm), names.apps, how, doing) to null
-                            else ctx.tuc.brain().replyTo(Wav.of(pcm), otherwise, now, names.apps, about, how)
+                            val wav = Wav.of(Lift.all(pcm, room))
+                            if (jarvis.wordsOnly) ctx.tuc.brain().hear(wav, how, doing) to null
+                            else ctx.tuc.brain().replyTo(wav, otherwise, now, about, how)
                         }
                         main.post {
                             if (!current()) return@post
                             val said = r.getOrNull()?.first.orEmpty()
                             if (said.isBlank() && otherwise.isNotBlank()) heard(otherwise, "words as they came")
                             else if (r.isFailure) broken("Gemini could not listen just now.")
-                            else heard(said, "the sound itself", r.getOrNull()?.second)
+                            else heard(said, "the sound itself", r.getOrNull()?.second, first = otherwise)
                         }
                     }.start()
                 }
@@ -140,7 +148,8 @@ class SmartEars(private val ctx: Context) {
                  * AI gets the sound, not a doubtful write-up of it, and it still is one question.
                  */
                 fun written(said: String) {
-                    if (said.isBlank()) again()
+                    if (said.isBlank() || Hearing.isReply(order(said))) again()
+                    else if (options.isNotEmpty() && Hearing.pick(order(said), options, how) != null) heard(said, by)
                     else if (Hearing.doubtful(order(said), names) || how == Sound.How.WHISPER && !clear(Hearing.repair(order(said), names, how))) again(said)
                     else heard(said, by)
                 }

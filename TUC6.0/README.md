@@ -163,18 +163,23 @@ soft until you speak aloud again. In Live the phone's own noise suppressor, whic
 Settings ▸ card 4 has a switch for hearing whispers and one for answering softly. Numbers and limits:
 [docs/wake-eval.md](docs/wake-eval.md).
 
-<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"> <img src="docs/app-teach.png" width="240"></p>
+<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"> <img src="docs/app-teach.png" width="240"> <img src="docs/app-which.png" width="240"></p>
 
 **Understanding the order** (`voice/SmartEars.kt`, `voice/LiveWriter.kt`, `core/hear/`). With Gemini signed in
 and internet, TUC records the order itself, from the name until you have finished (`Endpointer`: it measures the
-room first, so a quiet voice counts and a fan does not), lifts it to a clear volume and streams it to Gemini's
-live speech-to-text *while you speak*, told which apps are on the phone. You see the words as you say them, and
+room first, so a quiet voice counts and a fan does not), lifts it to a clear volume (`Lift`: by how loud the voice is,
+without the rumble below it, so a tap on the phone no longer leaves a soft order too soft to hear) and streams it to Gemini's
+live speech-to-text *while you speak*. It is told the words of an order but not which apps are on the phone:
+with that list an unclear *"live"* came out as *"Loklok"*. You see the words as you say them, and
 they decide how long a silence means "done" (`Finish`): a whole order (*"buksan ang YouTube"*) is carried out after
 0.6 s, one that may go on after 0.9 s, an open one (*"buksan ang…"*) gets 1.9 s. If the live line breaks, the order
 is sent again from its start; if it does not work at all, the whole recording goes to the chat model as before.
 Settings ▸ card 4 shows how long the last order took. Then, on the phone, `Hearing` matches names *by
 sound* in the Filipino way (f/p, v/b, z/s, "tsad jipiti"): *"buksan ang pesbuk"* opens Facebook, *"tawagan si
-Jun"* finds Jhun. Contacts are used only for this matching on the phone and are never sent. If Gemini fails,
+Jun"* finds Jhun. **It never opens an app you did not name** (`Hearing.misfit`): when what the AI wants to open does not sound like what
+you said, or it heard two different things, TUC asks *"Which one do you mean?"* with buttons; you may also
+say the name or *"yung una"*, and it remembers your answer (card 4 ▸ **Names it learned from you**). What the AI
+*answers* (*"Oo, bubuksan ko…"*) is not taken for your words either: the sound is then heard once more. Contacts are used only for this matching on the phone and are never sent. If Gemini fails,
 the phone's recognizer takes over for a while; Settings ▸ card 4 ▸ **The phone** always uses that one.
 Privacy: only the name with what is said right after it, or after the microphone button, is recorded; it goes to Google Gemini on
 your own key, and on a free key Google may use it to improve its products. While Live is on, everything the microphone
@@ -208,6 +213,9 @@ confirmation of the agent. The camera has no `do_order`. The strip at the top sh
 **When TUC goes off in Accessibility** (`agent/WhyOff.kt`), the chat says so, gives the reason from
 Android's own record (force-stopped by "Clear all", an error, no memory…) and has a **TURN ON** button.
 Errors in drawing or in handling another app's events are caught, so they no longer crash the service.
+
+**TUC's own parts by voice** (`core/agent/Own.kt`): *"buksan ang live"*, *"mag-live tayo"*, *"patayin ang live"*, *"buksan ang camera mo"*,
+*"buksan ang settings mo"*. "Live" heard as "layb", "laiv" or "life" is still Live, unless an app has just that name.
 
 **Instant commands** (`core/agent/QuickCommand.kt`, `app/agent/QuickHands.kt`, after AndroMate's
 direct actions): a plain order that Android can do in one call never waits for the AI or a screenshot.
