@@ -33,6 +33,11 @@ sherpa-onnx (Xiaomi Corporation and the k2-fsa authors, Apache 2.0; `app/libs/sh
 holds its release files unchanged, see `app/libs/README.md`), which bundles ONNX Runtime (Microsoft, MIT).
 The keyword spotting model `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (k2-fsa, Apache 2.0;
 trained on GigaSpeech) in `app/src/main/assets/kws/`.
+Omnilingual ASR 300M CTC (Meta, Apache 2.0; converted by k2-fsa for sherpa-onnx) is not part of the app: the phone fetches it from
+sherpa-onnx's GitHub releases when the user asks for it. Apache Commons Compress, IO, Codec and Lang (Apache 2.0) unpack it.
+`app/src/main/assets/kws/jarvis.bin` was trained for TUC (`tools/kws-eval/net_train.py`) on speech made with Piper voices (LibriTTS-R and
+VCTK, CC BY 4.0; davefx, CC0; sharvard, CC BY 3.0; claude, Apache 2.0) and on FLEURS (Google, CC BY 4.0). None of
+that sound is in the app; five short made-up clips are in `core/src/test/resources/name`.
 MediaPipe Tasks Vision (Google, Apache 2.0) and the EfficientDet-Lite2 object detection model
 (`app/src/main/assets/efficientdet_lite2.tflite`, from MediaPipe's model hub, Apache 2.0; trained on the
 COCO dataset, whose annotations are CC BY 4.0).

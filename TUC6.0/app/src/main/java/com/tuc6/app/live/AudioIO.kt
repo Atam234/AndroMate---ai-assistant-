@@ -9,7 +9,6 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
-import com.tuc6.core.hear.Hush
 import com.tuc6.core.hear.Lift
 import com.tuc6.core.hear.NoiseFloor
 import com.tuc6.core.hear.SpeechBand
@@ -37,9 +36,6 @@ class LiveMic(
     @Volatile private var running = false
     private val sense = VoiceSense()
     val speaking: Boolean get() = sense.speaking
-    private val hush = Hush()
-    /** You whisper, so that the answer should be soft too. */
-    val soft: Boolean get() = hush.soft
 
     fun start() { running = true; thread(name = "tuc-live-mic", isDaemon = true) { listen() } }
     fun stop() { running = false }
@@ -83,7 +79,6 @@ class LiveMic(
                 val mine = playing()
                 val pass = gate.passes(db, mine)
                 if (sense.starts(if (pass) db else NoiseFloor.SILENCE_DB)) onVoice(mine)
-                if (!mine) hush.add(pcm, n, sense.speaking, db, sense.room)
                 if (whispers) lift.most = Agc.liftFor(sense.room, LEAST_LIFT)
                 if (pass) {
                     while (held.isNotEmpty()) onSound(held.removeFirst().also { lift.process(it) }) // how your word began, before the gate was sure
@@ -164,11 +159,8 @@ class LiveSpeaker {
     fun duck() { ducked = true; volume() }
     /** It was nothing: at full voice again. */
     fun unduck() { if (ducked) { ducked = false; volume() } }
-    /** Soft while you whisper. */
-    fun softly(on: Boolean) { if (soft != on) { soft = on; volume() } }
     @Volatile private var ducked = false
-    @Volatile private var soft = false
-    private fun volume() { runCatching { track?.setVolume((if (soft) 0.4f else 1f) * (if (ducked) 0.25f else 1f)) } }
+    private fun volume() { runCatching { track?.setVolume(if (ducked) 0.25f else 1f) } }
 
     fun flush() {
         turn++

@@ -255,7 +255,6 @@ class LiveTalk(private val ctx: Context, private val scope: CoroutineScope, priv
         while (scope.isActive && !over) {
             delay(150)
             if (!mic.speaking) speaker.unduck()
-            speaker.softly(mic.soft && settings.answerSoftly)
             notDeaf()
             if (synchronized(lock) { line?.ready } != true) continue
             val now = now()

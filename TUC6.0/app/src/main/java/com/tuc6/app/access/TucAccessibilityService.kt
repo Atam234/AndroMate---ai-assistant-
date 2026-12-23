@@ -37,7 +37,6 @@ import com.tuc6.core.agent.AgentResult
 import com.tuc6.core.agent.AgentStep
 import com.tuc6.core.agent.ArrowIntent
 import com.tuc6.app.voice.Names
-import com.tuc6.app.voice.Softly
 import com.tuc6.core.agent.Halt
 import com.tuc6.core.agent.Mind
 import com.tuc6.core.web.LookUp

@@ -165,11 +165,6 @@ class Settings(context: Context) {
         get() = p.getBoolean("wake.whispers", true)
         set(v) = p.edit().putBoolean("wake.whispers", v).apply()
 
-    /** Whispered to, answer with a soft voice and a soft chime. */
-    var answerSoftly: Boolean
-        get() = p.getBoolean("voice.soft", true)
-        set(v) = p.edit().putBoolean("voice.soft", v).apply()
-
     /** Answer the name with a spoken "Yes?" (slower) instead of the quick chime. */
     var wakeSayReply: Boolean
         get() = p.getBoolean("wake.sayReply", false)

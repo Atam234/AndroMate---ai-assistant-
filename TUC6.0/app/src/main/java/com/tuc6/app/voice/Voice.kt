@@ -248,12 +248,9 @@ class Voice(private val context: Context) {
             }
             override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
         })
-        if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, softly(), id) != TextToSpeech.SUCCESS) finish(id)
+        if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
         if (onDone != null) expect(id, 1500L + s.length * 90L)
     }
-
-    /** Whispered to, it answers softly. */
-    private fun softly(): Bundle? = Softly.volume(context).takeIf { it < 1f }?.let { Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, it) } }
 
     /** A speech engine that never reports back must not leave TUC deaf; one that is only slow is waited for. */
     private fun expect(id: String, ms: Long, more: Int = 60) {

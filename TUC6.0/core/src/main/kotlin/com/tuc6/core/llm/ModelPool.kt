@@ -81,17 +81,17 @@ class ModelPool(private val clock: () -> Long = System::currentTimeMillis) {
  * Asks Gemini's models in turn until one answers:
  *
  * - used up, busy, gone or no answer: the next model is asked at once;
- * - silent for [patienceMs]: the next model is asked too, and whichever answers first wins;
+ * - silent for [usualMs], or as long as the question allows: the next model is asked too, and whichever answers first wins;
  * - a bad key, no internet or a refused question: no other model would do better, so it ends there.
  */
-class Relay(private val patienceMs: Long = 7_000) {
+class Relay(private val usualMs: Long = 7_000) {
     /** One model's turn is over because another one is already talking. */
     class Superseded : Exception()
 
     private class Done<T>(val model: String, val result: Result<T>)
 
     /** [talking]: an answer is already coming in, so no other model needs to be asked. */
-    fun <T> run(line: List<String>, pool: ModelPool, talking: () -> Boolean = { false }, call: (String) -> T): T {
+    fun <T> run(line: List<String>, pool: ModelPool, talking: () -> Boolean = { false }, patienceMs: Long = 0, call: (String) -> T): T {
         val threads = Executors.newCachedThreadPool { r -> Thread(r, "tuc-llm").apply { isDaemon = true } }
         val done = LinkedBlockingQueue<Done<T>>()
         val queue = ArrayDeque(pool.awake(line))
@@ -105,7 +105,7 @@ class Relay(private val patienceMs: Long = 7_000) {
         try {
             next()
             while (running > 0) {
-                val d = if (queue.isEmpty()) done.take() else done.poll(patienceMs, TimeUnit.MILLISECONDS)
+                val d = if (queue.isEmpty()) done.take() else done.poll(if (patienceMs > 0) patienceMs else usualMs, TimeUnit.MILLISECONDS)
                 if (d == null) { if (!talking()) next(); continue }
                 running--
                 val e = d.result.exceptionOrNull()

@@ -117,13 +117,24 @@ object Hearing {
         val n = TextMatch.normalize(name)
         val words = n.split(' ')
         val pool = (OWN + names.apps + SETTINGS).distinct()
-        if (n.length < 2 || words.size > 3 || n in ORDINARY || Lexicon.alternatives(n).size > 1 || words.any { Spoken.known(it) || it in ORDINARY || it in KINDS } || on(n, pool)) return emptyList()
+        if (!strange(n, words, pool)) return emptyList()
         Own.heardAs(n)?.let { return listOf(it.title) }
         // A phrase is more often a thing on the screen ("ang unang video") than a badly heard app.
         val need = if (words.size > 1) 0.74f else 0.7f
         val ranked = pool.map { it to Own.likeness(n, it, how) }.sortedByDescending { it.second }
         val best = ranked.firstOrNull()?.second ?: return emptyList()
         return ranked.takeWhile { it.second >= maxOf(need, best - 0.2f) }.map { it.first }.distinctBy { TextMatch.normalize(it) }.take(3)
+    }
+
+    /** [n], of these [words], is none of [pool] and no everyday word either. */
+    private fun strange(n: String, words: List<String>, pool: List<String>) =
+        n.length >= 2 && words.size <= 3 && n !in ORDINARY && Lexicon.alternatives(n).size <= 1 && words.none { Spoken.known(it) || it in ORDINARY || it in KINDS } && !on(n, pool)
+
+    /** [text] opens or closes something, and nothing here has that name: worth hearing once more before anybody is asked. */
+    fun unsure(text: String, names: Names, how: Sound.How = Sound.How.VOICE): Boolean {
+        val o = order(repair(text, names, how))?.takeIf { it.opens } ?: return false
+        val n = TextMatch.normalize(o.name)
+        return strange(n, n.split(' '), OWN + names.apps + SETTINGS)
     }
 
     /** What to ask when [name] was said and something else was made of it, [offered]: as the phone spells them, only what is there. */

@@ -17,8 +17,6 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0), w
     @Volatile var over = false; private set
     /** The order is being whispered ([Whisper]). Known soon after it begins. */
     @Volatile var whisper = whispered; private set
-    /** It is said so quietly that the answer should be soft too. */
-    @Volatile var soft = whispered; private set
     private val band = SpeechBand()
     private var judged = 0
     /** How far the voice rises above the room now, 0..1. */
@@ -35,6 +33,8 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0), w
     val roomDb: Float @Synchronized get() = ends.room
     /** Where the order begins, once someone speaks. */
     val from: Int @Synchronized get() = ends.from
+    /** Where the last word so far ends. */
+    val saidTo: Int @Synchronized get() = (fed - ends.quiet * Endpointer.RATE / 1000).coerceAtLeast(0)
     /** Everything recorded from sample [at] on. */
     @Synchronized fun since(at: Int): ShortArray = if (at >= size) ShortArray(0) else pcm.copyOfRange(at, size)
 
@@ -74,7 +74,6 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0), w
         if (length < ENOUGH || (state == Endpointer.State.SPEAKING && size - judged < Endpointer.RATE / 4)) return
         judged = size
         whisper = Whisper.isIn(pcm, maxOf(said.first, said.last + 1 - LOOK_BACK), said.last + 1)
-        soft = whisper && Whisper.wantsSoft(ends.loudest, ends.room)
     }
 
     /** TUC's own chime sounds now: it is not a voice. */

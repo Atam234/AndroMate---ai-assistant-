@@ -34,6 +34,13 @@ class TucApp : Application() {
         Thread.setDefaultUncaughtExceptionHandler { t, e -> runCatching { recordError(e) }; previous?.uncaughtException(t, e) }
     }
 
+    /** Memory runs short: the phone's own ear lets go of its half gigabyte. */
+    @Suppress("DEPRECATION") // still told to older phones, and to newer ones in the background
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) com.tuc6.app.voice.PhoneEar.release()
+    }
+
     fun recordError(e: Throwable) {
         val where = e.stackTrace.firstOrNull { it.className.startsWith("com.tuc6") }?.let { " @ ${it.fileName}:${it.lineNumber}" }.orEmpty()
         settings.lastCrash = "${java.text.SimpleDateFormat("MMM d HH:mm", java.util.Locale.US).format(java.util.Date())}: ${e.javaClass.simpleName}: ${e.message?.take(160)}$where"

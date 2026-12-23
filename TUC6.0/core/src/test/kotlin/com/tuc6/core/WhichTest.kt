@@ -79,9 +79,9 @@ class WhichTest {
     private val sent = mutableListOf<String>()
     private fun brain(vararg replies: String): TucBrain {
         val left = ArrayDeque(replies.toList())
-        return TucBrain(LlmClient(ProviderConfig(ProviderKind.GEMINI, "http://x", "k", "gemini-3.8-flash"), HttpTransport { _, _, body ->
+        return TucBrain(LlmClient(ProviderConfig(ProviderKind.GEMINI, "http://x", "k", "gemini-3.8-flash"), HttpTransport { url, _, body ->
             sent += body
-            """{"candidates":[{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(left.removeFirst())}}]}}]}"""
+            (if ("alt=sse" in url) "data: " else "") + """{"candidates":[{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(left.removeFirst())}}]}}]}"""
         }))
     }
 

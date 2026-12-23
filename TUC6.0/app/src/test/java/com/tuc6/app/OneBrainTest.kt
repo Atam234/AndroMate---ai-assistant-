@@ -119,7 +119,7 @@ class OneBrainTest {
     }
 
     @Test fun whatWasThoughtWhileListeningIsNotAskedAgain() {
-        app.jarvis.foresee("ano ang ulam natin", Mind.Reply.Say("Adobo po."))
+        app.jarvis.foresee("ano ang ulam natin", com.tuc6.core.agent.Coming().apply { end(Result.success(Mind.Reply.Say("Adobo po."))) })
         app.jarvis.send("ano ang ulam natin", spoken = true)
         waitFor("the answer") { answered() }
         assertEquals("Adobo po.", replies.single().text)

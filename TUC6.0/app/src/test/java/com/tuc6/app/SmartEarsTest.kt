@@ -16,7 +16,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.tuc6.app.brain.GeminiSetup
 import com.tuc6.app.voice.Names
 import com.tuc6.app.voice.SmartEars
-import com.tuc6.app.voice.Softly
+import com.tuc6.app.voice.HowSaid
+import com.tuc6.app.voice.PhoneEar
 import com.tuc6.app.voice.Voice
 import com.tuc6.core.hear.Biquad
 import com.tuc6.core.hear.NoiseFloor
@@ -56,6 +57,8 @@ class SmartEarsTest {
     /** What it says the first times, before [says]. */
     private val firstSays = java.util.concurrent.ConcurrentLinkedQueue<String>()
     @Volatile private var code = 200
+    /** Seconds before it answers. */
+    @Volatile private var slow = 0L
     /** Google's live speech-to-text; null: it does not exist for this key. */
     @Volatile private var writer: FakeLive? = null
     private lateinit var server: MockWebServer
@@ -72,7 +75,7 @@ class SmartEarsTest {
                 bodies += request.body.readUtf8()
                 if (code != 200) return MockResponse().setResponseCode(code).setBody("""{"error":{"code":$code,"message":"no"}}""")
                 val piece = """{"candidates":[{"content":{"parts":[{"text":"${firstSays.poll() ?: says}"}]}}]}"""
-                return if ("alt=sse" in request.path.orEmpty()) MockResponse().setHeader("Content-Type", "text/event-stream").setBody("data: $piece\r\n\r\n")
+                return if ("alt=sse" in request.path.orEmpty()) MockResponse().setHeader("Content-Type", "text/event-stream").setBody("data: $piece\r\n\r\n").setHeadersDelay(slow, TimeUnit.SECONDS)
                 else MockResponse().setBody(piece)
             }
         }
@@ -91,7 +94,7 @@ class SmartEarsTest {
         waitFor("app names") { "Facebook" in Names.now().apps }
     }
 
-    @After fun stop() { server.shutdown(); GeminiSetup.server = GeminiModels.BASE_URL; SmartEars.forgive() }
+    @After fun stop() { com.tuc6.app.voice.EarFiles.remove(ctx); PhoneEar.forgive(); server.shutdown(); GeminiSetup.server = GeminiModels.BASE_URL; SmartEars.forgive() }
 
     private fun installed(pkg: String, name: String) {
         val app = ApplicationInfo().apply { packageName = pkg; nonLocalizedLabel = name; enabled = true; flags = ApplicationInfo.FLAG_INSTALLED }
@@ -146,26 +149,21 @@ class SmartEarsTest {
     }
     private fun room(ms: Int) = java.util.Random(5).let { r -> ShortArray(ms * 16) { (r.nextGaussian() * 2.5).toInt().toShort() } }
 
-    @Test fun aWhisperedOrderIsHeardAndAnsweredSoftly() {
+    @Test fun aWhisperedOrderIsHeard() {
         val google = writes("puksan ang", "puksan ang pesbuk")
-        Softly.said(false)
+        HowSaid.said(whispered = false)
         listen(Tape().also { whispered = it })
         say(whispered, room(800) + breath(1300))
         waitFor("the words so far") { shown.isNotEmpty() }
-        assertTrue(whispered.whisper && whispered.soft)
+        assertTrue(whispered.whisper)
         say(whispered, room(3000))
         waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
         assertEquals("$error, seen $shown", listOf("buksan ang Facebook"), heard)
         assertTrue(SmartEars.last, "a whisper" in SmartEars.last)
-        assertEquals(0.35f, Softly.volume(ctx), 0.001f)
+        assertEquals(com.tuc6.core.hear.Sound.How.WHISPER, HowSaid.now)
         // It went out loud enough to be understood, some thirty times louder than it came in.
         val loudest = google.lines.single().loudest()
         assertTrue("$loudest", loudest > 1500)
-        ctx.tuc.settings.answerSoftly = false
-        assertEquals(1f, Softly.volume(ctx), 0f)
-        ctx.tuc.settings.answerSoftly = true
-        Softly.said(false) // the next order is said aloud
-        assertEquals(1f, Softly.volume(ctx), 0f)
     }
     private lateinit var whispered: Tape
 
@@ -210,6 +208,63 @@ class SmartEarsTest {
         say(whispered, room(800) + breath(1300) + room(3000))
         waitFor("the words") { heard.isNotEmpty() || error.isNotEmpty() }
         assertEquals(listOf("chapter book scent"), heard)
+    }
+
+    /** The phone's own ear is there, and writes [says] (or what [says] makes of the sound). */
+    private fun ownEar(says: (FloatArray) -> String) {
+        java.io.File(ctx.noBackupFilesDir, "ear").apply { mkdirs(); resolve("complete").writeText("x") }
+        PhoneEar.forgive(); PhoneEar.release()
+        PhoneEar.engines = { object : PhoneEar.Engine { override fun write(x: FloatArray) = says(x); override fun release() {} } }
+        assertTrue(PhoneEar.usable(ctx))
+    }
+
+    /** What took so long: each whisper was thought about twice. Heard the same by both, it is not sent again. */
+    @Test fun aWhisperBothEarsHeardTheSameIsDoneAtOnce() {
+        writes("kumusta ang", "kumusta ang panahon bukas")
+        slow = 4 // the AI hears the sound too, but takes its time
+        var loud = 0f
+        ownEar { x -> loud = x.maxOf { kotlin.math.abs(it) }; "komusta ang panahon pukas" }
+        listen(Tape().also { whispered = it })
+        say(whispered, room(800) + breath(1300) + room(3000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals("$error, seen $shown", listOf("kumusta ang panahon bukas"), heard)
+        assertTrue(SmartEars.last, "agree" in SmartEars.last)
+        assertTrue("$loud", loud > 0.05f) // lifted, for the model to hear it
+    }
+
+    /** The line wrote no app that is here, the phone's ear one that is: that is a question, not an order. */
+    @Test fun twoEarsThatHeardDifferentAppsLeadToAQuestion() {
+        writes("buksan ang loy", "buksan ang loy")
+        slow = 4
+        ownEar { "buksan ang yutub" }
+        listen(Tape().also { whispered = it })
+        say(whispered, room(800) + breath(1300) + room(3000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        val doubt = com.tuc6.app.chat.Jarvis::class.java.getDeclaredField("doubt").apply { isAccessible = true }.get((ctx as TucApp).jarvis)
+        println("heard $heard, seen $shown, doubt $doubt, ${SmartEars.last}")
+        assertTrue("$heard", doubt != null)
+    }
+
+    @Test fun withoutInternetThePhoneHearsByItself() {
+        internet(false)
+        assertFalse(SmartEars.usable(ctx))
+        ownEar { "buksan ang pesbuk" }
+        assertTrue(SmartEars.usable(ctx) && !SmartEars.gemini(ctx))
+        val tape = afterTheName()
+        listen(tape)
+        say(tape, sound(1200, voice = 0.2f) + sound(2000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals("$error", listOf("buksan ang Facebook"), heard)
+        // Other letters, or an ear that breaks, are no order.
+        heard.clear(); ownEar { "\u0431\u0443\u043a\u0441\u0430\u043d" }
+        listen(afterTheName().also { whispered = it }); say(whispered, sound(1200, voice = 0.2f) + sound(3000))
+        waitFor("nothing") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals("I did not hear you.", error)
+        error = ""; ownEar { throw IllegalStateException("cannot read the model") }
+        listen(afterTheName().also { whispered = it }); say(whispered, sound(1200, voice = 0.2f) + sound(3000))
+        waitFor("nothing again") { heard.isNotEmpty() || error.isNotEmpty() || again > 0 } // the phone's recognizer asks once more
+        assertEquals("cannot read the model", PhoneEar.trouble)
+        assertFalse(PhoneEar.usable(ctx))
     }
 
     /** Writes [soFar] once it hears something, and [last] when the sound has ended. */

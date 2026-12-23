@@ -52,15 +52,21 @@ class WhisperTest {
         val (t, order) = tape(sound(1000), sound(1500, breath = 0.0008f), sound(2500))
         assertNotNull(order)
         assertTrue(order.size / 16 in 1700..2600, "${order.size / 16}")
-        assertTrue(t.whisper && t.soft)
+        assertTrue(t.whisper)
     }
 
     @Test fun aSoftVoiceIsNoWhisperAndSilenceIsNoOrder() {
         val (t, order) = tape(sound(1000), sound(1500, voice = 0.0015f), sound(2500))
-        assertNotNull(order); assertFalse(t.whisper); assertFalse(t.soft)
+        assertNotNull(order); assertFalse(t.whisper)
         assertNull(tape(sound(7000)).second)
-        assertFalse(Whisper.wantsSoft(voice = -30f, room = -70f)) // loud breath close by is no secret
-        assertFalse(Whisper.wantsSoft(voice = -45f, room = -50f)) // in a noisy street a soft answer would be lost
+    }
+
+    /** "Nakakatakot": Jarvis whispered back to whoever whispered. He is to hear a whisper, never to answer in one. */
+    @Test fun jarvisNeverWhispersBack() {
+        for (screen in listOf(true, false)) com.tuc6.core.live.LiveTools.system(canDo = screen, "Tagalog").let {
+            assertTrue("Never whisper yourself" in it && "normal, clear, full voice" in it)
+            assertTrue("hushed" !in it && "soft voice" !in it)
+        }
     }
 
     private class Heard(val takes: List<SecondLook.Take>, val look: SecondLook)

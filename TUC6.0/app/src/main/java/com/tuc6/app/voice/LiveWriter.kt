@@ -34,9 +34,12 @@ internal class LiveWriter(private val ctx: Context, private val tape: Tape, /** 
     private var tries = 0
     /** When the words were last settled, in milliseconds. */
     private var settledAt = 0L
+    private var changedAt = 0L
 
     /** The words so far. */
     val text: String get() = synchronized(this) { words.text }
+    /** How long they have not changed, in milliseconds. */
+    val stillMs: Long get() = synchronized(this) { now() - changedAt }
 
     init { tape.onMore = ::pump; open() }
 
@@ -68,9 +71,11 @@ internal class LiveWriter(private val ctx: Context, private val tape: Tape, /** 
         synchronized(this) {
             if (from !== line || dead) return
             if (m.ready) { ladder.works(); levels[model] = ladder.level; pump() }
+            val had = words.text
             m.interim?.let { words.open(it) }
             m.heard?.let { words.settle(it); settledAt = now() }
             if (m.interim != null || m.heard != null) tell = words.text
+            if (words.text != had) changedAt = now()
             if (ending && (m.turnOver || m.heard != null && words.sure)) { last = done; done = null; tell = null }
         }
         tell?.let(onWords)

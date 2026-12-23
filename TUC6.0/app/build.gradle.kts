@@ -12,8 +12,8 @@ android {
         // AccessibilityService.takeScreenshot (API 30) is how TUC sees the screen without MediaProjection prompts.
         minSdk = 30
         targetSdk = 35
-        versionCode = 20
-        versionName = "7.5.0"
+        versionCode = 21
+        versionName = "7.6.0"
         // Phones only: the x86 copies of the native libraries (ML Kit, MediaPipe, Porcupine) were half the APK.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -86,6 +86,9 @@ dependencies {
     // On-device wake word without a key: sherpa-onnx keyword spotting (Apache 2.0), the ARM
     // libraries of the v2.0.4 release AAR only (see libs/README.md).
     implementation(files("libs/sherpa-onnx-2.0.4-slim.aar"))
+
+    // Unpacks the phone's own ear (tar.bz2) after its one download
+    implementation("org.apache.commons:commons-compress:1.28.0")
 
     // Gemini Live over WebSocket
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

@@ -143,6 +143,13 @@ The listener (`wake/WakeEar.kt`) runs inside the accessibility service while TUC
 off, the app listens itself: whenever the chat is open, and behind other apps for as long as the
 "listening" notification is up. The **HEARS "JARVIS"** button in the chat turns it on and off.
 
+**A detector of its own** (`core/wake/NameNet.kt`, `tools/kws-eval/net_train.py`). The spotter knows letters and was never
+taught whispers, so beside it listens a tiny network (54 KB, plain Kotlin, no library) that knows one word, "Jarvis". It learned
+it the way openWakeWord and microWakeWord do, from synthetic voices: about a thousand of them, with the *r* and *v* of a
+Filipino mouth, half turned into whispers, near and far, beside fans and after taps; and 13 hours of talk without the name,
+most of it real Filipino and English speech. Either of the two may answer. On three voices neither had learned from, a Filipino *"Jarvis"* beside a fan was heard 53 of 54
+times instead of 24, and a whispered one 50 of 54 instead of 32 (made voices on a computer, not phones and people).
+
 **Teach it your voice** (`wake/VoiceTeacher.kt`, `core/wake/VoiceLesson.kt`). Card 4 ▸ **Teach it how I say the name**: say it three
 times aloud and three times whispered. The ear's own model writes down what it hears in ten versions of each recording (earlier,
 later, faster, slower, in a louder room), and the spellings it keeps coming back to become keywords of this phone, except
@@ -151,19 +158,19 @@ ordinary words. The recordings stay in memory only until it is done and never le
 **"Stop" without the name.** While an order or a long scroll runs, the ear also listens for a plain *"stop"*. The model knows only
 that word well enough: *"tigil"* and *"tama na"* need *"Jarvis"* first, and so do up and down, because it takes *"pababa"* for *"pataas"*.
 
-**Whispers** (`core/hear/Whisper.kt`). Whisper *"Jarvis"* and the order, and it is heard and answered softly.
+**Whispers** (`core/hear/Whisper.kt`). Whisper *"Jarvis"* and the order, and it is heard. Jarvis himself never whispers: he always answers in his normal voice.
 A whisper is breath without a voice: some 20 dB weaker than talking, with nothing in it that repeats, and with
 b heard as p, d as t, g as k, j as ch and v as f. So TUC measures loudness only above 500 Hz, where breath is and a
 room's hum is not, and against the room instead of a fixed limit; lifts the sound up to 150 times; tells a whisper
 from a voice by looking for a pitch; and only for a whisper also accepts the spellings the model hears then
 ("charvis"). In an order those pairs of sounds count as the same (*"puksan ang pesbuk"* opens Facebook), and one that
-the phone cannot carry out by itself is not guessed at from a bad write-up: the sound itself goes to Gemini, with what is on the
-phone, what was said before and what is going on, and one call brings back both the words and what to do. The chime, the voice and Live turn
-soft until you speak aloud again. In Live the phone's own noise suppressor, which takes breath for noise, stays off.
-Settings ▸ card 4 has a switch for hearing whispers and one for answering softly. Numbers and limits:
+the phone cannot carry out by itself is not guessed at from a bad write-up: the sound itself goes to Gemini, with
+what was said before and what is going on, and one call brings back both the words and what to do. The words come first and are
+acted on while the reply is still being written; if the first model says nothing for 2.5 s, a second is asked too. In Live the phone's own noise suppressor, which takes breath for noise, stays off.
+Settings ▸ card 4 has a switch for hearing whispers. Numbers and limits:
 [docs/wake-eval.md](docs/wake-eval.md).
 
-<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"> <img src="docs/app-teach.png" width="240"> <img src="docs/app-which.png" width="240"></p>
+<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"> <img src="docs/app-teach.png" width="240"> <img src="docs/app-which.png" width="240"> <img src="docs/app-ear.png" width="240"></p>
 
 **Understanding the order** (`voice/SmartEars.kt`, `voice/LiveWriter.kt`, `core/hear/`). With Gemini signed in
 and internet, TUC records the order itself, from the name until you have finished (`Endpointer`: it measures the
@@ -176,14 +183,22 @@ they decide how long a silence means "done" (`Finish`): a whole order (*"buksan 
 is sent again from its start; if it does not work at all, the whole recording goes to the chat model as before.
 Settings ▸ card 4 shows how long the last order took. Then, on the phone, `Hearing` matches names *by
 sound* in the Filipino way (f/p, v/b, z/s, "tsad jipiti"): *"buksan ang pesbuk"* opens Facebook, *"tawagan si
-Jun"* finds Jhun. **It never opens an app you did not name** (`Hearing.misfit`): when what the AI wants to open does not sound like what
+Jun"* finds Jhun. **It never opens an app you did not name** (`Hearing.misfit`): a name that is no app here is heard once more from the sound; when what the AI wants to open does not sound like what
 you said, or it heard two different things, TUC asks *"Which one do you mean?"* with buttons; you may also
 say the name or *"yung una"*, and it remembers your answer (card 4 ▸ **Names it learned from you**). What the AI
 *answers* (*"Oo, bubuksan ko…"*) is not taken for your words either: the sound is then heard once more. Contacts are used only for this matching on the phone and are never sent. If Gemini fails,
-the phone's recognizer takes over for a while; Settings ▸ card 4 ▸ **The phone** always uses that one.
+the phone's own ear, or its recognizer, takes over for a while; Settings ▸ card 4 ▸ **The phone** always uses those.
 Privacy: only the name with what is said right after it, or after the microphone button, is recorded; it goes to Google Gemini on
 your own key, and on a free key Google may use it to improve its products. While Live is on, everything the microphone
 hears and pictures of the screen or camera go there too.
+
+**The phone's own ear** (`voice/PhoneEar.kt`, `voice/EarFiles.kt`, `core/hear/TwoEars.kt`). Card 4 ▸ **The phone's own ear**
+fetches Omnilingual ASR (Meta, Apache 2.0, from sherpa-onnx's GitHub releases; 292 MB once, for phones with 6 GB of memory). It writes
+Tagalog and English down on the phone itself, beside Gemini. An order the phone knows is carried out by whichever has it first; words
+both wrote alike are not checked again, even whispered. Without internet, or with **The phone** chosen, it hears alone: the sound
+stays on the phone, and only the words go to Gemini when it has to think. It starts to write at every pause, so it is ready when you are, and lets go of its memory
+three minutes after the last order. It is good at a quiet voice and weak at short whispers; the numbers are in
+[docs/wake-eval.md](docs/wake-eval.md). The download goes on where it broke off and is used only if it is exactly the file TUC knows.
 
 **Hearing with the phone's recognizer** (`voice/Voice.kt`). Its five best guesses are weighed against the
 orders TUC knows and the names on the phone. The chime sounds when the microphone is really open, so the first

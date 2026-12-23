@@ -98,34 +98,4 @@ object Whisper {
 
     /** Someone speaks in [pcm], and it is a whisper. That someone speaks must be known already. */
     fun isIn(pcm: ShortArray, from: Int = 0, to: Int = pcm.size): Boolean = voiced(pcm, from, to) < GATE
-
-    /**
-     * Said quietly in a quiet place ([voice] and [room]: dB above 500 Hz): the answer should be soft
-     * too. A voice in a noisy street can look like a whisper; it must not get a whispered answer.
-     */
-    fun wantsSoft(voice: Float, room: Float): Boolean = voice < -42f && room < -58f
-}
-
-/**
- * Follows a talk with no end, such as Live: is what is being said now, or was said last, whispered
- * so quietly that the answer should be soft too?
- */
-class Hush {
-    @Volatile var soft = false; private set
-    private val said = ShortArray(Endpointer.RATE * 2)
-    private var size = 0
-    private var judged = 0
-    private var loudest = NoiseFloor.SILENCE_DB
-
-    /** [n] more samples, [db] loud above 500 Hz in a room of [room]. [speaking]: someone talks now. */
-    fun add(pcm: ShortArray, n: Int, speaking: Boolean, db: Float, room: Float) {
-        if (!speaking) { size = 0; judged = 0; loudest = NoiseFloor.SILENCE_DB; return }
-        if (size + n > said.size) { said.copyInto(said, 0, size + n - said.size, size); size = said.size - n }
-        pcm.copyInto(said, size, 0, n)
-        size += n; judged += n
-        loudest = maxOf(loudest, db)
-        if (judged < Endpointer.RATE / 2) return
-        judged = 0
-        soft = Whisper.isIn(said, 0, size) && Whisper.wantsSoft(loudest, room)
-    }
 }

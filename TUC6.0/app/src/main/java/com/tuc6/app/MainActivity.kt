@@ -18,6 +18,8 @@ import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.tuc6.app.voice.EarFiles
+import com.tuc6.app.voice.PhoneEar
 import com.tuc6.app.access.TucAccessibilityService
 import com.tuc6.app.agent.PowerSetup
 import com.tuc6.app.agent.Privileged
@@ -72,6 +74,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var shizukuState: TextView
     private lateinit var wakeState: TextView
     private lateinit var teachButton: HudButton
+    private lateinit var ownEarButton: HudButton
+    private lateinit var ownEarStop: HudButton
+    private lateinit var ownEarState: TextView
     private lateinit var forgetButton: HudButton
     private lateinit var teachState: TextView
     private lateinit var namesState: TextView
@@ -229,8 +234,9 @@ class MainActivity : AppCompatActivity() {
             b.glyph = if (chosen) Glyph.DOT else Glyph.RING
         }
         earsState.text = listOf(com.tuc6.app.voice.SmartEars.last, com.tuc6.app.voice.LiveWriter.trouble.let { if (it.isBlank()) "" else "Writing while you speak does not work now ($it); the recording is sent when you stop." })
-            .filter { s.smartEars && it.isNotBlank() }.joinToString("\n")
+            .filter { (s.smartEars || PhoneEar.usable(this)) && it.isNotBlank() }.joinToString("\n")
         earsState.visibility = if (earsState.text.isBlank()) View.GONE else View.VISIBLE
+        showOwnEar()
         for ((hold, b) in holdButtons) {
             val chosen = hold == s.markHold
             b.setTextColor(if (chosen) Hud.CYAN else Hud.TEXT_DIM)
@@ -380,7 +386,6 @@ class MainActivity : AppCompatActivity() {
             c.addView(note("High: hears you even when you are quiet or far away. If it wakes up when you did not call it, lower it to Medium or Low."))
             c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "WHISPERING"; setPadding(0, dp(10), 0, 0) })
             tick(c, "Hear me when I whisper", s.hearWhispers) { s.hearWhispers = it; refreshStates() }
-            tick(c, "Answer softly when I whisper", s.answerSoftly) { s.answerSoftly = it }
             c.addView(note("Whisper \"${s.wakeName}\" and your order from about an arm's length or closer, in a quiet place. The mic level on this card moves and shows WHISPER while you do. With a fan or a TV on, hold the phone nearer to your mouth. When others whisper beside the phone it may wake by mistake; Low, or this switch off, stops that."))
             c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "TEACH IT YOUR VOICE"; setPadding(0, dp(10), 0, 0) })
             teachButton = hudButton("Teach it how I say the name", Glyph.PERSON) { teachVoice() }.also { c.addView(it) }
@@ -395,6 +400,11 @@ class MainActivity : AppCompatActivity() {
             c.addView(choices(earsButtons, listOf(true to "Gemini (smartest)", false to "The phone")) { s.smartEars = it; com.tuc6.app.voice.SmartEars.forgive() })
             earsState = note("").also { c.addView(it) }
             c.addView(note("Gemini writes your words down while you say them, and knows Tagalog, Taglish and app names by their sound (\"pesbuk\" is Facebook). Only the name with what you say right after it, or after the microphone button, is recorded, and it goes to Google Gemini on your account; with a free key Google may use it to improve its products. While Live is on, everything the microphone hears and what your screen or camera shows goes there too. The phone's recognizer takes over when Gemini cannot listen."))
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE PHONE'S OWN EAR"; setPadding(0, dp(10), 0, 0) })
+            c.addView(note("A speech model made for 1,600 languages, Tagalog too (Omnilingual, by Meta, from GitHub). It writes your words down on the phone itself, beside Gemini, and TUC acts on whichever understands you first. It is good at a quiet voice, less so at a whisper: there Gemini stays the better ear. Without internet it hears by itself. With \"The phone\" chosen above, the sound of your voice stays on the phone while this ear listens; only the words go to Gemini when it has to think."))
+            ownEarState = note("").also { c.addView(it) }
+            ownEarButton = hudButton("", Glyph.LOAD) { ownEar() }.also { c.addView(it) }
+            ownEarStop = hudButton("Remove it", Glyph.CROSS, solid = false) { EarFiles.remove(this); refreshStates() }.also { c.addView(it) }
             c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "NAMES IT LEARNED FROM YOU"; setPadding(0, dp(10), 0, 0) })
             namesState = note("").also { c.addView(it) }
             namesForget = hudButton("Forget these names", Glyph.CROSS, solid = false) { com.tuc6.app.voice.Names.forgetLearned(this); refreshStates() }.also { c.addView(it) }
@@ -501,6 +511,30 @@ class MainActivity : AppCompatActivity() {
         s.speak = speak.isChecked
         s.wakeName = wakeName.text.toString().ifBlank { "Jarvis" }
         s.picovoiceKey = picoKey.text.toString()
+    }
+
+    /** Fetch the phone's own ear, pause that, or go on. */
+    private fun ownEar() {
+        if (EarFiles.state(this) is EarFiles.State.Coming) EarFiles.pause() else { PhoneEar.forgive(); EarFiles.fetch(this) }
+        refreshStates()
+    }
+
+    private fun showOwnEar() {
+        val size = "${EarFiles.pack.bytes / 1_000_000} MB"
+        val metered = getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
+        val state = EarFiles.state(this)
+        ownEarState.setTextColor(if (state is EarFiles.State.Failed || PhoneEar.trouble.isNotEmpty()) Hud.AMBER else if (state == EarFiles.State.Ready) Hud.CYAN else Hud.TEXT_DIM)
+        ownEarState.text = when (state) {
+            EarFiles.State.None -> "Not on this phone yet. One download of $size; it then takes ${EarFiles.pack.unpacked / 1_000_000} MB, and needs a phone with 6 GB of memory." + if (metered) " You are on mobile data now: Wi-Fi is better for this." else ""
+            is EarFiles.State.Coming -> "${state.what}: ${(state.done * 100).toInt()}%. You can go on using TUC."
+            is EarFiles.State.Failed -> state.why
+            EarFiles.State.Ready -> if (PhoneEar.trouble.isEmpty()) "✓ On this phone, and listening with Gemini." else "It does not work on this phone (${PhoneEar.trouble})."
+        }
+        ownEarButton.visibility = if (state == EarFiles.State.Ready) View.GONE else View.VISIBLE
+        val coming = state is EarFiles.State.Coming
+        ownEarButton.text = if (coming) "Pause" else if (EarFiles.begun(this)) "Go on downloading" else "Download it ($size)"
+        ownEarButton.glyph = if (coming) Glyph.PAUSE else Glyph.LOAD
+        ownEarStop.visibility = if (state == EarFiles.State.Ready || !coming && EarFiles.begun(this)) View.VISIBLE else View.GONE
     }
 
     /** Everything through Shizuku or root, in one go. */

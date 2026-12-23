@@ -24,8 +24,6 @@ class SecondLook(
     val open: Boolean get() = left > 0
     /** How far the sound rises above the room now, in dB. */
     var over = 0f; private set
-    /** What was just said was quiet enough to want a soft answer, if it was a whisper. */
-    val soft: Boolean get() = Whisper.wantsSoft(loudest, if (floor.db.isNaN()) smooth else floor.db)
     /** Someone speaks now, or did less than half a second ago. */
     val speaking: Boolean get() = quiet < CALM
 
@@ -33,7 +31,6 @@ class SecondLook(
     private val raw = ShortArray(KEEP)
     private val lifted = FloatArray(KEEP)
     private var smooth = Float.NaN
-    private var loudest = NoiseFloor.SILENCE_DB
     private var streak = 0
     private var quiet = CALM
     /** Samples since a voice began that has not been handed out yet; -1: none. */
@@ -70,7 +67,6 @@ class SecondLook(
         streak = if (voice) streak + 1 else 0
         if (streak < NEED) { if (quiet < CALM) quiet++; return false }
         val first = quiet >= CALM
-        loudest = if (first) smooth else maxOf(loudest, smooth)
         quiet = 0
         return first
     }

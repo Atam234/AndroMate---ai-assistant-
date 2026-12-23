@@ -13,7 +13,7 @@ import android.speech.SpeechRecognizer
 import android.util.Log
 import com.tuc6.app.tuc
 import com.tuc6.app.voice.SmartEars
-import com.tuc6.app.voice.Softly
+import com.tuc6.app.voice.HowSaid
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.wake.WakeSensitivity
@@ -247,13 +247,13 @@ class WakeEar(private val ctx: Context, private val callbacks: Callbacks) {
         if (on && !paused) main.postDelayed(::recognize, ms)
     }
 
-    private fun named(recording: Tape?) { lastHeard = name; heard("", recording, kws.softly) }
+    private fun named(recording: Tape?) { lastHeard = name; heard("", recording, kws.whispered) }
 
-    private fun heard(command: String, recording: Tape? = null, softly: Boolean = false) {
+    private fun heard(command: String, recording: Tape? = null, whispered: Boolean = false) {
         if (paused || !on) { recording?.close(); return }
         heardAt = android.os.SystemClock.elapsedRealtime()
         if (recording != null) { paused = true; tape = recording } else pause()
-        Softly.said(softly)
+        HowSaid.said(whispered)
         callbacks.onHeard(command)
     }
 

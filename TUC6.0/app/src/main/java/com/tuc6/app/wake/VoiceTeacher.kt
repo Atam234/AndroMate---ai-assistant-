@@ -70,7 +70,7 @@ class VoiceTeacher(private val ctx: Context, private val tell: (Step) -> Unit) {
             }
         } }
         main.postDelayed({
-            if (mine == run) Microphone.record(ctx, t, onOpen = { main.post { if (mine == run) { t.ignore(CHIME_MS); chime.play(if (whisper) 0.35f else 1f) } } }, onFail = { why -> main.post { if (mine == run) fail(why) } })
+            if (mine == run) Microphone.record(ctx, t, onOpen = { main.post { if (mine == run) { t.ignore(CHIME_MS); chime.play() } } }, onFail = { why -> main.post { if (mine == run) fail(why) } })
         }, BETWEEN_MS)
     }
 

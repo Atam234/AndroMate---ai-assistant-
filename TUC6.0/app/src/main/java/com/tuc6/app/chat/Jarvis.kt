@@ -14,7 +14,7 @@ import com.tuc6.app.agent.ShellPhone
 import com.tuc6.app.brain.GeminiSetup
 import com.tuc6.app.read.Reader
 import com.tuc6.app.voice.Names
-import com.tuc6.app.voice.Softly
+import com.tuc6.app.voice.HowSaid
 import com.tuc6.app.voice.Voice
 import com.tuc6.app.wake.Chime
 import com.tuc6.app.wake.WakeEar
@@ -24,6 +24,7 @@ import com.tuc6.core.agent.AgentLoop
 import com.tuc6.core.agent.AgentResult
 import com.tuc6.app.agent.Scroller
 import com.tuc6.core.agent.Halt
+import com.tuc6.core.agent.Coming
 import com.tuc6.core.agent.Mind
 import com.tuc6.core.agent.Motion
 import com.tuc6.core.agent.Now
@@ -197,7 +198,7 @@ class Jarvis(private val app: TucApp) {
         log.state = ChatLog.State.LISTENING
         fun over() { if (log.state == ChatLog.State.LISTENING) log.state = ChatLog.State.IDLE; ear?.resume() }
         voice.listen(
-            onReady = { chime.play(Softly.volume(app)) },
+            onReady = { chime.play() },
             onPartial = { log.heard = it; onPartial(it) },
             onLevel = { log.level = it; log.whisper = voice.whispered },
             onError = { over(); onNothing(it) },
@@ -213,7 +214,7 @@ class Jarvis(private val app: TucApp) {
     fun send(text: String, spoken: Boolean = false) {
         val t = text.trim()
         app.heard(t)
-        if (!spoken) Softly.said(false)
+        if (!spoken) HowSaid.said(whispered = false)
         if (t.isEmpty() || Halt.parse(t) == null && readerTook(t)) return
         TucAccessibilityService.instance?.let { it.fromApp(t, spoken); return }
         scope.launch {
@@ -267,9 +268,10 @@ class Jarvis(private val app: TucApp) {
 
     private var thought: Job? = null
     /** What the AI thought of an order while hearing it ([SmartEars]): then it need not be asked again. */
-    private var foreseen: Triple<String, Mind.Reply, Long>? = null
-    fun foresee(said: String, reply: Mind.Reply) { foreseen = Triple(said, reply, SystemClock.elapsedRealtime()) }
-    private fun foreseen(said: String): Mind.Reply? = foreseen?.takeIf { it.first.trim() == said.trim() && SystemClock.elapsedRealtime() - it.third < 5_000 }?.second.also { foreseen = null }
+    private var foreseen: Triple<String, Coming, Long>? = null
+    /** [reply] may still be on its way: it is shown as it comes. */
+    fun foresee(said: String, reply: Coming) { foreseen = Triple(said, reply, SystemClock.elapsedRealtime()) }
+    private fun foreseen(said: String): Coming? = foreseen?.takeIf { it.first.trim() == said.trim() && SystemClock.elapsedRealtime() - it.third < 5_000 }?.second.also { foreseen = null }
     /** Only the words of an order are wanted (the camera has its own way of answering). */
     @Volatile var wordsOnly = false
 
@@ -291,14 +293,15 @@ class Jarvis(private val app: TucApp) {
         val mine = ++talk
         fun speak(soFar: String, done: Boolean) = aloud?.next(soFar, done)?.forEach { if (mine == talk) { voice.say(it, add = !first); first = false } }
         val ready = foreseen(said)
-        val how = if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE
+        val how = HowSaid.now
         return scope.launch {
             try {
                 // Not waited for when stopped: the reply may still be on its way, and is then dropped.
-                val r = if (ready != null) Result.success(ready) else scope.async(Dispatchers.IO) {
-                    runCatching {
-                        app.brain().reply(said, now, Names.now().apps, about(), how) { soFar -> scope.launch { if (wanted && log.has(answer)) { written = true; answer.text = soFar; speak(soFar, done = false) } } }
-                    }
+                val r = scope.async(Dispatchers.IO) {
+                    val show = { soFar: String -> scope.launch { if (wanted && log.has(answer)) { written = true; answer.text = soFar; speak(soFar, done = false) } }; Unit }
+                    // What was thought while hearing it counts; when that broke off, the words are asked about.
+                    val early = ready?.let { runCatching { it.follow(show) } }
+                    if (early != null && early.isSuccess) early else runCatching { app.brain().reply(said, now, Names.now().apps, about(), how, show) }
                 }.await()
                 wanted = false
                 ensureActive()
@@ -440,7 +443,7 @@ class Jarvis(private val app: TucApp) {
      */
     internal fun unclear(cmd: QuickCommand, spoken: Boolean): Boolean {
         val name = (cmd as? QuickCommand.OpenApp)?.name ?: (cmd as? QuickCommand.ForceStop)?.app ?: return false
-        val near = Hearing.near(name, Names.now(), if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE)
+        val near = Hearing.near(name, Names.now(), HowSaid.now)
         if (near.isEmpty()) return false
         choose(name, near, cmd is QuickCommand.ForceStop, spoken)
         return true
@@ -448,7 +451,7 @@ class Jarvis(private val app: TucApp) {
 
     /** The AI named an app that sounds nothing like what was said. */
     internal fun which(w: Mind.Wish.Which, spoken: Boolean) {
-        val options = Hearing.options(w.name, w.app, Names.now(), if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE)
+        val options = Hearing.options(w.name, w.app, Names.now(), HowSaid.now)
         if (options.isEmpty()) reply("There is no \"${w.name}\" app on this phone.", spoken)
         else choose(w.name, options, w.order is QuickCommand.ForceStop, spoken)
     }
@@ -479,7 +482,7 @@ class Jarvis(private val app: TucApp) {
             return true
         }
         val m = log.choice ?: return false
-        val picked = Hearing.pick(said, m.choices, if (Softly.now) Sound.How.WHISPER else Sound.How.VOICE)
+        val picked = Hearing.pick(said, m.choices, HowSaid.now)
         val none = picked == null && (YesNo.of(said) == false || NONE.matches(said.trim().lowercase().trimEnd('.', '!')))
         if (picked != null || none) log.add(ChatLog.Who.USER, said)
         log.pick(m, picked)

@@ -45,7 +45,7 @@ object LiveTools {
         "They speak Tagalog, Taglish or English with a Filipino accent, sometimes quietly. When a word makes no sense, take the one that sounds like it and fits: \"pesbuk\" is Facebook, \"yutub\" is YouTube, \"jikas\" is GCash." +
             (if (canDo) " Give the name of an app to $DO the way you heard it: the phone finds the app by its sound. Never put another app in place of a name that is unclear. \"Live\" is this talk itself, no app." else "") +
             " When you are still not sure, say in a few words what you think they meant and ask.",
-        "They may whisper, so that others do not hear. A whisper has no voice in it, so b sounds like p, d like t, g like k, j like ch and v like f: understand it all the same, and answer in a soft, hushed voice and as few words as you can, until they speak aloud again. Never ask them to speak up unless you truly could not make it out.",
+        "They may whisper. A whisper has no voice in it, so b sounds like p, d like t, g like k, j like ch and v like f: understand it all the same. Never whisper yourself: always answer in your normal, clear, full voice, however softly they speak. Never ask them to speak up unless you truly could not make it out.",
         "Stay silent when nobody talks to you: a TV, other people, a cough.",
         "Speak $language unless they ask for another language. When you speak Filipino or Taglish, sound like a native speaker from Manila: natural Tagalog stress, vowels and rhythm, never an American accent.",
         "Whenever they ask where something is, or you tell them where, call $POINT in the same turn and say in a few words where it is. Never only describe the place.",

@@ -20,6 +20,7 @@ import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import com.tuc6.core.hear.Tape
 import com.tuc6.core.wake.Agc
+import com.tuc6.core.wake.NameNet
 import com.tuc6.core.wake.SecondLook
 import com.tuc6.core.wake.WakeSensitivity
 import com.tuc6.core.wake.WakeWords
@@ -29,7 +30,8 @@ import kotlin.math.abs
  * The on-device ear, with no key and no internet: sherpa-onnx keyword spotting on the phone's own
  * microphone. It listens all the time, without the gaps the speech recognizer has between phrases,
  * and twice whenever someone starts to speak ([SecondLook]). A quiet voice, down to a whisper, is
- * lifted by [Agc] before the model hears it, so the name need not be shouted.
+ * lifted by [Agc] before the model hears it, so the name need not be shouted. For "Jarvis" TUC's own
+ * detector listens beside it ([NameNet]), which has learned the name in whispers too.
  *
  * Runs on its own thread. [onName] and [onBroken] are posted to the main thread.
  */
@@ -49,8 +51,8 @@ class KwsEar(
     @Volatile var level = 0f; private set
     /** Someone whispers right now. */
     @Volatile var whisper = false; private set
-    /** The name was whispered, and quietly enough to want a soft answer, when it was last heard. */
-    @Volatile var softly = false; private set
+    /** The name was whispered when it was last heard. */
+    @Volatile var whispered = false; private set
     @Volatile var lastError = ""; private set
     /** A note about the name (one the model cannot spell is replaced by "Jarvis"). */
     @Volatile var note = ""; private set
@@ -67,6 +69,8 @@ class KwsEar(
     // Used only inside synchronized(lock), by one thread at a time.
     private var spotter: KeywordSpotter? = null
     private var builtFor: WakeSensitivity? = null
+    /** TUC's own detector of "Jarvis"; without its file the spotter listens alone. */
+    private val net by lazy { runCatching { NameNet(ctx.assets.open("kws/jarvis.bin")) }.onFailure { Log.e(TAG, "net", it) }.getOrNull() }
     private val vocab by lazy {
         runCatching { WakeWords.parseVocab(ctx.assets.open("kws/vocab.txt").bufferedReader().use { it.readText() }) }.getOrDefault(emptyMap())
     }
@@ -117,9 +121,12 @@ class KwsEar(
         // Turned down to Low, it woke by mistake: then the easily confused spellings of a whisper stay out.
         val whispered = if (whispers && sensitivity != WakeSensitivity.LOW) WakeWords.whispered(name, vocab) + learned?.whispered.orEmpty().map { "$it @${WakeWords.WHISPER}" } else emptyList()
         val ears = Ears(spot, stream, lines, (listOf(lines) + whispered).filter { it.isNotEmpty() }.joinToString("/").takeIf { whispered.isNotEmpty() })
+        // It knows only this one name.
+        val detector = net?.takeIf { WakeWords.normalize(name) == "JARVIS" }
+        val sure = sensitivity.sure
         try {
             while (current(mine)) {
-                if (!listen(ears, mine) && current(mine)) SystemClock.sleep(RETRY_MS)
+                if (!listen(ears, detector, sure, mine) && current(mine)) SystemClock.sleep(RETRY_MS)
             }
         } catch (t: Throwable) {
             Log.e(TAG, "listen", t)
@@ -166,7 +173,7 @@ class KwsEar(
 
     /** One session with the microphone. False if it could not be opened (another app may hold it). */
     @SuppressLint("MissingPermission")
-    private fun listen(ears: Ears, mine: Int): Boolean {
+    private fun listen(ears: Ears, own: NameNet?, sure: Float, mine: Int): Boolean {
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         // VOICE_RECOGNITION: tuned for speech recognisers, with no phone-call processing in the way.
         val rec = runCatching {
@@ -180,7 +187,7 @@ class KwsEar(
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) { lastError = "another app is using the microphone"; return false }
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             lastError = ""
-            hear(ears, rec, mine)
+            hear(ears, own, sure, rec, mine)
             return true
         } finally {
             runCatching { rec.stop() }
@@ -246,12 +253,14 @@ class KwsEar(
         fun release() { end(); third?.release(); third = null; stream.release() }
     }
 
-    private fun hear(ears: Ears, rec: AudioRecord, mine: Int) {
+    private fun hear(ears: Ears, own: NameNet?, sure: Float, rec: AudioRecord, mine: Int) {
         val pcm = ShortArray(CHUNK)
         val agc = Agc(maxGain = if (ears.whispers) WHISPER_GAIN else VOICE_GAIN)
         var look = SecondLook()
         var tape: Tape? = null
         try {
+            own?.clear()
+            var quiet = AFTER + 1
             var silentSince = SystemClock.elapsedRealtime()
             while (current(mine)) {
                 val n = rec.read(pcm, 0, CHUNK)
@@ -263,6 +272,7 @@ class KwsEar(
                     if (order.add(pcm, n)) continue
                     tape = null
                     look = SecondLook(look.floor) // what was before the order is long over
+                    own?.clear()
                 }
                 val x = FloatArray(n)
                 var peak = 0f
@@ -271,17 +281,21 @@ class KwsEar(
                 val now = SystemClock.elapsedRealtime()
                 if (peak > 0f) { silentSince = now; if (lastError.startsWith(MUTED)) lastError = "" }
                 else if (now - silentSince > 3000) lastError = "$MUTED (a call, a recording or another app)"
+                own?.add(x, n) // as the microphone gave it: it goes by the shape of the sound, not its loudness
                 agc.process(x, n)
                 val take = look.add(pcm, x, n)
                 level = level * 0.5f + (look.over / 30f).coerceIn(0f, 1f) * 0.5f
                 whisper = look.speaking && look.whispering()
                 if (ears.stop(x, take, stoppable())) main.post { onStop() }
-                if (!ears.hear(x, take, look)) continue
+                val spotted = ears.hear(x, take, look)
+                if (look.speaking) quiet = 0 else quiet++
+                val known = own != null && quiet <= AFTER && (ears.whispers || !look.whispering()) && own.score() >= sure
+                if (!spotted && !known) continue
                 ears.end(); look.done()
                 if (now - heardAt <= REPEAT_MS) continue
                 heardAt = now
-                softly = look.whispering() && look.soft
-                if (runCatching(keepOpen).getOrDefault(false)) tape = Tape(look.floor, look.last(HEAD), softly)
+                whispered = look.whispering()
+                if (runCatching(keepOpen).getOrDefault(false)) tape = Tape(look.floor, look.last(HEAD), whispered)
                 val t = tape
                 main.post { onName(t) }
             }
@@ -298,6 +312,8 @@ class KwsEar(
         /** Enough for a whisper at arm's length; without whispers, for a soft voice. */
         private const val WHISPER_GAIN = 150f
         private const val VOICE_GAIN = 12f
+        /** So many pieces after the last sound the name is still looked for. */
+        private const val AFTER = 3
         private const val RETRY_MS = 2000L
         /** One "Jarvis" is one call, even if the model hears it twice. */
         private const val REPEAT_MS = 1500L

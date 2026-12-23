@@ -53,6 +53,8 @@ class VisionRequest(
     val thinking: Thinking = Thinking.LOW,
     /** Sound to listen to, as a WAV file (Gemini only). */
     val wav: ByteArray? = null,
+    /** Someone is waiting for a spoken reply: another model is asked too after this long without a word, 0: the usual wait. */
+    val patienceMs: Long = 0,
 )
 
 fun interface HttpTransport {
@@ -256,7 +258,7 @@ class LlmClient(
     fun ask(req: VisionRequest): String {
         if (cfg.kind != ProviderKind.GEMINI) return hedge.run { post(Wire.build(cfg, req)) }
         if (line.size == 1) return hedge.run { gemini(cfg.model, req) { post(it) } }
-        return relay.run(line, pool) { m -> gemini(m, req) { post(it) } }
+        return relay.run(line, pool, patienceMs = req.patienceMs) { m -> gemini(m, req) { post(it) } }
     }
 
     /**
@@ -266,7 +268,7 @@ class LlmClient(
     fun stream(req: VisionRequest, onText: (String) -> Unit): String {
         if (cfg.kind != ProviderKind.GEMINI) return ask(req).also(onText)
         val floor = AtomicReference<Any?>() // whoever talks first keeps the floor
-        return relay.run(line, pool, talking = { floor.get() != null }) { m ->
+        return relay.run(line, pool, talking = { floor.get() != null }, patienceMs = req.patienceMs) { m ->
             val me = Any()
             try { gemini(m, req) { w -> listen(w, me, floor, onText) } } finally { floor.compareAndSet(me, null) }
         }

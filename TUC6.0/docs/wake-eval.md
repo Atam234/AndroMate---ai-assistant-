@@ -167,3 +167,64 @@ share of letters a small English recognizer got wrong; it is no Gemini, so only 
 
 So the gain is after a tap (the phone put down, picked up, a cup) and in a rumble. In a clean recording nothing changed, and a
 whisper is not understood better by lifting alone. How a real phone, a real quiet Filipino voice and Gemini itself do is not measured.
+
+## Open recognizers on the phone itself
+
+Measured for 7.6.0 with `tools/kws-eval/ears.py`: real Filipino speech (FLEURS, Google, CC BY 4.0), played into a made-up room at the
+loudness given and lifted the way the app does it. The figure is the share of letters written wrong. The whispers are made from the voices
+(`whisper.py`), since there is no free collection of Filipino whispers.
+
+| Letters wrong, % | Whisper tiny | Whisper base | Whisper small | Omnilingual 300M |
+|---|---|---|---|---|
+| voice 60 dB, quiet room | 40 | 30 | 21 | **7** |
+| voice 45 dB, quiet room | 39 | 35 | 23 | **10** |
+| voice 45 dB beside a fan | 68 | 53 | 29 | **26** |
+| made whisper 50 dB | 85 | 67 | **34** | 39 |
+| made whisper 42 dB | 88 | 82 | **47** | 61 |
+| made whisper beside a fan | 91 | 79 | **66** | 78 |
+
+Real whispers exist only in English (EARS, eight speakers; used for measuring only, its licence does not allow more): Omnilingual got
+14 % wrong at 50 dB and 38 % at 42 dB, Whisper small 7 % and 20 %. Omnilingual was chosen: it is three times better at a quiet
+Tagalog voice. Both need about the same time (a piece of 1.6 s: 0.8 s for Whisper small, 0.7 s for Omnilingual with the silence added below, on a busy
+computer); Qwen3-ASR was too slow to finish the measurement. For whispers Gemini, which gets the sound itself, should stay the better ear, but that is not measured.
+
+An order is short, and there it is weaker. The same speech cut into pieces of about 1.6 s:
+
+| Letters wrong, % | as it is | with 1.5 s of silence before and after |
+|---|---|---|
+| Filipino voice, 50 dB | 43 | 21 |
+| made Filipino whisper, 50 dB | 95 | 84 |
+| real English whisper, 50 dB | 97 | 55 |
+
+So the app adds silence, 1 s on each side: with that much it was as good (21 % and 83 %) and a fifth faster. Saying the piece twice helped less (24 % for the voice), and cleaning a real whisper before it did not help: letters wrong 31 % as
+it is, 29 % after a Wiener filter, 49 % after GTCRN, 47 to 50 % when tilted towards the sound of a voice. Because of the short pieces its words are acted on by themselves only when they are an order the phone
+knows; otherwise Gemini hears the sound. These are few recordings each (four or five), so read the differences, not the last digit.
+How fast it is on a phone, and how it does on real whispered Tagalog, is not measured.
+
+## A detector of its own for "Jarvis"
+
+Added in 7.6.0: `core/wake/NameNet.kt`, trained by `tools/kws-eval/net_train.py`, measured by `net_test.py`. It sees the last 1.4 s of sound
+and says how sure it is that the name was in it. The test voices are the three of the sections above, saying the name with a tapped *r*
+(54 clips), and 62 clips of speakers of the large collections who were kept out of the training. "Before" is 7.3.0 to 7.5.0 on the same 54 clips; "now" is the spotter and
+the detector together at the default sensitivity (High, 0.9).
+
+| The name, heard | before | now | speakers kept out |
+|---|---|---|---|
+| voice 60 dB, quiet room | | 53 / 54 | 62 / 62 |
+| voice 46 dB, quiet room | | 54 / 54 | 62 / 62 |
+| voice 52 dB beside a fan | 24 / 54 | 53 / 54 | 61 / 62 |
+| whisper 47 dB, quiet room | 32 / 54 | 50 / 54 | 62 / 62 |
+| whisper 42 dB, quiet room | | 49 / 54 | 62 / 62 |
+| whisper 50 dB beside a fan | | 49 / 54 | 62 / 62 |
+
+| Taken for the name by the detector | High (0.9) | Medium (0.95) | Low (0.97) |
+|---|---|---|---|
+| 131 minutes of real Filipino speech, aloud | 0 | 0 | 0 |
+| the same, made into whispers | 3 | 1 | 1 |
+| 12 minutes of real English whispers near the phone | 2 | 2 | 0 |
+| 231 sentences, many full of sound-alikes ("Travis", "harbis", "Davis"), aloud | 1 | 1 | 1 |
+| the same beside a fan | 6 | 5 | 2 |
+| the same, made into whispers | 6 | 3 | 2 |
+
+All voices that say the name are made by a computer, and so are all whispers but the English ones. A real person saying "Jarvis" to a real
+phone has not been measured; expect fewer hits than here.

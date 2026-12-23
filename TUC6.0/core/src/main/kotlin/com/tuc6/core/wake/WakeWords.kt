@@ -5,10 +5,10 @@ package com.tuc6.core.wake
  * spotter (sherpa-onnx), the last number to Porcupine. Chosen by streaming synthetic voices (normal,
  * 10 and 30 times quieter, with and without noise) and confusable sentences through the spotter.
  */
-enum class WakeSensitivity(val label: String, val boost: Float, val threshold: Float, val porcupine: Float) {
-    LOW("Low", 1.5f, 0.20f, 0.5f),
-    MEDIUM("Medium", 2.0f, 0.08f, 0.65f),
-    HIGH("High", 2.0f, 0.05f, 0.8f);
+enum class WakeSensitivity(val label: String, val boost: Float, val threshold: Float, val porcupine: Float, /** How sure [NameNet] must be. */ val sure: Float) {
+    LOW("Low", 1.5f, 0.20f, 0.5f, 0.97f),
+    MEDIUM("Medium", 2.0f, 0.08f, 0.65f, 0.95f),
+    HIGH("High", 2.0f, 0.05f, 0.8f, 0.9f);
 
     companion object {
         fun parse(s: String?): WakeSensitivity = entries.firstOrNull { it.name == s } ?: HIGH

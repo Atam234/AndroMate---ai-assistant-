@@ -42,3 +42,21 @@ env/bin/python teach.py <model dir> <dir with the voices> <new dir> run clips   
 
 A keyword line with a piece that is not in the model's vocabulary ends the whole process inside the native code. Both scripts, and
 the app, check the pieces first.
+
+## The recognizer on the phone, and the detector of its own
+
+`ears.py` compares open recognizers on quiet and whispered Filipino. `net_make.py`, `net_train.py` and `net_test.py` make, train and test the
+small detector of the name in `core/wake/NameNet.kt`. Voices: vits-piper-en_US-libritts_r-medium, en_GB-vctk-medium, es_ES-davefx-medium,
+es_ES-sharvard-medium and es_MX-claude-high from the tts-models release; talk without the name: FLEURS (`fil_ph`, `en_us`). Every
+13th speaker is kept out of the training, and so are the three voices of the other measurements.
+
+```bash
+env/bin/python ears.py <dir with the recognizers> <fleurs>/fil_ph omni 8
+env/bin/python net_make.py <dir with the voices> clips 0 4      # and 1 4, 2 4, 3 4 beside it
+env/bin/python net_train.py clips <fleurs> work feats 0 4       # the same four parts
+env/bin/python net_train.py clips <fleurs> work train 6000      # needs jax and optax; writes work/jarvis.bin
+env/bin/python net_test.py <model dir> clips <new dir of teach.py> <fleurs>/fil_ph work [<real whispers>]
+```
+
+`RealEarTest` in the app runs the phone's code with the real recognizer on a computer: set `EAR_DIR`, `EAR_WAVS` and the path of sherpa-onnx's desktop JNI
+library. `EAR_REAL=1` makes `EarFilesTest` fetch the 292 MB from GitHub the way the phone does.

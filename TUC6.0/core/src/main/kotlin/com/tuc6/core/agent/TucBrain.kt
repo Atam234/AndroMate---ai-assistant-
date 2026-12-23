@@ -52,6 +52,8 @@ class TucBrain(
     private val ears: LlmClient = talker,
 ) {
     private val maxMarks = 4
+    /** Someone is waiting: a model that says nothing for this long gets company. */
+    private val HURRY_MS = 2_500L
 
     /**
      * The arrow that needs no AI: a control the question names (FastPointer), else the asked words
@@ -91,7 +93,7 @@ class TucBrain(
      * makes no sense. [onText] gets the words so far while an answer is being written.
      */
     fun reply(said: String, now: Now, apps: List<String>, about: String = "", how: Sound.How = Sound.How.VOICE, onText: (String) -> Unit = {}): Mind.Reply? {
-        val req = VisionRequest(Mind.system(language, apps, about, how == Sound.How.WHISPER), Mind.turn(said, now), null, 0, 0, thinking(said))
+        val req = VisionRequest(Mind.system(language, apps, about, how == Sound.How.WHISPER), Mind.turn(said, now), null, 0, 0, thinking(said), patienceMs = if (Depth.hard(said)) 0 else HURRY_MS)
         // A hard question goes to the better model, which may think for a moment; it still writes as it goes.
         return Mind.read((if (Depth.hard(said)) brain else talker).stream(req) { soFar -> Mind.words(soFar)?.let(onText) }, said)
     }
@@ -100,17 +102,29 @@ class TucBrain(
      * The same from the sound itself, which says more than words written down in haste: what was heard,
      * and the reply to it. It is not told which apps there are: it would hear one of them in every
      * unclear word. What it answers is never taken for what was said ([Hearing.isReply]); then the
-     * words are asked for once more, and nothing else.
+     * words are asked for once more, and nothing else. [onHeard] gets the words as soon as they are
+     * written, long before the reply is; [onText] the reply's words so far.
      */
-    fun replyTo(wav: ByteArray, guess: String, now: Now, about: String = "", how: Sound.How = Sound.How.VOICE): Pair<String, Mind.Reply?> {
-        val req = VisionRequest(Mind.system(language, emptyList(), about, how == Sound.How.WHISPER) + Mind.byEar(guess), Mind.turn("(in the recording)", now), null, 0, 0, Thinking.MINIMAL, wav)
+    fun replyTo(wav: ByteArray, guess: String, now: Now, about: String = "", how: Sound.How = Sound.How.VOICE, onHeard: (String) -> Unit = {}, onText: (String) -> Unit = {}): Pair<String, Mind.Reply?> {
+        val req = VisionRequest(Mind.system(language, emptyList(), about, how == Sound.How.WHISPER) + Mind.byEar(guess), Mind.turn("(in the recording)", now), null, 0, 0, Thinking.MINIMAL, wav, HURRY_MS)
+        fun lineIn(t: String) = t.lineSequence().firstOrNull { it.trim().startsWith("HEARD:", ignoreCase = true) }
+        fun words(line: String) = said(line.substringAfter(':')).replace(Regex("\\s+"), " ")
+        var told = false
         // A whisper is hard to hear: the better model listens.
-        val all = (if (how == Sound.How.WHISPER) brain else ears).ask(req).trim()
-        val line = all.lineSequence().firstOrNull { it.trim().startsWith("HEARD:", ignoreCase = true) }
+        val all = (if (how == Sound.How.WHISPER) brain else ears).stream(req) { soFar ->
+            val line = lineIn(soFar) ?: return@stream
+            val rest = soFar.substringAfter(line)
+            if ('\n' !in rest) return@stream // the line may still go on
+            val heard = words(line)
+            if (heard.isBlank() || Hearing.isReply(heard)) return@stream
+            if (!told) { told = true; onHeard(heard) }
+            Mind.words(rest)?.let(onText)
+        }.trim()
+        val line = lineIn(all)
         // Without that line it only replied, to what [guess] says if there is one.
         if (line == null && guess.isNotBlank()) return guess to Mind.read(all, guess)
         // Or it only wrote the words. An order is one; anything else may be its answer.
-        val heard = line?.let { said(it.substringAfter(':')).replace(Regex("\\s+"), " ") } ?: said(all).takeIf { '\n' !in it && '?' !in it && !Hearing.isReply(it) && QuickCommand.parse(it) != null }
+        val heard = line?.let(::words) ?: said(all).takeIf { '\n' !in it && '?' !in it && !Hearing.isReply(it) && QuickCommand.parse(it) != null }
         if (heard == null || Hearing.isReply(heard)) return hear(wav, how, now.doing) to null
         return heard to if (heard.isBlank()) null else line?.let { Mind.read(all.substringAfter(it), heard) }
     }

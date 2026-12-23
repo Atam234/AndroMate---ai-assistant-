@@ -105,7 +105,7 @@ class MindTest {
     @Test fun oneRecordingIsHeardAndAnsweredInOneCall() {
         var calls = 0; var sent = ""
         val cfg = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, "https://x.test/v1beta", "k", "gemini-x")
-        fun brain(reply: String) = TucBrain(com.tuc6.core.llm.LlmClient(cfg, { _, _, body -> calls++; sent = body; """{"candidates":[{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(reply)}}]},"finishReason":"STOP"}]}""" }), language = "Tagalog")
+        fun brain(reply: String) = TucBrain(com.tuc6.core.llm.LlmClient(cfg, { url, _, body -> calls++; sent = body; (if ("alt=sse" in url) "data: " else "") + """{"candidates":[{"content":{"parts":[{"text":${kotlinx.serialization.json.JsonPrimitive(reply)}}]},"finishReason":"STOP"}]}""" }), language = "Tagalog")
         val (heard, reply) = brain("HEARD: ang dilim naman\n{\"kind\":\"do\",\"orders\":[\"brightness up\"]}").replyTo(ByteArray(8), "ang tilim naman", Now(app = "com.x"), how = com.tuc6.core.hear.Sound.How.WHISPER)
         assertEquals("ang dilim naman", heard)
         assertIs<Mind.Wish.Do>(assertIs<Mind.Reply.Act>(reply).wish)
