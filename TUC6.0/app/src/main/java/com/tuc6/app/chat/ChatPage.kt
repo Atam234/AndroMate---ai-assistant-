@@ -28,6 +28,7 @@ import com.tuc6.app.overlay.HudKit
 import com.tuc6.app.overlay.HudTextView
 import com.tuc6.app.tuc
 import com.tuc6.core.agent.Own
+import com.tuc6.core.web.Card
 import com.tuc6.core.web.Rich
 
 /**
@@ -115,7 +116,7 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
 
     /** The words with the pictures between them. While an answer is being written only what is new changes. */
     private fun fill(body: LinearLayout, m: ChatLog.Msg) {
-        val parts = if (m.who == ChatLog.Who.TUC) Rich.parts(Rich.shown(m.text), m.extras.pics.size) else emptyList()
+        val parts = if (m.who == ChatLog.Who.TUC) Rich.parts(Rich.shown(m.text), m.extras.pics.size, m.extras.lesson) else emptyList()
         val all = parts.ifEmpty { listOf(Rich.Part.Words(if (m.who == ChatLog.Who.TUC) "" else m.text)) }
         for ((i, p) in all.withIndex()) {
             val old = body.getChildAt(i)
@@ -124,6 +125,10 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
                     val t = old as? HudTextView ?: words(m).also { if (old != null) body.removeViewAt(i); body.addView(it, i) }
                     t.text = if (m.who == ChatLog.Who.TUC) Md.render(p.text) else p.text
                 }
+                is Rich.Part.Shown -> {
+                    val card = old as? LessonCard ?: LessonCard(ctx, small) { play(m, p.i) }.also { if (old != null) body.removeViewAt(i); body.addView(it, i) }
+                    card.bind(m.extras.card(p.i, p.want))
+                }
                 is Rich.Part.Pictures -> if (old?.tag != p) {
                     if (old != null) body.removeViewAt(i)
                     body.addView(PictureCards.row(ctx, p.which.map { m.extras.pics[it] }, small).apply { tag = p }, i)
@@ -131,6 +136,12 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
             }
         }
         while (body.childCount > all.size) body.removeViewAt(all.size)
+    }
+
+    /** The pictures of a lesson, whole, from the one at [i] of the text on; [aloud]: explained one after the other. */
+    private fun play(m: ChatLog.Msg, i: Int, aloud: Boolean = false) {
+        val all = Rich.parts(Rich.shown(m.text), m.extras.pics.size, lesson = true).filterIsInstance<Rich.Part.Shown>().map { it to m.extras.card(it.i, it.want) }.filter { (_, c) -> c.there && c.state != Card.State.NONE }
+        PictureCards.whole(ctx, all.map { (s, c) -> PictureCards.Item(c.pic, if (c.state == Card.State.DONE) c.spots else emptyList(), s.want.words) }, all.indexOfFirst { it.first.i == i }.coerceAtLeast(0), aloud)
     }
 
     /** Answers whose list of websites is open. */
@@ -176,6 +187,9 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
             more.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(row) })
             websites(more, m, row)
         }
+        // Jarvis goes through the pictures by himself and explains each.
+        if (!writing && m.extras.lesson && m.extras.shown.size > 1) more.addView(HudKit.button(ctx, "Play lesson · ${m.extras.shown.size} pictures", Glyph.PLAY, Hud.AMBER, sizeSp = 12.5f) { play(m, 0, aloud = true) },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(2) })
         if (!writing) m.extras.plan?.let { p ->
             more.addView(HudKit.button(ctx, if (p.place.isBlank()) "Guide me on the screen" else if (p.app.isNotBlank()) "Guide me in ${p.app}" else "Guide me on ${p.place}", Glyph.TARGET, sizeSp = 12.5f) { ctx.tuc.jarvis.guide(p) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
@@ -206,6 +220,9 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
             val on = ctx.tuc.jarvis.reads(m)
             extra.addView(chip(if (on) "Stop reading" else "Read aloud", if (on) Glyph.STOP else Glyph.SOUND, if (on) Hud.AMBER else Hud.CYAN) { ctx.tuc.jarvis.readAloud(m) })
         }
+        // An answer in words alone can be had with pictures too.
+        if (m.who == ChatLog.Who.TUC && m.extras.empty && m.question == null && m.choices.isEmpty() && m.plain.length >= WORDY && !m.text.startsWith("⟳") && !m.text.startsWith("⚠") && ctx.tuc.settings.brainReady)
+            log.messages.let { all -> all.getOrNull(all.indexOf(m) - 1) }?.takeIf { it.who == ChatLog.Who.USER && it.text.length > 3 }?.let { q -> extra.addView(chip("Show with pictures", Glyph.CAMERA) { ctx.tuc.jarvis.withPictures(q.text) }) }
         if (m.memory == "") extra.addView(chip("Open my memory", Glyph.MEMORY) { ctx.startActivity(MemoryActivity.intent(ctx)) })
         remembered(box.findViewWithTag("kept"), m.memory.orEmpty())
         if (m.link.isNotBlank()) extra.addView(chip("Open in Google", Glyph.TARGET) { PictureCards.open(ctx, m.link) })
@@ -239,7 +256,11 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
 
     private fun dp(v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
 
-    companion object { private const val READABLE = 60 }
+    companion object {
+        private const val READABLE = 60
+        /** Letters from which on an answer explains something. */
+        private const val WORDY = 180
+    }
 }
 
 /** Just enough Markdown for chat answers: **bold**, `code`, and "- " lists as bullets. */

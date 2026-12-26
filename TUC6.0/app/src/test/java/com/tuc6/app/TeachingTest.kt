@@ -123,12 +123,14 @@ class TeachingTest {
         assertEquals("https://github.com/signup", m.extras.plan?.url)
         assertTrue(m.extras.plan!!.steps, "Sign up" in m.extras.plan!!.steps)
         assertTrue(fetched.toString(), fetched.any { "how+to+create+a+GitHub+account" in it || "how%20to%20create" in it })
-        assertTrue("the AI saw the pictures", "inline_data" in asked.last() || "inlineData" in asked.last())
+        assertTrue("the AI saw the pictures", asked.any { "[1] " in it && ("inline_data" in it || "inlineData" in it) })
         assertTrue("[[" !in m.plain && "[1]" !in m.plain)
+        waitFor("the pictures") { !app.jarvis.illustrates }
+        assertEquals("a picture was asked for with every step", 3, m.extras.cards.size)
         // On the page: the words around the picture, where it is from, and the way there.
-        waitFor("the picture on the page") { views(a.window.decorView).any { it is PictureView } }
+        waitFor("the picture on the page") { views(a.window.decorView).any { it is PictureView && it.isShown } }
         val texts = views(a.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
-        assertTrue("$texts", texts.any { it.startsWith("Madali lang") && it.contains("Sign up") && "[[" !in it } && texts.any { it.startsWith("3. Sundan") })
+        assertTrue("$texts", texts.any { it.startsWith("Madali lang") && "[[" !in it } && texts.any { it.startsWith("2. Pindutin ang Sign up") } && texts.any { it.startsWith("3. Sundan") })
         assertTrue("$texts", texts.any { it.equals("1 docs.github.com", true) } && texts.any { it.equals("Guide me on github.com", true) })
         // It is all there after a restart too.
         waitFor("saving") { java.io.File(ctx.filesDir, "chat.json").let { it.isFile && "signup.png" in it.readText() } }

@@ -41,4 +41,23 @@ class RealWebTest {
         System.getenv("TUC_REAL_WEB_OUT")?.let { File(it).writeText(out.toString()) } ?: println(out)
         assertTrue(found > 0, "nothing at all was found")
     }
+
+    /** One picture for one step of a lesson: what there is for it, and whether it can be had. */
+    @Test fun picturesForSteps() {
+        if (System.getenv("TUC_REAL_WEB") != "1") { println("skipped: set TUC_REAL_WEB=1 to ask the real web"); return }
+        val out = StringBuilder()
+        val steps = listOf(
+            LookUp("tie a necktie", how = "magtali ng necktie", real = true, more = listOf("necktie wide end crossing over")),
+            LookUp("solar inverter", explain = true, more = listOf("solar panel inverter diagram")),
+            LookUp("heart chambers diagram", explain = true, more = listOf("human heart four chambers labeled")),
+            LookUp("GitHub sign up page", how = "gumawa ng GitHub account"),
+        )
+        for (l in steps) {
+            val t = System.currentTimeMillis()
+            val pics = Study(UrlFetch()).show(l)
+            out.append("== ${l.query} (${System.currentTimeMillis() - t} ms)\n")
+            for (p in pics) out.append("  ${p.title.take(70)} | ${p.w}x${p.h} | ${p.url.take(90)} | ${runCatching { UrlFetch().bytes(p.thumb.ifBlank { p.url }).size }.getOrElse { "no: ${it.message?.take(60)}" }}\n")
+        }
+        System.getenv("TUC_REAL_WEB_OUT")?.let { File("$it.steps").writeText(out.toString()) } ?: println(out)
+    }
 }

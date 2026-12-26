@@ -55,6 +55,8 @@ class VisionRequest(
     val wav: ByteArray? = null,
     /** Someone is waiting for a spoken reply: another model is asked too after this long without a word, 0: the usual wait. */
     val patienceMs: Long = 0,
+    /** Room for a long reply, where the usual is too little. */
+    val maxTokens: Int = 0,
 )
 
 fun interface HttpTransport {
@@ -104,7 +106,7 @@ object Wire {
         buildJsonObject {
             put("model", cfg.model)
             put("temperature", 0)
-            put("max_tokens", cfg.maxTokens)
+            put("max_tokens", maxOf(cfg.maxTokens, req.maxTokens))
             putJsonArray("messages") {
                 if (req.system.isNotBlank()) addJsonObject { put("role", "system"); put("content", req.system) }
                 addJsonObject {
@@ -146,7 +148,7 @@ object Wire {
                 }
             }
             putJsonObject("generationConfig") {
-                put("maxOutputTokens", maxOf(cfg.maxTokens, GEMINI_MIN_OUTPUT))
+                put("maxOutputTokens", maxOf(cfg.maxTokens, req.maxTokens, GEMINI_MIN_OUTPUT))
                 if (GeminiModels.modern(cfg.model)) {
                     if (thinking != Thinking.NONE) putJsonObject("thinkingConfig") { put("thinkingLevel", thinking.wire) }
                 } else {
@@ -169,7 +171,7 @@ object Wire {
         ),
         buildJsonObject {
             put("model", cfg.model)
-            put("max_tokens", cfg.maxTokens)
+            put("max_tokens", maxOf(cfg.maxTokens, req.maxTokens))
             // Pointing is interactive: low effort keeps the arrow quick. Raise it for hard screens.
             putJsonObject("output_config") { put("effort", "low") }
             // If a safety classifier declines, the server retries on a suitable model instead of failing.

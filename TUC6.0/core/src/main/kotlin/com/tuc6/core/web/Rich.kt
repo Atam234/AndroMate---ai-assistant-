@@ -19,24 +19,36 @@ data class Plan(val goal: String, val steps: String = "", val url: String = "", 
 
 /** What an answer has besides its words. */
 @Serializable
-data class Extras(val pics: List<Pic> = emptyList(), val sources: List<Source> = emptyList(), val plan: Plan? = null) {
+data class Extras(
+    val pics: List<Pic> = emptyList(), val sources: List<Source> = emptyList(), val plan: Plan? = null,
+    /** Its pictures teach ([Lesson]): each stands by itself under the words it explains, as [cards], in the order of the text. */
+    val lesson: Boolean = false, val cards: List<Card> = emptyList(),
+) {
     val empty get() = pics.isEmpty() && sources.isEmpty() && plan == null
+    /** The picture at place [i] of the text, where [want] is what it asks for: what is known of it so far. */
+    fun card(i: Int, want: Lesson.Want): Card = cards.getOrNull(i) ?: pics.getOrNull(want.pic)?.let { Card(it, state = Card.State.WAIT) } ?: Card()
+    /** Those there is something to see on. */
+    val shown get() = cards.filter { it.there && it.state != Card.State.NONE }
+    fun settled() = if (cards.all { it.settled() === it }) this else copy(cards = cards.map { it.settled() })
     fun encode(): String = JsonTools.json.encodeToString(serializer(), this)
     companion object { fun decode(s: String): Extras = runCatching { JsonTools.json.decodeFromString(serializer(), s) }.getOrDefault(Extras()) }
 }
 
 /**
  * An answer with pictures in it, as morphic and Vane show them: the model writes `[[pic 2]]` where
- * picture 2 belongs, `[1]` after what source 1 said, and at the end where the thing is done.
+ * picture 2 belongs (and what to point at on it, see [Lesson]), `[1]` after what source 1 said, and
+ * at the end where the thing is done.
  */
 object Rich {
     sealed class Part {
         data class Words(val text: String) : Part()
         /** Pictures side by side, by their number from 0. */
         data class Pictures(val which: List<Int>) : Part()
+        /** The picture of a lesson at place [i], for [want]. */
+        data class Shown(val i: Int, val want: Lesson.Want) : Part()
     }
 
-    private val TAG = Regex("\\[\\[\\s*(pics?|pictures?|open|app)\\b[\\s:]*([^\\]]*)]]", RegexOption.IGNORE_CASE)
+    private val TAG = Regex("\\[\\[\\s*(pics?|pictures?|draw|open|app)\\b[\\s:]*([^\\]]*)]]", RegexOption.IGNORE_CASE)
     private val PICS = Regex("[ \\t]*\\[\\[\\s*(?:pics?|pictures?)\\b[\\s:]*([^\\]]*)]][ \\t]*", RegexOption.IGNORE_CASE)
     private val PLACE = Regex("[ \\t]*\\[\\[\\s*(?:open|app)\\b[^\\]]*]][ \\t]*\\n?", RegexOption.IGNORE_CASE)
     private val CITE = Regex("\\s?\\[(\\d{1,2}(?:\\s*,\\s*\\d{1,2})*)](?!\\()")
@@ -47,8 +59,17 @@ object Rich {
     fun shown(soFar: String): String = PLACE.replace(OPEN.replace(soFar, ""), "").trimEnd()
 
     /** The words and the pictures between them; of [count] pictures each is shown once. */
-    fun parts(text: String, count: Int): List<Part> {
+    fun parts(text: String, count: Int, lesson: Boolean = false): List<Part> {
         val out = mutableListOf<Part>()
+        if (lesson) {
+            var at = 0
+            Lesson.wants(text, count).forEachIndexed { i, w ->
+                if (w.at.first >= at) { text.substring(at, w.at.first).trim('\n', ' ').takeIf { it.isNotEmpty() }?.let { out += Part.Words(it) }; at = w.at.last + 1 }
+                out += Part.Shown(i, w)
+            }
+            text.substring(at).trim('\n', ' ').takeIf { it.isNotEmpty() }?.let { out += Part.Words(it) }
+            return out
+        }
         val used = mutableSetOf<Int>()
         fun words(s: String) { val t = s.trim('\n', ' '); if (t.isNotEmpty()) out += Part.Words(t) }
         fun pictures(list: String) {

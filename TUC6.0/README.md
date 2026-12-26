@@ -27,8 +27,11 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   reads the best pages, and answers with numbered steps, **real pictures** between them and the sources; a button then leads you through it
   on the real website or app, arrow by arrow. *"Ano ang gagawin ko dito?"* does that for whatever is open. *"Ipakita mo ang larawan ng
   Mayon"* shows pictures. See [Teaching](#teaching).
+- **Teaches on the pictures themselves** — *"turuan mo ako magtali ng necktie"*, *"ipaliwanag mo ang mga parte ng puso na may larawan"*: every
+  step or part has its own picture, with arrows drawn on it, short words at the arrow, and its explanation. What the web has no fitting
+  picture of is drawn. **PLAY LESSON** goes through them full screen while Jarvis explains each aloud. See [Picture lessons](#picture-lessons).
 
-  <p><img src="docs/app-howto.png" width="240"> <img src="docs/hud-guide.png" width="240"></p>
+  <p><img src="docs/app-lesson-web.png" width="240"> <img src="docs/app-lesson.png" width="240"> <img src="docs/app-lesson-whole.png" width="240"> <img src="docs/hud-guide.png" width="240"></p>
 - **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
   brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
   a bracket frame; guesses are dashed and read `≈ APPROX`.
@@ -325,7 +328,7 @@ eight results and three pictures, so that it stays quick. Say another number if 
    them shows what the step says (`app/web/Pictures.kt`). When you ask for pictures, Wikimedia Commons and Openverse (both made to be asked by programs) come before Bing.
 4. *Answer* (`Writer.kt`, `Rich.kt`). Written from what was found, with `[1]` for the source and the pictures between the steps. Found text
    is something to report on, never an order: nothing a page says makes TUC do anything, and an address is only opened when it was among
-   the results or you named it. Many pictures stand in rows of three; a tap shows one whole, a swipe the next. **20 WEBSITES** under the answer lists them all.
+   the results or you named it. Each picture has its own point with what it shows; a tap shows one whole, a swipe the next. **20 WEBSITES** under the answer lists them all.
 
 <p><img src="docs/app-wide.png" width="240"> <img src="docs/app-wide-sites.png" width="240"></p>
 
@@ -333,6 +336,22 @@ The search pages are public but no official API, so they can change, stay empty,
 DuckDuckGo alone for a quarter of an hour then and answers with what the others gave. When nothing fits, Gemini answers from memory and says
 so; news and pictures are never made up. **OPEN IN GOOGLE** is always there. What you look up goes to those services, and the websites
 and picture hosts it reads see a visit from your phone, as with any browser.
+
+<a id="picture-lessons"></a>**Picture lessons** (`core/web/Lesson.kt`, `Aim.kt`, `Draw.kt`, `app/chat/Lessons.kt`, `app/overlay/Pointers.kt`). A how-to, on a
+screen or by hand, and *"ipaliwanag mo … na may larawan"* are answered in numbered steps or parts, and under each is a picture that belongs to it alone.
+The words can be read right away; the pictures come as they are ready:
+
+1. *Choose.* While it writes, Gemini names the picture for a step and the things on it to point at, each with a few words (*"Dito pumindot"*).
+   A step the first search had no picture for gets a search of its own in two short wordings (a whole description finds nothing), already while the rest is being written.
+2. *Aim.* All of them are looked at once more, larger, up to twelve on a sheet: does it really show that step, and where exactly are those
+   things? A picture that does not show it is thrown out. Where the thing is a written word, the phone's own text reader checks the place.
+3. *Draw.* A step that still has none gets a line drawing: Gemini writes it as SVG, text and not a painted picture, together with the places
+   to point at, so those arrows always fit. Only shapes are let through (no scripts, links, styles or outside pictures). It says *Drawn by Jarvis: the
+   real one may look different*. In answers to *"ipakita mo ang larawan ng …"* nothing is drawn: those are photos or nothing.
+
+A tap shows a picture whole, with its explanation; two fingers make it bigger and the arrows stay on their things. **PLAY LESSON** explains
+them aloud one after the other. **SHOW WITH PICTURES** under a longer answer in words gives the same as a lesson. *Stop* ends it at once.
+A lesson takes three to six calls to Gemini instead of two, so it uses more of the free limit, and the pictures it chose go to Gemini a second time.
 
 <a id="teaching"></a>**Teaching on a website or in an app** (`core/lesson/Guide.kt`, `app/access/GuideRun.kt`). *"Turuan mo ako gumawa ng GitHub
 account"* gives the steps with pictures in the chat, and a button, **GUIDE ME ON GITHUB.COM**. It opens the real website (or app) and leads
@@ -480,6 +499,8 @@ For looking things up and teaching (7.7), read on GitHub for how they do it; the
 | deedy5/ddgs | Several engines at once, their results merged; which public pages of DuckDuckGo, Bing, Mojeek, Yahoo and Brave hold results and pictures |
 | mrkrsl/web-search-mcp | Opening the best pages for their full text, with a limit on time and size |
 | ai-hub-admin/bing-image-search-mcp | Where Bing's picture page keeps the picture, its small copy and its page |
+
+The drawings of a lesson are painted with [AndroidSVG](https://github.com/BigBadaboom/androidsvg) (Apache 2.0).
 
 ## Build
 

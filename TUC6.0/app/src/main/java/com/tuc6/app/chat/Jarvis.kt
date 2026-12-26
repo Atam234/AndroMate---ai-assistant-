@@ -47,6 +47,7 @@ import com.tuc6.core.read.PageText
 import com.tuc6.core.read.ReadIntent
 import com.tuc6.core.read.Reading
 import com.tuc6.core.web.Extras
+import com.tuc6.core.web.Lesson
 import com.tuc6.core.web.LookUp
 import com.tuc6.core.web.Plan
 import com.tuc6.core.web.Rich
@@ -102,6 +103,7 @@ class Jarvis(private val app: TucApp) {
         agentCancel != null -> "carrying out an order"
         talking -> "reading aloud"
         thought?.isActive == true -> "working on what was asked"
+        illustrates -> "getting the pictures ready"
         else -> ""
     }
 
@@ -253,7 +255,7 @@ class Jarvis(private val app: TucApp) {
         }
         Teach.of(said)?.let { t ->
             val p = if (t.here) t.goal.takeIf { it.isNotBlank() }?.let { Plan(it) } ?: lastPlan ?: Plan("") else null
-            if (p == null) learn(said, LookUp(t.goal, how = t.goal), spoken, addUser = true) else { log.add(ChatLog.Who.USER, said); guide(p, spoken) }
+            if (p == null) learn(said, LookUp(t.goal, how = t.goal, real = Teach.real(t.goal)), spoken, addUser = true) else { log.add(ChatLog.Who.USER, said); guide(p, spoken) }
             return
         }
         LookUp.of(said)?.let { thought = lookUp(said, it, spoken); return }
@@ -354,8 +356,8 @@ class Jarvis(private val app: TucApp) {
         var first = true
         val mine = ++talk
         fun speak(soFar: String, done: Boolean) {
-            // Of a how-to only what comes before the steps is spoken; those are read, or shown one by one.
-            val steps = if (how) FIRST_STEP.find(soFar)?.range?.first else null
+            // Only what comes before the steps, or the pictures, is spoken; those are read, or shown one by one.
+            val steps = FIRST_STEP.find(soFar)?.range?.first
             aloud?.next(Rich.shown(if (steps != null) soFar.substring(0, steps) else soFar), done || steps != null)?.forEach { if (mine == talk) { voice.say(it, add = !first); first = false } }
         }
         var wanted = true
@@ -384,12 +386,14 @@ class Jarvis(private val app: TucApp) {
                 if (found.pics.isNotEmpty() && brain) stage("Looking at ${found.pics.size} pictures…")
                 val (pics, sheet) = if (brain) scope.async(Dispatchers.IO) { runCatching { app.pictures.sheet(found.pics) }.getOrDefault(emptyList<com.tuc6.core.web.Pic>() to null) }.await() else emptyList<com.tuc6.core.web.Pic>() to null
                 ensureActive()
-                val extras = Extras(pics, found.sources)
+                val extras = Extras(pics, found.sources, lesson = true)
+                val teach = how || l.explain
+                val lessons = Lessons(app)
                 if (brain) stage(if (found.sources.size > 1) "Writing it from ${found.sources.size} websites…" else "Writing…")
                 val apps = if (how) Names.now().apps else emptyList()
                 val r = scope.async(Dispatchers.IO) {
                     runCatching {
-                        val show = { soFar: String -> scope.launch { if (wanted && log.has(answer)) { if (answer.extras !== extras) answer.extras = extras; answer.text = soFar; speak(soFar, done = false) } }; Unit }
+                        val show = { soFar: String -> scope.launch { if (wanted && log.has(answer)) { if (answer.extras !== extras) answer.extras = extras; answer.text = soFar; speak(soFar, done = false) } }; if (teach) lessons.foresee(l, soFar, pics.size) }
                         app.brain().write(said, l, found, pics, sheet, apps, show)
                     }
                 }.await()
@@ -398,10 +402,13 @@ class Jarvis(private val app: TucApp) {
                 log.state = ChatLog.State.IDLE
                 val text = r.getOrNull().orEmpty()
                 if (text.isNotBlank()) {
-                    answer.extras = if (how) extras.copy(plan = Rich.plan(l.how, said, text, found.hits)) else extras
-                    answer.text = text.replace(Regex("\\s*\\[\\[\\s*(?:open|app)\\b[^\\]]*]]\\s*$"), "")
+                    val screen = how && !l.real
+                    answer.extras = if (screen) extras.copy(plan = Rich.plan(l.how, said, text, found.hits)) else extras
+                    val bare = text.replace(Regex("\\s*\\[\\[\\s*(?:open|app)\\b[^\\]]*]]\\s*$"), "")
+                    answer.text = if (teach) Lesson.complete(bare) else bare
                     speak(text, done = true)
-                    if (how && aloud != null && log.isOpen) voice.say("The steps are here. Say \"guide me\" and I lead you through them.", add = true)
+                    if (aloud != null && log.isOpen && FIRST_STEP.containsMatchIn(text)) voice.say(if (screen) "The steps are here. Say \"guide me\" and I lead you through them." else "The pictures are here. Tap Play lesson and I explain them one by one.", add = true)
+                    if (Lesson.has(answer.text)) illustrate(answer, lessons, l, said, pics)
                 } else if (found.hits.isNotEmpty()) {
                     answer.extras = extras.copy(pics = emptyList())
                     answer.text = app.phrase("This is what I found:") + "\n" + Web.list(found.hits)
@@ -416,6 +423,32 @@ class Jarvis(private val app: TucApp) {
             }
         }
     }
+
+    /** The pictures being made ready for answers whose words are there already. */
+    private val illustrating = HashMap<ChatLog.Msg, Job>()
+    private fun illustrate(answer: ChatLog.Msg, with: Lessons, l: LookUp, said: String, pics: List<com.tuc6.core.web.Pic>) {
+        illustrating[answer] = scope.launch {
+            val mine = coroutineContext[Job]
+            runCatching { with.fill(l, l.how.ifBlank { said }, answer.text, pics) { cards -> scope.launch { if (mine?.isActive == true && log.has(answer)) answer.extras = answer.extras.copy(cards = cards) } } }
+            // After the last of those.
+            if (mine?.isActive == true) { kotlinx.coroutines.yield(); settle(answer) }
+        }
+    }
+    private fun settle(m: ChatLog.Msg) { illustrating.remove(m); if (log.has(m)) m.extras = m.extras.settled() }
+    /** Pictures are still being looked for or drawn. */
+    val illustrates: Boolean get() = illustrating.isNotEmpty()
+    /** Those that are there stay; what still comes back for the others is not wanted any more. */
+    fun stopPictures() { for ((m, job) in illustrating.toMap()) { job.cancel(); settle(m) } }
+
+    /** The button under an answer in words: the same, taught with pictures. */
+    fun withPictures(question: String) {
+        thought?.cancel()
+        thought = lookUp(question, LookUp(LookUp.bare(question).trimEnd('?', '.', ' ').take(200), explain = true), spoken = false)
+    }
+
+    /** One picture of a lesson explained aloud; [onDone] when that is said (or was cut off). */
+    fun hushed() { talk++; voice.hush() }
+    fun tell(text: String, onDone: () -> Unit) { talk++; reader.stop(); voice.say(text, onDone = onDone) }
 
     /** "Turuan mo ako…": how it is done, in the chat, with pictures; the button under it leads through it. */
     private fun learn(said: String, what: LookUp, spoken: Boolean, addUser: Boolean) { thought?.cancel(); thought = lookUp(said, what, spoken, addUser) }
@@ -737,6 +770,7 @@ class Jarvis(private val app: TucApp) {
     /** What this class is doing itself (without Accessibility). Returns what it was, or "". */
     private fun stopOwn(): String {
         val was = if (TucAccessibilityService.instance == null) doing() else ""
+        stopPictures()
         quiet()
         if (TucAccessibilityService.instance == null) app.scroller.stop()
         val c = agentCancel

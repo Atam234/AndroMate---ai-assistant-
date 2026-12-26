@@ -228,7 +228,7 @@ class ChatLog(private val ctx: Context) {
         synchronized(list) {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at")).also { it.link = o.optString("l"); if (o.has("m")) it.memory = o.getString("m"); if (o.has("x")) it.extras = Extras.decode(o.getString("x")) }
+                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at")).also { it.link = o.optString("l"); if (o.has("m")) it.memory = o.getString("m"); if (o.has("x")) it.extras = Extras.decode(o.getString("x")).settled() }
             }
         }
     }

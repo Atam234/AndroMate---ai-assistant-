@@ -106,6 +106,8 @@ object Tagalog {
         "I have looked many times and it is not done yet." to "Maraming beses na akong tumingin pero hindi pa ito tapos.", "Say what you see, or ask me again." to "Sabihin kung ano ang nakikita ninyo, o magtanong ulit.",
         "I am still here when you want to go on." to "Nandito lang ako kapag gusto ninyong ituloy.", "Say \"guide me\"." to "Sabihin ang \"gabayan mo ako\".",
         "I found the steps." to "Nahanap ko na ang mga hakbang.", "Shall I open {x} and lead you through them?" to "Bubuksan ko po ba ang {x} at gagabayan kayo?",
+        "The pictures are here." to "Nandito ang mga larawan.", "Tap Play lesson and I explain them one by one." to "Pindutin ang Play lesson at isa-isa kong ipapaliwanag.",
+        "The lesson with its pictures is in the chat." to "Nasa chat ang turo, kasama ang mga larawan.",
         "The steps are in the chat." to "Nasa chat ang mga hakbang.", "The steps are here." to "Nandito ang mga hakbang.", "Say \"guide me\" and I lead you through them." to "Sabihin ang \"gabayan mo ako\" at isa-isa ko itong ituturo.",
         "To lead you on the screen, TUC must be on in Accessibility." to "Para magabayan kayo sa screen, kailangang naka-on ang TUC sa Accessibility.",
         "To lead you I need my brain first: sign in with Google in ⚙ Settings." to "Para magabayan kayo, kailangan ko muna ng utak: mag-sign in gamit ang Google sa ⚙ Settings.",
@@ -145,7 +147,7 @@ object Tagalog {
     private val DOING = listOf(
         "scrolling {dir} without stopping" to "tuloy-tuloy na pag-scroll {dir}", "scrolling {dir} to the top" to "pag-scroll {dir} hanggang itaas", "scrolling {dir} to the end" to "pag-scroll {dir} hanggang dulo",
         "scrolling {dir} to find {x}" to "pag-scroll {dir} para hanapin ang {x}", "scrolling {dir}" to "pag-scroll {dir}", "carrying out the order \"{x}\"" to "paggawa ng utos na \"{x}\"", "carrying out an order" to "paggawa ng utos",
-        "reading aloud" to "pagbabasa", "pointing at things one by one" to "pagtuturo nang isa-isa", "guiding you" to "paggabay", "working on what was asked" to "ginagawa ko",
+        "getting the pictures ready" to "paghahanda ng mga larawan", "reading aloud" to "pagbabasa", "pointing at things one by one" to "pagtuturo nang isa-isa", "guiding you" to "paggabay", "working on what was asked" to "ginagawa ko",
     )
     private val DIRECTION = mapOf("up" to "pataas", "down" to "pababa", "left" to "pakaliwa", "right" to "pakanan")
     private val DATE = mapOf(

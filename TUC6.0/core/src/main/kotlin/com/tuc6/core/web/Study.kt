@@ -38,9 +38,17 @@ class Study(private val web: Fetch, private val now: Instant = Instant.now(), pr
         finally { crew.shutdownNow() }
     }
 
+    /** A few pictures of [l], and nothing else: for a step of a lesson that has none yet. */
+    fun show(l: LookUp, patience: Patience = Patience(search = 3_500, grace = 300)): List<Pic> {
+        val crew = Executors.newCachedThreadPool { r -> Thread(r, "tuc-web").apply { isDaemon = true } }
+        try { return Search(l.copy(quick = true), crew, patience) {}.pictures(both = true).take(6) } finally { crew.shutdownNow() }
+    }
+
     /** One question on its way. */
     private inner class Search(private val l: LookUp, private val crew: ExecutorService, private val patience: Patience, private val onStage: (String) -> Unit) {
         private val how = l.how.isNotBlank()
+        /** Done on a website or in an app: only a picture of that screen shows it. */
+        private val screen = how && !l.real
         /** Many websites are wanted, not only the first good ones. */
         private val wide = !l.quick && !l.pictures
         /** The question, and then its other wordings as they come. A page counts when it is about any of them. */
@@ -147,19 +155,20 @@ class Study(private val web: Fetch, private val now: Instant = Instant.now(), pr
 
         // ---- pictures ------------------------------------------------------------------------------------
 
-        private fun pictures(): List<Pic> {
+        /** [both]: its other wording is asked for at the same time, not only when the first gives too little. */
+        fun pictures(both: Boolean = false): List<Pic> {
             // A picture is known by its name only: it has to say what it is about.
-            fun fits(p: Pic) = about("${p.title} ${p.page} ${p.url.substringAfterLast('/')}") >= 0.5f && !(how && EMBLEM.containsMatchIn("${p.title} ${p.url}")) && Address.site(Address.host(p.page)) !in STOCK
-            fun words(of: LookUp) = of.namesFirst + if (how) " screenshot" else ""
+            fun fits(p: Pic) = about("${p.title} ${p.page} ${p.url.substringAfterLast('/')}") >= 0.5f && !(screen && EMBLEM.containsMatchIn("${p.title} ${p.url}")) && Address.site(Address.host(p.page)) !in STOCK
+            fun words(of: LookUp) = of.namesFirst + if (screen) " screenshot" else ""
             fun bing(of: LookUp) = Engines.bingPictures(web.get(Engines.bingPicturesUrl(words(of))))
-            val want = if (l.quick) 3 else if (how) 6 else CHOICE
+            val want = if (l.quick) 3 else if (how) 12 else CHOICE
             // The first two are collections that welcome programs; a how-to is not in them.
-            fun free(of: LookUp) = if (how) emptyList() else runCatching { Engines.commons(web.get(Engines.commonsUrl(of.query))) }.getOrDefault(emptyList()).filter(::fits)
-            val got = gather(crew, listOf({ free(l).ifEmpty { other(0)?.let(::free).orEmpty() } }, { bing(l).filter(::fits) }, { if (how) emptyList() else Engines.openverse(web.get(Engines.openverseUrl(l.query))).filter(::fits) }), patience.search, patience.grace) { g -> g.sumOf { it.size } >= want }
+            fun free(of: LookUp) = if (screen) emptyList() else runCatching { Engines.commons(web.get(Engines.commonsUrl(of.query))) }.getOrDefault(emptyList()).filter(::fits)
+            val got = gather(crew, listOf({ free(l).ifEmpty { other(0)?.let(::free).orEmpty() } }, { bing(l).filter(::fits) }, { if (screen) emptyList() else Engines.openverse(web.get(Engines.openverseUrl(l.query))).filter(::fits) }) + (if (both) listOf({ other(0)?.let(::bing).orEmpty().filter(::fits) }) else emptyList()), patience.search, patience.grace) { g -> g.sumOf { it.size } >= want }
             // What one place has is often all of one kind: some of each first.
             fun again(of: LookUp?) = of?.let { runCatching { bing(it) }.getOrNull() }.orEmpty().filter(::fits)
             var all = got.flatMap { it.take(CHOICE / 3) } + got.flatMap { it.drop(CHOICE / 3) }
-            if (all.size < want) all = all + again(other(0))
+            if (all.size < want && !both) all = all + again(other(0))
             if (all.size < minOf(want, 6)) all = all + runCatching { Engines.duckToken(duck(Engines.duckTokenUrl(words(l))))?.let { Engines.duckPictures(duck(Engines.duckPicturesUrl(words(l), it))) } }.getOrNull().orEmpty().filter(::fits)
             // Those that name all of it before those that name a part ("Philippines", asked about its beaches).
             return all.distinctBy { it.url.substringBefore('?') }.sortedByDescending { if (about("${it.title} ${it.page}") > 0.6f) 1 else 0 }

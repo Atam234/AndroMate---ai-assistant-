@@ -8,7 +8,10 @@ import org.jsoup.nodes.TextNode
 
 /** A picture that may go with an answer: where it is, a small copy of it, the page it is on, and the words that go with it. */
 @Serializable
-data class Pic(val url: String, val thumb: String = "", val page: String = "", val title: String = "", val near: String = "", val w: Int = 0, val h: Int = 0)
+data class Pic(val url: String, val thumb: String = "", val page: String = "", val title: String = "", val near: String = "", val w: Int = 0, val h: Int = 0,
+    /** Drawn for this answer ([Draw]) and nowhere on the web: the drawing itself. */
+    val svg: String = "",
+)
 
 /** One page of the web, down to what there is to read: headings, paragraphs, steps and pictures, in their order. */
 data class Page(val url: String, val title: String, val parts: List<Part>) {

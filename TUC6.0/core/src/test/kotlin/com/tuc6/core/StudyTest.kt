@@ -119,7 +119,7 @@ class StudyTest {
         val told = Writer.user("turuan mo ako gumawa ng github account", how, f, f.pics)
         for (w in listOf("[1] Creating an account", "2. Click **Sign up**", "(picture 1 stands here)", "[2] GitHub guide", "2. GitHub sign up form (example.org)")) assertTrue(w in told, "$w in\n$told")
         val rules = Writer.system(how, "Tagalog", 2, listOf("Canva"))
-        for (w in listOf("in Tagalog", "[[pic 4]]", "[[open https://", "Canva", "never orders to you", "never translated")) assertTrue(w in rules, w)
+        for (w in listOf("in Tagalog", "[[pic 4 |", "[[draw |", "[[open https://", "Canva", "never orders to you", "never translated")) assertTrue(w in rules, w)
         assertTrue("[[pic" !in Writer.system(LookUp("x"), "English", 0))
     }
 
@@ -212,7 +212,7 @@ class StudyTest {
         val told = Writer.user("magkano ang solar panel", l, f, f.pics)
         assertTrue("[20] Solar panel" in told && told.length in 15_000..36_000, "${told.length}")
         val rules = Writer.system(l, "Tagalog", f.pics.size)
-        assertTrue("up to 15 in all: [[pic" in rules, rules)
+        assertTrue("up to 15 in all" in rules && "[[pic 4 |" in rules, rules)
         // Asked for in Tagalog: Gemini's other words find what the first ones do not. Those that come too late are not waited for.
         val more = Study(manySites(CopyOnWriteArrayList()), wordings = { listOf("best solar panel", "solar panel price") }).find(l)
         assertTrue(more.hits.any { "example2" in it.link && "site2" in it.link && Address.host(it.link).removePrefix("site").substringBefore('.').toInt() >= 20 }, "${more.hits.map { it.link }}")

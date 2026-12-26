@@ -90,8 +90,9 @@ object Mind {
         append("{\"kind\":\"look_up\",\"query\":\"...\",\"news\":false}   something to be found out on the internet: they say research, search, look up or hanapin (outside an app), or it is about news, prices, results, people or anything that may have changed lately. ")
         append("The query is what you would type into Google; news: true for the news. Add \"pictures\":true when they want to see pictures of it; \"quick\":true when one small fact is all they want (a price, a date, a score, the weather); ")
         append("else \"more\":[\"...\",\"...\"] with the same question in two or three other wordings, English ones among them; and \"sites\":20 or \"shots\":15 when they say how many websites or pictures.\n")
-        append("{\"kind\":\"how_to\",\"goal\":\"...\",\"query\":\"...\",\"site\":\"...\"}   they want to learn how something is done on a website, in an app, online or on the phone (turuan mo ako, paano mag-, how do I, ano ang gagawin para), and not to have it done for them. ")
-        append("goal: what they want to get done, complete, in their words; query: what to type into a search engine to find good instructions, in English, with the name of the website or app; site: the website's address when you are sure of it, else leave it out.\n")
+        append("{\"kind\":\"how_to\",\"goal\":\"...\",\"query\":\"...\",\"site\":\"...\"}   they want to learn how something is done (turuan mo ako, paano mag-, how do I, ano ang gagawin para), on a website, in an app, on the phone, or by hand (cooking, repairs, crafts, sports, school), and not to have it done for them. They get steps with a picture for each. ")
+        append("goal: what they want to get done, complete, in their words; query: what to type into a search engine to find good instructions, in English, with the name of the website or app; site: the website's address when you are sure of it, else leave it out; add \"screen\":false when it is not done on a phone or computer.\n")
+        append("{\"kind\":\"explain\",\"topic\":\"...\",\"query\":\"...\"}   they want something taught or explained that is understood by seeing it (its parts, how it works, its stages, how to tell kinds apart: ipaliwanag, ituro mo sa akin ang, paano gumagana, ano ang mga parte, explain), or ask for an explanation with pictures (larawan). The phone then teaches it with pictures and arrows. topic: in their words; query: for a search engine, in English. Not for a quick question that a sentence or two answers.\n")
         append("{\"kind\":\"guide\",\"goal\":\"...\"}   they want to be led through the screen in front of them, or ask what to do on it now (ano ang gagawin ko dito, gabayan mo ako, what next).\n")
         append("{\"kind\":\"work\",\"goal\":\"...\"}   something else to be done on the screen, step by step (tap, type, look for something inside an app). The goal says everything needed, also what is only understood from before, and nothing they did not ask for.\n")
         append("{\"kind\":\"show\",\"thing\":\"...\"}   they want to be shown where something is on the screen, not to have it tapped.\n")
@@ -205,7 +206,10 @@ object Mind {
                 LookUp(str("query").ifBlank { own?.query.orEmpty() }, on("news"), pictures = on("pictures"), quick = on("quick") && !on("news") && own == null, more = more, sites = many("sites", own?.sites), shots = many("shots", own?.shots))
                     .takeIf { it.query.isNotBlank() || it.news }?.let { Wish.Find(it) }
             }
-            "how_to", "howto", "teach" -> str("goal").ifBlank { said }.let { g -> Wish.Learn(LookUp(str("query").ifBlank { g }, how = g, site = str("site").takeIf { com.tuc6.core.web.Address.said(it) != null }.orEmpty())) }
+            "how_to", "howto", "teach" -> str("goal").ifBlank { said }.let { g -> Wish.Learn(LookUp(str("query").ifBlank { g }, how = g, site = str("site").takeIf { com.tuc6.core.web.Address.said(it) != null }.orEmpty(), real = (o["screen"] as? JsonPrimitive)?.booleanOrNull?.not() ?: Teach.real("$g ${str("query")}"))) }
+            "explain" -> str("query").ifBlank { str("topic") }.ifBlank { LookUp.of(said)?.query ?: said }.let { q ->
+                Wish.Find(LookUp(q, explain = true, more = listOf(str("topic")).filter { it.isNotBlank() && !it.equals(q, ignoreCase = true) }, sites = LookUp.of(said)?.sites ?: 0, shots = LookUp.of(said)?.shots ?: 0))
+            }
             "guide", "lead" -> Wish.Lead(str("goal"))
             "stop" -> Wish.Stop
             "remember" -> Memory.fit(str("fact"), said).takeIf { it.isNotEmpty() }?.let { Wish.Memo(MemoryIntent.Remember(it)) }

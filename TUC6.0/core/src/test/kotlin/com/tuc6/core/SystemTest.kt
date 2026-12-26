@@ -42,7 +42,7 @@ class SystemTest {
         val onPhone = { s: String -> s.lowercase() in apps }
         assertEquals(Router.Mode.CHAT, Router.inApp("Ano ang capital ng Japan?", onPhone))
         assertEquals(Router.Mode.CHAT, Router.inApp("magandang umaga Jarvis", onPhone))
-        assertEquals(Router.Mode.CHAT, Router.inApp("paano magluto ng adobo", onPhone))
+        assertEquals(Router.Mode.TEACH, Router.inApp("paano magluto ng adobo", onPhone))
         assertEquals(Router.Mode.CHAT, Router.inApp("saan ang pinakamalapit na ospital?", onPhone))
         assertEquals(Router.Mode.POINT, Router.inApp("ituro ang Play Store", onPhone))
         assertEquals(Router.Mode.POINT, Router.inApp("Saan ang Bluetooth?", onPhone))

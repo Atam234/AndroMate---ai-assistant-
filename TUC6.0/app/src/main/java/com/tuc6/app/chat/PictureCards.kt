@@ -24,16 +24,21 @@ import com.tuc6.app.overlay.Glyph
 import com.tuc6.app.overlay.Hud
 import com.tuc6.app.overlay.HudKit
 import com.tuc6.app.overlay.HudTextView
+import com.tuc6.app.overlay.Pointers
 import com.tuc6.app.tuc
 import com.tuc6.app.web.Pictures
 import com.tuc6.core.web.Address
 import com.tuc6.core.web.Pic
+import com.tuc6.core.web.Spot
 import java.util.concurrent.Executors
 import kotlin.math.min
 
 /** Pictures inside an answer: HUD frames that fill as the pictures arrive; a tap shows one whole. */
 object PictureCards {
     private val crew = Executors.newFixedThreadPool(4) { r -> Thread(r, "tuc-cards").apply { isDaemon = true } }
+
+    /** A picture to be looked at whole: with [spots], the arrows on it, and [words], what it explains. */
+    class Item(val pic: Pic, val spots: List<Spot> = emptyList(), val words: String = "")
 
     /** One picture as wide as the answer, a few side by side, or many as tiles. */
     fun row(ctx: Context, pics: List<Pic>, small: Boolean = false): View {
@@ -57,7 +62,7 @@ object PictureCards {
                 val view = PictureView(ctx, p, tall = 0, tile = true).apply {
                     tag = p
                     contentDescription = "Picture: ${p.title.ifBlank { Address.host(p.page) }}. Tap to enlarge."
-                    setOnClickListener { whole(ctx, pics, pics.indexOf(p)) }
+                    setOnClickListener { whole(ctx, pics.map { Item(it) }, pics.indexOf(p)) }
                 }
                 addView(view)
                 load(ctx, p, Pictures.TILE) { b -> if (b == null) view.visibility = View.GONE else view.show(b) }
@@ -79,22 +84,28 @@ object PictureCards {
             setPadding((2 * d).toInt(), (3 * d).toInt(), 0, 0)
         }, LinearLayout.LayoutParams(if (width == 0) -1 else width, -2))
         box.contentDescription = "Picture: ${words.ifBlank { Address.host(p.page) }}. Tap to enlarge."
-        box.setOnClickListener { whole(ctx, among, among.indexOf(p)) }
-        load(ctx, p, WIDE) { b -> if (b == null) box.visibility = View.GONE else view.show(b) }
+        box.setOnClickListener { whole(ctx, among.map { Item(it) }, among.indexOf(p)) }
+        load(ctx, p, Pictures.WIDE) { b -> if (b == null) box.visibility = View.GONE else view.show(b) }
         return box
     }
 
-    private fun load(ctx: Context, p: Pic, width: Int, then: (Bitmap?) -> Unit) {
+    internal fun load(ctx: Context, p: Pic, width: Int, then: (Bitmap?) -> Unit) {
         val pictures = ctx.tuc.pictures
         pictures.cached(p, width)?.let { then(it); return }
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         crew.execute { val b = runCatching { pictures.get(p, width) }.getOrNull(); main.post { then(b) } }
     }
 
-    /** The whole picture, to look at closely (two fingers, or a double tap), with the page it is from; a swipe brings the next of [pics]. */
-    fun whole(ctx: Context, pics: List<Pic>, at: Int) {
-        var i = at.coerceIn(pics.indices)
+    /**
+     * The whole picture, to look at closely (two fingers, or a double tap), with what it explains and
+     * the page it is from; a swipe brings the next. [play]: Jarvis explains each one aloud and goes on
+     * to the next by himself, as in a lesson.
+     */
+    fun whole(ctx: Context, items: List<Item>, at: Int, play: Boolean = false) {
+        if (items.isEmpty()) return
+        var i = at.coerceIn(items.indices)
         val d = ctx.resources.displayMetrics.density
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
         val dialog = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         if (ctx.floating) { ctx.tuc.head.windowType?.let { dialog.window?.setType(it) }; whole = java.lang.ref.WeakReference(dialog) }
         val zoom = ZoomView(ctx)
@@ -103,32 +114,69 @@ object PictureCards {
             orientation = LinearLayout.VERTICAL
             background = Hud.PanelDrawable(ctx, deep = true)
             setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
+            addOnLayoutChangeListener { _, _, top, _, _, _, _, _, _ -> zoom.bottom0 = top }
         }
-        fun show(to: Int) {
-            i = to.coerceIn(pics.indices)
-            val p = pics[i]
+        val lesson = items.any { it.words.isNotBlank() }
+        var playing = play
+        // Whatever was being said for a picture that is no longer shown does not count.
+        var turn = 0
+        lateinit var show: (Int) -> Unit
+        fun tell() {
+            val mine = ++turn
+            val it = items[i]
+            val since = android.os.SystemClock.uptimeMillis()
+            val said = (listOf(it.words) + it.spots.filter { s -> s.placed && s.say.isNotBlank() }.map { s -> s.say }).filter { w -> w.isNotBlank() }.joinToString(". ").replace("..", ".")
+            ctx.tuc.jarvis.tell(said) {
+                // With no voice on the phone there is still time to read it.
+                main.postDelayed({
+                    if (mine != turn || !playing) return@postDelayed
+                    if (i < items.lastIndex) show(i + 1) else { playing = false; show(i) }
+                }, maxOf(700L, LEAST_MS - (android.os.SystemClock.uptimeMillis() - since)))
+            }
+        }
+        fun hush() { turn++; ctx.tuc.jarvis.hushed() }
+        show = { to ->
+            val moved = to.coerceIn(items.indices) != i || zoom.tag == null
+            i = to.coerceIn(items.indices); zoom.tag = i
+            val it = items[i]; val p = it.pic
             foot.removeAllViews()
-            foot.addView(Hud.label(HudTextView(ctx), sizeSp = 13f).apply { text = p.title.ifBlank { p.near }.replace("**", ""); maxLines = 3 })
+            foot.addView(Hud.label(HudTextView(ctx), sizeSp = if (lesson) 15f else 13f).apply {
+                text = Md.render(it.words.ifBlank { p.title.ifBlank { p.near }.replace("**", "") }); maxLines = if (lesson) 9 else 3; ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val points = it.spots.filter { s -> s.placed }
+            if (points.size > 1) foot.addView(Hud.label(HudTextView(ctx), sizeSp = 13f, color = Hud.AMBER).apply { text = legend(it.spots); setPadding(0, (5 * d).toInt(), 0, 0) })
             fun row() = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END or Gravity.CENTER_VERTICAL; setPadding(0, (8 * d).toInt(), 0, 0) }
             fun beside() = LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * d).toInt() }
-            if (pics.size > 1) foot.addView(row().apply {
-                addView(Hud.label(HudTextView(ctx), mono = true, sizeSp = 12f, color = Hud.CYAN).apply { text = "${i + 1} / ${pics.size}" }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (items.size > 1) foot.addView(row().apply {
+                addView(Hud.label(HudTextView(ctx), mono = true, sizeSp = 12f, color = Hud.CYAN).apply { text = "${i + 1} / ${items.size}" }, LinearLayout.LayoutParams(0, -2, 1f))
                 if (i > 0) addView(HudKit.chip(ctx, "Back", Glyph.BACK) { show(i - 1) }, beside())
-                if (i < pics.lastIndex) addView(HudKit.chip(ctx, "Next", Glyph.NEXT) { show(i + 1) }, beside())
+                if (i < items.lastIndex) addView(HudKit.chip(ctx, "Next", Glyph.NEXT) { show(i + 1) }, beside())
             })
             foot.addView(row().apply {
-                if (p.page.isNotBlank()) addView(HudKit.chip(ctx, "Open ${Address.host(p.page)}", Glyph.POINT) { open(ctx, p.page) })
+                if (lesson) addView(HudKit.chip(ctx, if (playing) "Pause" else "Play", if (playing) Glyph.PAUSE else Glyph.PLAY, Hud.AMBER) { playing = !playing; if (!playing) hush(); show(i); if (playing) tell() }, beside())
+                if (p.page.isNotBlank()) addView(HudKit.chip(ctx, if (lesson) Address.host(p.page).take(22) else "Open ${Address.host(p.page)}", Glyph.POINT) { open(ctx, p.page) }.apply { contentDescription = "Open ${Address.host(p.page)}" }, beside())
+                else if (p.svg.isNotBlank()) addView(Hud.label(HudTextView(ctx), mono = true, sizeSp = 10f, color = Hud.TEXT_DIM).apply { text = from(p) }, beside())
                 addView(HudKit.chip(ctx, "Close", Glyph.CROSS, Hud.AMBER) { dialog.dismiss() }, beside())
             })
-            zoom.show(ctx.tuc.pictures.cached(p, Pictures.TILE)) // the small one until the whole one is there
-            load(ctx, p, 2 * WIDE) { b -> if (b != null && pics[i] === p) zoom.show(b) }
+            if (moved) {
+                zoom.show(ctx.tuc.pictures.cached(p, Pictures.WIDE) ?: ctx.tuc.pictures.cached(p, Pictures.TILE)) // that one until the whole one is there
+                zoom.point(it.spots)
+                load(ctx, p, if (p.svg.isBlank()) 2 * Pictures.WIDE else Pictures.WIDE) { b -> if (b != null && items[i] === it) zoom.show(b) }
+                if (playing) tell()
+            }
         }
-        zoom.onSwipe = { by -> if (i + by in pics.indices) show(i + by) }
+        zoom.onSwipe = { by -> if (i + by in items.indices) show(i + by) }
         root.addView(foot, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { val m = (12 * d).toInt(); setMargins(m, m, m, m) })
         dialog.setContentView(root)
-        runCatching { dialog.show() }.onFailure { return open(ctx, pics[i].page.ifBlank { pics[i].url }) }
+        dialog.setOnDismissListener { if (playing) { playing = false; hush() } else turn++ }
+        runCatching { dialog.show() }.onFailure { return open(ctx, items[i].pic.page.ifBlank { items[i].pic.url }) }
         show(i)
     }
+
+    /** "1 Dito pumindot": what the numbers on a picture mean. */
+    internal fun legend(spots: List<Spot>) = spots.withIndex().filter { it.value.placed }.joinToString("\n") { "${it.index + 1} ▸ ${it.value.words}" }
+    /** A picture is shown at least this long while the lesson plays. */
+    private const val LEAST_MS = 3_500L
 
     /** The picture that is shown whole over the panel; it goes with it. */
     private var whole: java.lang.ref.WeakReference<Dialog>? = null
@@ -144,7 +192,8 @@ object PictureCards {
             .onFailure { Toast.makeText(ctx, "No browser on this phone.", Toast.LENGTH_SHORT).show() }
     }
 
-    private const val WIDE = 900
+    /** A drawn picture says so: the real thing may look a little different. */
+    internal fun from(p: Pic, long: Boolean = false) = if (p.svg.isNotBlank()) "Drawn by Jarvis" + (if (long) ": the real one may look different" else "") else Address.host(p.page)
 }
 
 /** Pictures of one size, [cols] in a row. One that never came leaves no hole. */
@@ -170,7 +219,7 @@ class Tiles(ctx: Context, private val cols: Int, private val gap: Int) : android
 
 /** One picture in a chamfered HUD frame, in its own shape, or filling a [tile]; while it is on its way, the frame alone. */
 @SuppressLint("ViewConstructor")
-class PictureView(ctx: Context, private val p: Pic, private val tall: Int, private val tile: Boolean = false) : View(ctx) {
+class PictureView(ctx: Context, private var p: Pic, private val tall: Int, private val tile: Boolean = false) : View(ctx) {
     private val d = resources.displayMetrics.density
     private var bitmap: Bitmap? = null
     private val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -178,13 +227,37 @@ class PictureView(ctx: Context, private val p: Pic, private val tall: Int, priva
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(28, 0, 229, 255) }
     private val words = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Hud.TEXT_DIM; textSize = 10 * d; typeface = Hud.MONO; textAlign = Paint.Align.CENTER }
 
-    fun show(b: Bitmap) { bitmap = b; requestLayout(); invalidate() }
+    private val pointers by lazy { Pointers(ctx) }
+    private var spots: List<Spot> = emptyList()
+    private var arrived = 1f
+    private var arriving: android.animation.ValueAnimator? = null
+    /** What it says while there is no picture. */
+    var note: String = if (tile) "LOADING" else "LOADING PICTURE"
+        set(v) { field = v; invalidate() }
+
+    /** Height by width of the picture; kept when it is let go, so that nothing moves. */
+    private var shape = 0f
+
+    fun show(b: Bitmap) { bitmap = b; val was = shape; shape = b.height / b.width.toFloat(); if (was != shape) requestLayout(); invalidate() }
+    fun of(p: Pic) { if (p != this.p) { this.p = p; bitmap = null; shape = 0f; requestLayout() } }
+    val empty get() = bitmap == null
+    /** Far away on the page: its memory is needed for others. */
+    fun letGo() { bitmap = null; invalidate() }
+
+    /** Points at [spots] on it; [lively]: the arrows fly in. */
+    fun point(spots: List<Spot>, lively: Boolean) {
+        if (spots == this.spots) return
+        this.spots = spots
+        arriving?.cancel()
+        if (lively && isAttachedToWindow) arriving = android.animation.ValueAnimator.ofFloat(0f, 1f).apply { duration = 900; addUpdateListener { arrived = it.animatedValue as Float; invalidate() }; start() }
+        else { arrived = 1f; invalidate() }
+    }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); arriving?.cancel(); arrived = 1f }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         if (tile) { setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec)); return }
         val w = MeasureSpec.getSize(widthMeasureSpec).takeIf { MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED } ?: (208 * d).toInt()
-        val b = bitmap
-        val shape = if (b != null) b.height / b.width.toFloat() else if (p.w > 0 && p.h > 0) p.h / p.w.toFloat() else 0.6f
+        val shape = if (shape > 0) shape else if (p.w > 0 && p.h > 0) p.h / p.w.toFloat() else 0.6f
         setMeasuredDimension(w, min((w * shape).toInt(), (tall * d).toInt()).coerceAtLeast((60 * d).toInt()))
     }
 
@@ -193,14 +266,16 @@ class PictureView(ctx: Context, private val p: Pic, private val tall: Int, priva
         val path = Hud.chamfer(box, 9 * d)
         c.drawPath(path, fill)
         val b = bitmap
-        if (b == null) c.drawText(if (tile) "LOADING" else "LOADING PICTURE", box.centerX(), box.centerY(), words)
+        if (b == null) c.drawText(note, box.centerX(), box.centerY(), words)
         else {
             // Whole, never cut: on a screenshot the button may be at the very edge. (A tile is only there to be tapped.)
             val x = box.width() / b.width; val y = box.height() / b.height
             val k = if (tile) maxOf(x, y) else min(x, y)
             val w = b.width * k; val h = b.height * k
             c.save(); c.clipPath(path)
-            c.drawBitmap(b, null, RectF(box.centerX() - w / 2, box.centerY() - h / 2, box.centerX() + w / 2, box.centerY() + h / 2), smooth)
+            val at = RectF(box.centerX() - w / 2, box.centerY() - h / 2, box.centerX() + w / 2, box.centerY() + h / 2)
+            c.drawBitmap(b, null, at, smooth)
+            if (!tile) pointers.draw(c, at, box, spots, arrived)
             c.restore()
         }
         c.drawPath(path, edge)
@@ -219,15 +294,32 @@ class ZoomView(ctx: Context) : View(ctx) {
     /** A swipe while the picture is as small as it gets: 1 for the next, -1 for the one before. */
     var onSwipe: (Int) -> Unit = {}
 
+    private val pointers = Pointers(ctx)
+    private var spots: List<Spot> = emptyList()
+    private var arrived = 1f
+    private var arriving: android.animation.ValueAnimator? = null
+    /** The words stand below this. */
+    var bottom0 = 0
+        set(v) { if (v != field) { field = v; if (scale <= least * 1.05f) placed = false; invalidate() } }
+    private val room get() = if (bottom0 > 0) bottom0 else height
+
     fun show(b: Bitmap?) { bitmap = b; placed = false; invalidate() }
+
+    /** Points at [spots], the arrows flying in. */
+    fun point(spots: List<Spot>) {
+        this.spots = spots
+        arriving?.cancel()
+        arriving = android.animation.ValueAnimator.ofFloat(0f, 1f).apply { duration = 900; addUpdateListener { arrived = it.animatedValue as Float; invalidate() }; start() }
+    }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); arriving?.cancel() }
 
     private fun place() {
         val b = bitmap ?: return
         if (width == 0) return
-        least = min(width / b.width.toFloat(), height * 0.8f / b.height)
+        least = min(width / b.width.toFloat(), room * 0.94f / b.height)
         scale = least
         m.setScale(least, least)
-        m.postTranslate((width - b.width * least) / 2, (height * 0.86f - b.height * least) / 2)
+        m.postTranslate((width - b.width * least) / 2, (room - b.height * least) / 2)
         placed = true
     }
 
@@ -259,5 +351,11 @@ class ZoomView(ctx: Context) : View(ctx) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean { pinch.onTouchEvent(e); if (!pinch.isInProgress) drag.onTouchEvent(e); return true }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { placed = false }
-    override fun onDraw(c: Canvas) { if (!placed) place(); bitmap?.let { c.drawBitmap(it, m, smooth) } }
+    override fun onDraw(c: Canvas) {
+        if (!placed) place()
+        val b = bitmap ?: return
+        c.drawBitmap(b, m, smooth)
+        val at = RectF(0f, 0f, b.width.toFloat(), b.height.toFloat()).also { m.mapRect(it) }
+        pointers.draw(c, at, RectF(0f, 0f, width.toFloat(), room.toFloat()), spots, arrived, big = true)
+    }
 }

@@ -23,12 +23,13 @@ import java.util.concurrent.TimeUnit
  * folder, which Android may empty), so that an answer read again still has them.
  */
 class Pictures(private val ctx: Context) {
-    private val shown = object : LruCache<String, Bitmap>(24 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024 }
+    private val shown = object : LruCache<String, Bitmap>(40 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024 }
     private val dir = File(ctx.cacheDir, "pictures")
 
     /** The picture as wide as [width] at most, or its small copy when the page does not give the whole one; null when neither comes. Off the main thread. */
     fun get(p: Pic, width: Int): Bitmap? {
         cached(p, width)?.let { return it }
+        if (p.svg.isNotBlank()) return runCatching { painted(p) }.getOrNull()?.also { shown.put(p.url + "@" + width, it) }
         // For a small tile the small copy will do, and it is on the phone already.
         for (u in if (width <= TILE) listOf(p.thumb, p.url) else listOf(p.url, p.thumb)) {
             val b = if (u.isBlank()) null else runCatching { decode(bytes(u), width) }.getOrNull()
@@ -38,6 +39,14 @@ class Pictures(private val ctx: Context) {
     }
 
     fun cached(p: Pic, width: Int): Bitmap? = shown.get(p.url + "@" + width)
+
+    /** A drawing made for this answer. It cannot load anything: [com.tuc6.core.web.Draw.clean] left only shapes, and no resolver is set. */
+    private fun painted(p: Pic): Bitmap {
+        val svg = com.caverock.androidsvg.SVG.getFromString(p.svg)
+        val h = (WIDE * p.h / p.w.toFloat()).toInt().coerceIn(60, 2 * WIDE)
+        svg.documentWidth = WIDE.toFloat(); svg.documentHeight = h.toFloat()
+        return Bitmap.createBitmap(WIDE, h, Bitmap.Config.ARGB_8888).also { svg.renderToCanvas(Canvas(it)) }
+    }
 
     private fun bytes(url: String): ByteArray {
         val f = File(dir, MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }.take(40))
@@ -102,7 +111,36 @@ class Pictures(private val ctx: Context) {
     fun warm(pics: List<Pic>) { for (p in pics) ahead.execute { p.thumb.ifBlank { p.url }.takeIf { it.isNotBlank() }?.let { u -> runCatching { bytes(u) } } } }
     private val ahead by lazy { Executors.newFixedThreadPool(8) { r -> Thread(r, "tuc-ahead").apply { isDaemon = true } } }
 
+    /** Pictures side by side, large enough to find things on them; [cells]: where each lies, by its number from 1. */
+    class Board(val sheet: TucBrain.Sheet, val cells: Map<Int, com.tuc6.core.model.Rect>)
+
     companion object {
+        /** A picture as wide as an answer. */
+        const val WIDE = 900
+        /** As many as [board] takes. */
+        const val BOARD = 12
+
+        fun board(all: List<Bitmap>): Board {
+            val cols = if (all.size < 3) all.size else 3
+            val cw = 500; val ch = 380
+            val rows = (all.size + cols - 1) / cols
+            val page = Bitmap.createBitmap(cols * (cw + GAP) + GAP, rows * (ch + BAND + GAP) + GAP, Bitmap.Config.ARGB_8888)
+            val c = Canvas(page).apply { drawColor(Color.WHITE) }
+            val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = BAND * 0.82f; isFakeBoldText = true }
+            val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
+            val cells = HashMap<Int, com.tuc6.core.model.Rect>()
+            all.forEachIndexed { i, b ->
+                val x = GAP + i % cols * (cw + GAP); val y = GAP + i / cols * (ch + BAND + GAP) + BAND
+                c.drawText("${i + 1}", x.toFloat(), y - BAND * 0.2f, ink)
+                val k = minOf(cw / b.width.toFloat(), ch / b.height.toFloat())
+                val w = (b.width * k).toInt(); val h = (b.height * k).toInt()
+                c.drawBitmap(b, null, Rect(x, y, x + w, y + h), smooth)
+                cells[i + 1] = com.tuc6.core.model.Rect(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat())
+            }
+            val jpeg = Images.jpeg(page, 82)
+            return Board(TucBrain.Sheet(jpeg, page.width, page.height), cells).also { page.recycle() }
+        }
+
         /** A picture among many, this wide at most. */
         const val TILE = 300
         private const val CELL_W = 340

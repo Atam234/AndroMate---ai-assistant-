@@ -25,6 +25,9 @@ import com.tuc6.core.snap.PhraseFinder
 import com.tuc6.core.snap.Snapper
 import com.tuc6.core.tour.Inventory
 import com.tuc6.core.tour.TourItem
+import com.tuc6.core.web.Aim
+import com.tuc6.core.web.Card
+import com.tuc6.core.web.Draw
 import com.tuc6.core.web.Found
 import com.tuc6.core.web.LookUp
 import com.tuc6.core.web.Pic
@@ -151,18 +154,35 @@ class TucBrain(
     fun searchFor(goal: String, history: List<Pair<String, String>> = emptyList()): LookUp {
         val before = history.takeLast(2).joinToString("") { (q, a) -> "User: ${q.take(200)}\nJarvis: ${a.take(300)}\n" }
         val ask = (if (before.isBlank()) "" else "Said before:\n$before\n") + "Someone wants to learn this: \"${goal.take(300)}\"\n" +
-            "Reply with only JSON: {\"goal\":\"what they want to get done, complete, in their own language\",\"query\":\"what to type into a search engine to find good step-by-step instructions, in English, with the name of the website or app, at most 9 words\",\"site\":\"the address of the website it is done on, only when certain, else empty\",\"pages\":[\"full address of a page on that website's own help or sign-up pages that explains it; at most 3, only ones you know, else none\"]}"
-        val o = AgentParser.firstObject(talker.ask(VisionRequest("", ask, null, 0, 0, Thinking.MINIMAL, patienceMs = HURRY_MS))) ?: return LookUp(goal, how = goal)
+            "Reply with only JSON: {\"goal\":\"what they want to get done, complete, in their own language\",\"query\":\"what to type into a search engine to find good step-by-step instructions, in English, with the name of the website or app if there is one, at most 9 words\",\"screen\":true when it is done on a website, in an app or on the phone, false when it is done by hand or elsewhere,\"site\":\"the address of the website it is done on, only when certain, else empty\",\"pages\":[\"full address of a page on that website's own help or sign-up pages that explains it; at most 3, only ones you know, else none\"]}"
+        val o = AgentParser.firstObject(talker.ask(VisionRequest("", ask, null, 0, 0, Thinking.MINIMAL, patienceMs = HURRY_MS))) ?: return LookUp(goal, how = goal, real = Teach.real(goal))
         fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
         return LookUp(str("query").take(120).ifBlank { goal }, how = str("goal").take(300).ifBlank { goal }, site = str("site").takeIf { com.tuc6.core.web.Address.said(it) != null }.orEmpty(),
+            real = (o["screen"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBooleanStrictOrNull()?.not() ?: Teach.real(goal),
             pages = (o["pages"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content })
     }
 
     /** The answer out of all that was [found], with pictures from the [sheet] ([pics], as numbered on it) where they belong. */
     fun write(asked: String, l: LookUp, found: Found, pics: List<Pic>, sheet: Sheet?, apps: List<String> = emptyList(), onText: (String) -> Unit = {}): String {
-        val req = VisionRequest(Writer.system(l, language, pics.size, apps) + known, Writer.user(asked, l, found, pics), sheet?.jpeg, sheet?.width ?: 0, sheet?.height ?: 0, if (l.how.isNotBlank()) Thinking.LOW else Thinking.MINIMAL)
+        val lesson = l.how.isNotBlank() || l.explain
+        val req = VisionRequest(Writer.system(l, language, pics.size, apps) + known, Writer.user(asked, l, found, pics), sheet?.jpeg, sheet?.width ?: 0, sheet?.height ?: 0, if (lesson) Thinking.LOW else Thinking.MINIMAL, maxTokens = 12_000)
         // Steps have to be right: the better model writes them.
-        return (if (l.how.isNotBlank()) brain else talker).stream(req) { onText(it.trim()) }.trim()
+        return (if (lesson) brain else talker).stream(req) { onText(it.trim()) }.trim()
+    }
+
+    /** Which pictures on [sheet] really show what they are to explain, and where the things to point at are; [cells]: where each picture lies on it. */
+    fun aim(sheet: Sheet, asks: List<Aim.Ask>, cells: Map<Int, com.tuc6.core.model.Rect>): Map<Int, Aim.Seen> {
+        val space = Wire.coordSpace(brain.config, sheet.width, sheet.height)
+        val reply = brain.ask(VisionRequest("", Aim.prompt(asks, space), sheet.jpeg, sheet.width, sheet.height, Thinking.MINIMAL))
+        return Aim.read(reply, asks, space, sheet.width, sheet.height, cells)
+    }
+
+    /** Draws what no picture was found for; [onCard] gets each drawing, with its marks, as soon as it is finished. */
+    fun draw(goal: String, asks: List<Draw.Ask>, onCard: (Int, Card) -> Unit): Map<Int, Card> {
+        val told = HashSet<Int>()
+        fun tell(all: Map<Int, Card>) { for ((n, c) in all) if (asks.any { it.n == n } && told.add(n)) onCard(n, c) }
+        val req = VisionRequest(Draw.system(language), Draw.user(goal, asks), null, 0, 0, Thinking.LOW, patienceMs = 20_000, maxTokens = 24_000)
+        return Draw.read(brain.stream(req) { tell(Draw.read(it, coming = true)) }).also(::tell)
     }
 
     /** Many small pictures on one, each with its number. */

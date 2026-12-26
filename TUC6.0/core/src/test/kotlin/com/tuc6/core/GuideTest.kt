@@ -40,7 +40,7 @@ class GuideTest {
         )) assertEquals(Teach("", here = true), Teach.of(said), said)
         assertEquals(Teach("pag-sign up sa github", here = true), Teach.of("Gabayan mo ako sa pag-sign up sa GitHub"))
         for (no in listOf(
-            "paano magluto ng adobo", "how far is the moon", "paano pumunta sa SM North", "how are you", "buksan ang YouTube", "ituro mo ang Wi-Fi", "ano ang balita ngayon", "saan ang Bluetooth",
+            "paano kung umulan bukas", "paano maging masaya", "how far is the moon", "paano pumunta sa SM North", "how are you", "buksan ang YouTube", "ituro mo ang Wi-Fi", "ano ang balita ngayon", "saan ang Bluetooth",
             "ano ang app na ito?", "how much is Netflix", "basahin mo ito", "ano ito?", "what is this", "tulungan mo akong magsulat ng tula", "i-scroll pataas", "ano ang oras",
         )) assertNull(Teach.of(no), no)
         assertEquals(Router.Mode.TEACH, Router.inApp("turuan mo ako mag-screenshot"))
@@ -71,7 +71,7 @@ class GuideTest {
             Mind.Wish.Learn(LookUp("how to upload a video to YouTube on Android", how = "mag-upload ng video sa YouTube", site = "youtube.com")),
             Mind.parse("""{"kind":"how_to","goal":"mag-upload ng video sa YouTube","query":"how to upload a video to YouTube on Android","site":"youtube.com"}""", "x"),
         )
-        assertEquals(Mind.Wish.Learn(LookUp("x y", how = "x y")), Mind.parse("""{"kind":"how_to","site":"not a site"}""", "x y"))
+        assertEquals(Mind.Wish.Learn(LookUp("x y", how = "x y", real = true)), Mind.parse("""{"kind":"how_to","site":"not a site"}""", "x y"))
         assertEquals(Mind.Wish.Lead(""), Mind.parse("""{"kind":"guide"}""", "x"))
         assertTrue(assertIs<Mind.Wish.Find>(Mind.parse("""{"kind":"look_up","query":"Mayon","pictures":true}""", "x")).what.pictures)
         val p = Mind.system("Tagalog", emptyList())

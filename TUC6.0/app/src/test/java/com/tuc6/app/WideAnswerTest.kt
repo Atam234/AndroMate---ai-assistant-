@@ -75,7 +75,7 @@ class WideAnswerTest {
         server.start()
         GeminiSetup.server = "http://127.0.0.1:${server.port}"
         app.settings.brain = ProviderConfig(ProviderKind.GEMINI, GeminiSetup.server, "AQ.k", "gemini-3.8-flash")
-        app.web = web; app.chat.clear(); app.memories.clear(); app.memories.keep("may bahay ako sa Cebu")
+        app.web = web; app.chat.clear(); app.memories.clear(); app.memories.keep("may bahay ako sa Cebu"); com.tuc6.app.chat.Lessons.reader = { emptyList() }
     }
 
     @After fun stop() { app.chat.clear(); app.memories.clear(); server.shutdown(); GeminiSetup.server = GeminiModels.BASE_URL; app.web = UrlFetch() }
@@ -94,8 +94,8 @@ class WideAnswerTest {
         val m = app.chat.messages.last()
         assertEquals(20, m.extras.sources.map { it.host }.distinct().size); assertTrue("${m.extras.pics.size}", m.extras.pics.size >= 15)
         assertTrue("pages were read", opened.count { "example" in it } >= 15)
-        val body = asked.single { "inline" in it }
-        assertTrue("[20] " in body && "May bahay ako sa Cebu" in body)
+        val body = asked.single { "[20] " in it }
+        assertTrue("inline" in body && "May bahay ako sa Cebu" in body)
         assertTrue("nothing of the memory goes to a website", opened.none { "Cebu" in it })
         ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS)
         val page = screen.window.decorView

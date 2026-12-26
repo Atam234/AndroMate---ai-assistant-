@@ -238,6 +238,41 @@ class HudPreviewTest {
         } finally { ctx.tuc.web = com.tuc6.core.web.UrlFetch(); ctx.tuc.chat.clear() }
     }
 
+    /** A lesson: each step with its own picture, the arrows on it, and what it explains; found on the web, or drawn. */
+    @Test fun pictureLesson() {
+        val page = website()
+        ctx.tuc.web = object : com.tuc6.core.web.Fetch {
+            override fun get(url: String) = throw java.io.IOException()
+            override fun bytes(url: String) = com.tuc6.app.util.Images.jpeg(Bitmap.createBitmap(page, 0, 260, w, 900))
+        }
+        val log = ctx.tuc.chat
+        fun loaded() = repeat(30) { Thread.sleep(50); org.robolectric.shadows.ShadowLooper.idleMainLooper(60, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        fun View.all(): List<View> = listOf(this) + if (this is android.view.ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
+        fun drawn(n: Int) = com.tuc6.core.web.Draw.read(SampleLesson.drawing(n)).getValue(n)
+        try {
+            ctx.tuc.settings.brain = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
+            fun lesson(q: String, text: String, vararg cards: com.tuc6.core.web.Card) { log.clear(); log.add(ChatLog.Who.USER, q); log.add(ChatLog.Who.TUC, text).extras = com.tuc6.core.web.Extras(lesson = true, cards = cards.toList()) }
+            fun shot(name: String, down: Int = 0, whole: Int = -1) {
+                val a = Robolectric.buildActivity(ChatActivity::class.java).setup().get(); loaded()
+                val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val top = a.window.decorView; render(top, Canvas(b), w, h)
+                if (whole >= 0) {
+                    top.all().filterIsInstance<com.tuc6.app.chat.LessonCard>()[whole].performClick(); loaded()
+                    val dv = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
+                    render(dv, Canvas(b), w, h); loaded(); render(dv, Canvas(b), w, h)
+                } else { top.all().filterIsInstance<android.widget.ScrollView>().first().scrollTo(0, down); render(top, Canvas(b), w, h) }
+                save(b, name); a.finish()
+            }
+            lesson("paano gumagana ang solar panel, may larawan at paliwanag", "Ginagawa po nitong kuryente ang sikat ng araw (halimbawa lang ito para sa larawan).\n1. **Sinasalo ang araw.** Tumatama ang liwanag sa panel at gumagalaw ang kuryente sa loob nito.\n[[draw]]\n2. **Pinapalitan ang kuryente.** Ang inverter ang gumagawa ng kuryenteng magagamit sa bahay.\n[[draw]]", drawn(1), drawn(2))
+            shot("app-lesson.png")
+            shot("app-lesson-whole.png", whole = 1)
+            val real = com.tuc6.core.web.Card(com.tuc6.core.web.Pic("https://help.photos.example/a.jpg", page = "https://help.photos.example/join", title = "Join", w = w, h = 900),
+                listOf(com.tuc6.core.web.Spot("email box", "I-type ang email mo", 0.06f, 0.43f, 0.88f, 0.15f), com.tuc6.core.web.Spot("title", "Dapat ganito ang page", 0.06f, 0.155f, 0.63f, 0.09f)), com.tuc6.core.web.Card.State.DONE)
+            lesson("turuan mo ako gumawa ng account sa Photos", "Madali lang po ito (halimbawa lang ito para sa larawan).\n1. Buksan ang **photos.example** at i-type ang email ninyo.\n[[draw]]\n2. Ilagay ang password, saka pindutin ang **Continue**.\n[[draw]]", real, drawn(3))
+            shot("app-lesson-web.png")
+        } finally { ctx.tuc.web = com.tuc6.core.web.UrlFetch(); log.clear() }
+    }
+
     /** What he remembers: in the chat, and on its own page. */
     @Test fun hisMemory() {
         val app = ctx.tuc; val log = app.chat
@@ -271,10 +306,11 @@ class HudPreviewTest {
             ctx.tuc.settings.brain = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
             log.clear()
             log.add(ChatLog.Who.USER, "mag-research ka ng solar panel, 20 website at 15 picture")
-            val m = log.add(ChatLog.Who.TUC, "Halimbawa lang ito para sa larawan: ganito ang sagot mula sa maraming website [1, 7].\n- May numero ang bawat sinabi, para makita kung saan galing [3].\n[[pic ${(1..15).joinToString(", ")}]]")
+            val m = log.add(ChatLog.Who.TUC, "Halimbawa lang ito para sa larawan: ganito ang sagot mula sa maraming website [1, 7].\n- May numero ang bawat sinabi, para makita kung saan galing [3].\n" +
+                (1..15).joinToString("\n") { "$it. **Larawan $it.** May sariling paliwanag ang bawat isa.\n[[pic $it]]" })
             m.extras = com.tuc6.core.web.Extras(
                 (1..15).map { com.tuc6.core.web.Pic("https://img.example/$it.jpg", page = "https://site$it.example/p", title = "Example $it", w = w, h = 800) },
-                (1..20).map { com.tuc6.core.web.Source("Example page $it", "https://site$it.example/p") },
+                (1..20).map { com.tuc6.core.web.Source("Example page $it", "https://site$it.example/p") }, lesson = true,
             )
             fun loaded() = repeat(20) { Thread.sleep(60); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
             save(activityShot { loaded() }, "app-wide.png")

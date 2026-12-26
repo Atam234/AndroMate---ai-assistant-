@@ -46,6 +46,7 @@ import com.tuc6.core.agent.QuickCommand
 import com.tuc6.core.agent.Teach
 import com.tuc6.core.web.Address
 import com.tuc6.core.web.Plan
+import com.tuc6.core.web.Rich
 import com.tuc6.core.agent.YesNo
 import com.tuc6.core.hear.Sound
 import com.tuc6.core.agent.RiskPolicy
@@ -300,7 +301,11 @@ class TucAccessibilityService : AccessibilityService() {
     private fun showAnswer() {
         if (chat.isOpen || agentCancel != null) return
         chat.messages.lastOrNull()?.takeIf { it.who == ChatLog.Who.TUC && it.question == null && !it.text.startsWith("⟳") && !it.text.startsWith("⚡") }
-            ?.let { status("${tuc.settings.wakeName.uppercase()} ▸ ANSWER", it.plain.take(600)) }
+            ?.let {
+                status("${tuc.settings.wakeName.uppercase()} ▸ ANSWER", it.plain.take(600))
+                // A lesson is in its pictures, and those are in the chat.
+                if (it.extras.lesson && it.extras.plan == null && Rich.parts(it.text, it.extras.pics.size, lesson = true).count { p -> p is Rich.Part.Shown } > 1) chat.open()
+            }
     }
 
     /** What is going on, for understanding few words. */
@@ -319,6 +324,7 @@ class TucAccessibilityService : AccessibilityService() {
         ::voice.isInitialized && player.running -> "pointing at things one by one"
         guide != null -> "guiding you"
         job?.isActive == true -> "working on what was asked"
+        tuc.jarvis.illustrates -> "getting the pictures ready"
         else -> ""
     }
 
@@ -373,6 +379,7 @@ class TucAccessibilityService : AccessibilityService() {
     private fun halted(said: String, spoken: Boolean, addUser: Boolean = true) {
         if (addUser) chat.add(ChatLog.Who.USER, said)
         val was = stopAll()
+        tuc.jarvis.stopPictures()
         scope.launch {
             withTimeoutOrNull(3000) { while (scroller.moving) delay(30) }
             if (was.isBlank()) withContext(Dispatchers.IO) { runCatching { quickHands.run(QuickCommand.Media(QuickCommand.MediaKey.PAUSE)) } }
@@ -981,7 +988,7 @@ class TucAccessibilityService : AccessibilityService() {
 
     private fun teach(t: Teach, said: String, spoken: Boolean) {
         chat.add(ChatLog.Who.USER, said)
-        if (!t.here) { learn(said, LookUp(t.goal, how = t.goal), spoken); return }
+        if (!t.here) { learn(said, LookUp(t.goal, how = t.goal, real = Teach.real(t.goal)), spoken); return }
         // "Gabayan mo ako" after an answer about how to do something is about that, on its website.
         // In the panel over an app, "ano ang gagawin ko dito" is about that app.
         val before = if (t.goal.isBlank() && (chat.inApp || chat.isOpen && !HERE.containsMatchIn(said.lowercase()))) tuc.jarvis.lastPlan else null
@@ -996,6 +1003,8 @@ class TucAccessibilityService : AccessibilityService() {
     private fun learn(said: String, what: LookUp, spoken: Boolean) {
         job?.cancel()
         if (chat.isOpen) { job = tuc.jarvis.lookUp(said, what, spoken, addUser = false).also { it.invokeOnCompletion { scope.launch { rest() } } }; return }
+        // Done by hand: there is nothing to be led through on the screen, but pictures to be seen.
+        if (what.real) { findOut(said, what, spoken); return }
         if (inFront(what)) {
             lead(Plan(what.how), spoken)
             val g = guide

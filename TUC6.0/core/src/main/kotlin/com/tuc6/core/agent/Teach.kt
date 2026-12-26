@@ -1,5 +1,7 @@
 package com.tuc6.core.agent
 
+import com.tuc6.core.web.LookUp
+
 /**
  * They do not want it done, nor only shown a button: they want to learn how. [goal]: what, in their
  * own words, "" for whatever is in front of them. [here]: led through it on the screen they are at.
@@ -33,8 +35,14 @@ data class Teach(val goal: String, val here: Boolean) {
         private val EDGE = Regex("^(?:(?:kung|paano|pano|papaano|how|to|do|can|should|i|we|you|ako|ko|ba|po|nga|naman|kaya|natin|ang|ng|para|upang|sa|na|me|mo)\\s+)+")
         private val PLACE = Regex("^(?:pumunta|makapunta|makarating|papunta|magpunta)\\b")
 
+        /** Not on a screen: something done by hand, or anywhere in the world. */
+        fun real(goal: String) = !DIGITAL.containsMatchIn(goal.lowercase())
+
+        /** "Paano magluto ng adobo", "how to tie a tie": something to be learned, by its verb. */
+        private val DOING = Regex("^(?:mag(?!ing\\b|kano|aling|andang|ulang)|gumawa|gawin|gumamit|mang|mam(?!aya)|kumuha|pagkuha|i-|ayusin|linisin|lutuin|itali|itanim|buuin|sumayaw|lumangoy|tumugtog)")
+
         fun of(said: String): Teach? {
-            val raw = said.trim().replace(Regex("\\s+"), " ")
+            val raw = LookUp.bare(said).trim().replace(Regex("\\s+"), " ")
             val t = tidy(raw)
             if (t.isEmpty() || t.split(' ').size > 40) return null
             if (HERE.matches(t)) return Teach("", here = true)
@@ -45,8 +53,9 @@ data class Teach(val goal: String, val here: Boolean) {
             val goal = EDGE.replace(t.substring(m.range.last + 1).trim() + " ", "").trim()
             if (goal.isEmpty()) return if (asked != null) Teach("", here = true) else null
             if (Regex("^$THIS$").matches(goal)) return Teach("", here = true)
-            // "Paano magluto", "how far is the moon": a question like any other, unless they asked to be taught.
-            if (how != null && (!DIGITAL.containsMatchIn(goal) || PLACE.containsMatchIn(goal) || Regex("^(?:much|many|old|far|long|big|tall|is|are|was|did|does|come|about)\\b").containsMatchIn(goal))) return null
+            // "How far is the moon", "paano kung umulan": a question like any other, unless they asked to be taught.
+            val learn = DIGITAL.containsMatchIn(goal) || DOING.containsMatchIn(goal) || t.startsWith("how to ")
+            if (how != null && (!learn || PLACE.containsMatchIn(goal) || Regex("^(?:much|many|old|far|long|big|tall|is|are|was|did|does|come|about)\\b").containsMatchIn(goal))) return null
             return Teach(goal, here = false)
         }
 

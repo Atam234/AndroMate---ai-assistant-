@@ -6,6 +6,7 @@ import com.tuc6.core.snap.TextMatch
  * Something to be found out on the internet. An empty [query] with [news]: today's headlines.
  * [how]: what they want to get done, when it is about how to do it; [site]: on which website, if known.
  * [pictures]: they want to see it. [pages]: where Gemini believes the owner explains it; looked at, not trusted.
+ * [real]: that is done by hand, not on a screen. [explain]: they want a thing explained, part by part, with pictures.
  * [quick]: one small fact is wanted, soon, and not a study of it. [more]: the same question in other words, to
  * find websites the first ones do not. [sites] and [shots]: how many websites and pictures they asked for, 0 when
  * they did not say.
@@ -13,9 +14,10 @@ import com.tuc6.core.snap.TextMatch
 data class LookUp(
     val query: String, val news: Boolean = false, val how: String = "", val site: String = "", val pictures: Boolean = false, val pages: List<String> = emptyList(),
     val quick: Boolean = false, val more: List<String> = emptyList(), val sites: Int = 0, val shots: Int = 0,
+    val real: Boolean = false, val explain: Boolean = false,
 ) {
     /** How many websites an answer names at most, and how many pictures it shows. */
-    val mostSites: Int get() = if (sites > 0) minOf(sites, SITES) else if (quick) 8 else SITES
+    val mostSites: Int get() = if (sites > 0) minOf(sites, SITES) else if (quick) 8 else if (explain) 10 else SITES
     val mostShots: Int get() = if (shots > 0) minOf(shots, SHOTS) else if (quick) 3 else SHOTS
 
     /** The words that matter in it. */
@@ -73,6 +75,21 @@ data class LookUp(
         )
         private val MINE = Regex("^(?:ko|akin|me|mine|sarili ko|myself|gallery|screen|camera)\\b|^(?:ito|iyan|yan|this|that|dito|here)\\b|\\bsa (?:gallery|phone|cellphone|cp)\\b")
 
+        /** "… na may larawan", "with pictures and arrows": it is to be taught with pictures, whatever it is. */
+        private val WITH = Regex(
+            "(?:\\b(?:na|nang|at|and|yung)\\s+)?\\b(?:may|meron|merong|with|gamit|gamitan|gumamit|kasama|kasamang|using|lagyan mo|lagyan|samahan mo|samahan)\\b(?:\\s+(?:ng|ang|mga|some|many|kasamang|maraming|madaming|marami|lots of|$COUNT))*\\s*\\b$SEEN\\b" +
+                "(?:\\s+(?:at|and|na may|with|kasama ang|may)\\s+(?:mga |some )?(?:paliwanag|explanations?|turo|pag-?tuturo|arrows?|steps?|hakbang))*",
+        )
+        /** What an explanation is asked for with, before what it is about. */
+        private val TELL = Regex(
+            "^(?:(?:ipaliwanag|pakipaliwanag|paliwanag|magpaliwanag|explain|describe|ilarawan|ituro|pakituro|turuan|teach|tell|sabihin|ikwento|give|bigyan|gusto kong (?:malaman|maintindihan)|i want to (?:know|learn|understand)|ano|anong|anu|what)\\b" +
+                "(?:\\s+(?:mo|ka|ako|akong|kami|sa|akin|sakin|amin|ko|po|nga|naman|me|us|ba|ang|yung|kung|is|are|about|the|tungkol|to|ng))*\\s+)+",
+        )
+        /** [said] without "na may larawan"; the same when that is not in it. */
+        fun bare(said: String): String = Regex(WITH.pattern, RegexOption.IGNORE_CASE).replace(said, " ").replace(Regex("\\s+"), " ").trim().trimEnd(',')
+        /** They want it with pictures. */
+        fun wantsPictures(said: String): Boolean = Regex(WITH.pattern, RegexOption.IGNORE_CASE).containsMatchIn(said)
+
         private val RESEARCH = Regex("\\b(?:(?:mag|i|pag)?[- ]?(?:re|ri)?sear?ch(?:in|an)?|(?:mag|i)?[- ]?(?:re|ri)serts?|(?:mag)?saliksik(?:in)?|look ?up|find out)\\b")
         /** Of the words above only these mean "find out for me"; plain "search" is an order for the app in front. */
         private val FOR_ME = Regex("\\b(?:(?:mag|i|pag)?[- ]?(?:re|ri)sear?ch(?:in|an)?|(?:mag|i)?[- ]?(?:re|ri)serts?|(?:mag)?saliksik(?:in)?|look ?up|find out)\\b")
@@ -100,6 +117,10 @@ data class LookUp(
             val news = NEWS.containsMatchIn(t)
             // "Hanapan mo ako ng 20 website tungkol sa…": only the internet has those.
             val research = FOR_ME.containsMatchIn(t) || sites != null && GET.containsMatchIn(t)
+            if (!research && !news && WITH.containsMatchIn(t) && !MINE.containsMatchIn(t.substringAfter(WITH.find(t)!!.value).trim())) {
+                val topic = TELL.replace(WITH.replace(t, " ").replace(Regex("\\s+"), " ").trim(), "").trim(' ', '.', '-')
+                if (topic.length > 1 && !OTHER.containsMatchIn(topic)) return LookUp(asWritten(topic, said), explain = true).counted()
+            }
             if (!research && !(news && WANTS_NEWS.containsMatchIn(t))) return null
             var q = SAID_SHOTS.replace(SAID_SITES.replace(t, " "), " ")
             if (OTHER.containsMatchIn(q)) return null
