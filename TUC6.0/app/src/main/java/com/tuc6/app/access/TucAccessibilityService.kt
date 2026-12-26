@@ -43,6 +43,9 @@ import com.tuc6.core.web.LookUp
 import com.tuc6.core.agent.Motion
 import com.tuc6.core.agent.Now
 import com.tuc6.core.agent.QuickCommand
+import com.tuc6.core.agent.Teach
+import com.tuc6.core.web.Address
+import com.tuc6.core.web.Plan
 import com.tuc6.core.agent.YesNo
 import com.tuc6.core.hear.Sound
 import com.tuc6.core.agent.RiskPolicy
@@ -51,7 +54,7 @@ import com.tuc6.core.agent.Target
 import com.tuc6.core.agent.Settle
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Hearing
-import com.tuc6.core.lesson.LessonRunner
+import com.tuc6.core.lesson.Guide
 import com.tuc6.core.model.Certainty
 import com.tuc6.core.model.Frame
 import com.tuc6.core.model.FrameSource
@@ -121,14 +124,13 @@ class TucAccessibilityService : AccessibilityService() {
     private val answers = mutableListOf<Pair<List<PlacedMark>, Float>>()
     /** The last question asked about the screen, for "look closer". */
     private var lastQuestion: String? = null
-    private var lesson: LessonRunner? = null
-    private var refreshJob: Job? = null
+    /** Leads someone through a website or an app just now. */
+    private var guide: GuideRun? = null
     private var followJob: Job? = null
     /** Set by scroll and content events: the follower looks again only when the screen moved. */
     @Volatile private var screenMoved = false
     /** The scale of the marks now on screen (frame pixels per screen pixel). */
     private var shownK = 1f
-    private var lastRefresh = 0L
     private var live: ScreenLive? = null
     internal lateinit var agentBar: AgentBar
         private set
@@ -152,7 +154,7 @@ class TucAccessibilityService : AccessibilityService() {
         wm = getSystemService(WindowManager::class.java)
         voice = Voice(this)
         addOverlay()
-        agentBar = AgentBar(this, wm, onRead = { reader.command(it) }, onTouchElsewhere = { scroller.touched() }, onStop = ::stopAgent)
+        agentBar = AgentBar(this, wm, onRead = { c -> guide?.let { it.word(when (c) { ReadIntent.Command.NEXT -> Teach.Word.NEXT; ReadIntent.Command.PAUSE -> Teach.Word.PAUSE; ReadIntent.Command.GO_ON -> Teach.Word.GO_ON; else -> Teach.Word.AGAIN }) } ?: reader.command(c) }, onTouchElsewhere = { scroller.touched() }, onStop = ::stopAgent)
         status("TUC ▸ ONLINE", "Open TUC6.0 to chat, or say \"${tuc.settings.wakeName}\".")
         ear = WakeEar(this, object : WakeEar.Callbacks {
             override fun onSpotted() = onWakeHeard()
@@ -193,15 +195,8 @@ class TucAccessibilityService : AccessibilityService() {
 
     // ---- chat --------------------------------------------------------------------------------------
 
-    /**
-     * Typed (or said) in the chat screen. A lesson's "next"/"stop" go to the lesson; the rest is
-     * routed the in-app way: questions are answered in words unless pointing is asked for.
-     */
-    fun fromApp(text: String, spoken: Boolean = false) {
-        val word = text.lowercase().trim().trimEnd('.', '!')
-        if (lesson != null && word in SKIP) { chat.add(ChatLog.Who.USER, text); chat.close(); nextStep(); return }
-        route(text, spoken, inApp = true)
-    }
+    /** Typed (or said) in the chat screen: questions are answered in words unless pointing is asked for. */
+    fun fromApp(text: String, spoken: Boolean = false) = route(text, spoken, inApp = true)
 
     /**
      * What to do with an order or a question. First what the phone understands by itself, at once: a
@@ -211,7 +206,8 @@ class TucAccessibilityService : AccessibilityService() {
         val said = Wake.command(text, tuc.settings.wakeName)?.takeIf { it.isNotBlank() } ?: text
         if (tuc.jarvis.chose(said, spoken)) return
         if (questionOpen) YesNo.of(said)?.let { chat.add(ChatLog.Who.USER, said); answerOpen(it); return }
-        val halt = Halt.parse(said) ?: Halt().takeIf { doing().isNotBlank() && Halt.meant(said) }
+        // "Sandali lang" to someone who leads you is a pause, "tapos na" is the next step: neither ends it.
+        val halt = if (guide != null && Teach.word(said) != null) null else Halt.parse(said) ?: Halt().takeIf { doing().isNotBlank() && Halt.meant(said) }
         if (halt != null) {
             // "Stop scroll pababa" while it goes down is one stop, not a stop and a new scroll.
             val again = (QuickCommand.parse(halt.then) as? QuickCommand.Scroll)?.motion?.direction?.let { it == scroller.motion?.direction } ?: false
@@ -229,14 +225,20 @@ class TucAccessibilityService : AccessibilityService() {
         if (player.running) TourIntent.command(said)?.let { chat.add(ChatLog.Who.USER, said); player.command(it); return }
         // "Isa-isahin mo ang nasa screen": point at everything, one by one (never an order for the agent).
         if (TourIntent.asksForTour(said)) { screenTour(said, spoken); return }
+        // "Tapos na", "hindi ko makita", "ano ang ilalagay ko rito?" on the way: for whoever leads them. Orders are still orders.
+        guide?.let { g ->
+            val order = Teach.word(said) == null && (QuickCommand.parse(said, motionNow) != null || LookUp.of(said) != null || Router.wants(said) == Router.Mode.DO || Teach.of(said)?.let { !it.here || it.goal.isNotBlank() } == true)
+            if (g.took(said, question = !order)) { if (inApp) chat.close(); return }
+        }
         if (com.tuc6.core.agent.TucBrain.wantsCloserLook(said)) lastQuestion?.let { ask(it, spoken, closer = true); return }
         val pending = pendingGoal
+        if (pending == null) Teach.of(said)?.let { teach(it, said, spoken); return }
         if (pending == null) LookUp.of(said)?.let { chat.add(ChatLog.Who.USER, said); findOut(said, it, spoken); return }
         // Scroll, flashlight, volume, alarm, "tawagan si Mama", "buksan ang YouTube": done at once, no AI.
         QuickCommand.parse(said, motionNow)?.let { if (pending == null || aside(it) || it is QuickCommand.Scroll || it is QuickCommand.Global) { quick(it, said, spoken); return } }
         val mode = if (inApp) Router.inApp(said, ::onPhone) else Router.route(said)
         // What can only be about the screen goes straight to looking; everything else is thought about once.
-        val looks = mode == Router.Mode.TEACH || mode == Router.Mode.POINT && (inApp || Router.looks(said))
+        val looks = mode == Router.Mode.POINT && (inApp || Router.looks(said))
         if (tuc.settings.brainReady && !looks) think(said, spoken, mode)
         else follow(said, spoken, mode)
     }
@@ -248,7 +250,6 @@ class TucAccessibilityService : AccessibilityService() {
             pending != null && mode == Router.Mode.DO -> runAgent(pending, spoken, answer = said, addUser = !added)
             mode == Router.Mode.DO -> runAgent(said, spoken, addUser = !added)
             mode == Router.Mode.CHAT -> tuc.jarvis.chat(said, spoken, addUser = !added)
-            mode == Router.Mode.TEACH -> teach(said.replace(TEACH_PREFIX, "").trim().ifBlank { said })
             else -> ask(said, spoken, addUser = !added)
         }
     }
@@ -274,6 +275,8 @@ class TucAccessibilityService : AccessibilityService() {
                 is Mind.Wish.Read -> readScreen(said, wish.whole, addUser = false)
                 is Mind.Wish.Talk -> tuc.jarvis.chat(said, spoken, addUser = false)
                 is Mind.Wish.Find -> findOut(said, wish.what, spoken)
+                is Mind.Wish.Learn -> learn(said, wish.what, spoken)
+                is Mind.Wish.Lead -> lead(tuc.jarvis.lastPlan?.takeIf { chat.isOpen || wish.goal.isBlank() } ?: Plan(wish.goal), spoken)
                 is Mind.Wish.Ask -> { chat.add(ChatLog.Who.TUC, wish.question); if (aloud(spoken)) voice.say(wish.question) }
                 Mind.Wish.Stop -> halted(said, spoken, addUser = false)
             }
@@ -293,7 +296,7 @@ class TucAccessibilityService : AccessibilityService() {
     private fun showAnswer() {
         if (chat.isOpen || agentCancel != null) return
         chat.messages.lastOrNull()?.takeIf { it.who == ChatLog.Who.TUC && it.question == null && !it.text.startsWith("⟳") && !it.text.startsWith("⚡") }
-            ?.let { status("${tuc.settings.wakeName.uppercase()} ▸ ANSWER", it.text.take(600)) }
+            ?.let { status("${tuc.settings.wakeName.uppercase()} ▸ ANSWER", it.plain.take(600)) }
     }
 
     /** What is going on, for understanding few words. */
@@ -310,7 +313,7 @@ class TucAccessibilityService : AccessibilityService() {
         agentCancel != null -> "carrying out the order \"${agentGoal.take(120)}\""
         ::voice.isInitialized && reader.running || tuc.jarvis.talking -> "reading aloud"
         ::voice.isInitialized && player.running -> "pointing at things one by one"
-        lesson != null -> "giving a lesson"
+        guide != null -> "guiding you"
         job?.isActive == true -> "working on what was asked"
         else -> ""
     }
@@ -335,8 +338,8 @@ class TucAccessibilityService : AccessibilityService() {
         tuc.jarvis.quiet()
         reader.stop()
         player.stop()
-        val lessonOn = lesson != null
-        lesson = null
+        val led = guide != null
+        guide?.stop(); guide = null
         val c = agentCancel
         agentCancel = null
         c?.set(true)
@@ -345,7 +348,7 @@ class TucAccessibilityService : AccessibilityService() {
         agentBar.dismiss() // an open question is a no
         if (live != null) live?.bar()
         marks.stopScan()
-        if (c != null || lessonOn) marks.clear()
+        if (c != null || led) marks.clear()
         rest()
         if (c != null) chat.add(ChatLog.Who.SYSTEM, "AGENT ▸ STOPPED BY YOU")
         if (was.isNotBlank()) live?.orderEnded("The user stopped it.")
@@ -356,7 +359,7 @@ class TucAccessibilityService : AccessibilityService() {
     private fun rest() {
         chat.state = when {
             live != null -> ChatLog.State.LIVE
-            agentCancel != null || scroller.motion != null -> ChatLog.State.ACTING
+            agentCancel != null || scroller.motion != null || guide != null -> ChatLog.State.ACTING
             else -> ChatLog.State.IDLE
         }
     }
@@ -385,7 +388,9 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     /** Something new begins on the screen: whatever went on there is over, without a word about it. */
-    private fun clearTheWay() {
+    private fun clearTheWay(led: Boolean = false) {
+        // "Lakasan ang volume", "bumalik" on the way: done, and they are led on.
+        if (!led) guide?.let { it.stop(); guide = null; agentBar.dismiss(); marks.clear() }
         lastMotion = scroller.stop()?.also { motionAt = android.os.SystemClock.elapsedRealtime() } ?: lastMotion
         job?.cancel()
         agentCancel?.let { it.set(true); agentCancel = null; agentBar.dismiss(); marks.clear() }
@@ -719,7 +724,7 @@ class TucAccessibilityService : AccessibilityService() {
         if (only != null && live == null && tuc.jarvis.unclear(only, spoken)) return
         if (only is QuickCommand.Scroll && turned(only.motion, spoken)) return
         val meanwhile = cmds.all(::aside) && doing().isNotBlank()
-        if (!meanwhile) clearTheWay()
+        if (!meanwhile) clearTheWay(led = true)
         // Home, back, a scroll, a screenshot... act on the app behind the chat, not on the chat itself.
         if (cmds.any { it is QuickCommand.Global || it is QuickCommand.Scroll }) chat.close()
         val name = tuc.settings.wakeName.uppercase()
@@ -828,7 +833,7 @@ class TucAccessibilityService : AccessibilityService() {
         reader.stop(silent = true)
         pendingGoal = null
         agentGoal = goal
-        lesson = null; marks.clear()
+        marks.clear()
         if (addUser) chat.add(ChatLog.Who.USER, answer ?: goal)
         val reply = chat.add(ChatLog.Who.TUC, "⟳ Working…").also { workMsg = it }
         chat.close()
@@ -868,6 +873,7 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     fun hush() { if (::voice.isInitialized) voice.hush() }
+    internal fun say(text: String) = voice.say(text)
 
     /** The STOP button: ends what is being done; with nothing to end, it ends Live. */
     fun stopAgent() {
@@ -892,16 +898,6 @@ class TucAccessibilityService : AccessibilityService() {
             try { capture(hide = true, live = false).also { cap = it; last = it }.frame }
             catch (e: IllegalStateException) { blind()?.also { cap = it }?.frame ?: throw e }
             finally { agentBar.hideForAWhile(false) }
-        }
-
-        /** The phone allows no picture of this app (a bank, a private tab): the names on the screen, when there are enough. */
-        private fun blind(): Captured? {
-            val m = resources.displayMetrics
-            val (fw, fh) = ImageBudget.sizeFor(tuc.settings.brain.kind, m.widthPixels, m.heightPixels, false, false)
-            val k = fw / m.widthPixels.toFloat()
-            val (nodes, pkg) = ScreenEyes.elements(this@TucAccessibilityService)
-            val f = Frame(FrameSource.SCREEN, fw, fh, null, nodes.map { it.copy(bounds = it.bounds.scale(k)) }, pkg)
-            return if (com.tuc6.core.agent.TextOnly.enough(f)) Captured(f, k, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)) else null
         }
 
         /** The accessibility tree only, scaled like the last look: no screenshot, no flicker, a few ms. */
@@ -974,51 +970,79 @@ class TucAccessibilityService : AccessibilityService() {
         private fun onMain(block: () -> Unit) { scope.launch { block() } }
     }
 
-    // ---- lessons (TutorialOverlay): steps that complete themselves --------------------------
+    // ---- teaching: how it is done on a website or in an app, and being led through it ([GuideRun]) ------
 
-    fun teach(goal: String) {
-        clearTheWay()
-        chat.add(ChatLog.Who.USER, "Teach me: $goal")
-        val reply = chat.add(ChatLog.Who.TUC, "⟳ Making a lesson…").also { workMsg = it }
-        chat.close()
-        job = scope.launch {
-            chat.state = ChatLog.State.THINKING
-            try {
-                val cap = runCatching { capture(hide = true, live = false) }.getOrElse { fail(reply, "I cannot see the screen: ${it.message}"); return@launch }
-                last = cap
-                val raw = withContext(Dispatchers.IO) { runCatching { tuc.brain().raw(LessonRunner.prompt(goal), cap.frame) } }
-                val runner = raw.mapCatching { LessonRunner(LessonRunner.parse(it)) }.getOrElse { fail(reply, "I could not make the lesson: ${LlmErrors.friendly(it, tuc.settings.brain.model)}"); return@launch }
-                lesson = runner
-                reply.text = "📘 ${runner.lesson.title}: ${runner.lesson.steps.size} steps. Follow the marks; each step moves on by itself. Type \"next\" to skip a step or \"stop\" to end."
-                runner.begin(Images.hash(cap.bitmap))
-                showStep(cap)
-            } finally {
-                chat.state = ChatLog.State.IDLE
-            }
-        }
+    private fun teach(t: Teach, said: String, spoken: Boolean) {
+        chat.add(ChatLog.Who.USER, said)
+        if (!t.here) { learn(said, LookUp(t.goal, how = t.goal), spoken); return }
+        // "Gabayan mo ako" after an answer about how to do something is about that, on its website.
+        val before = if (t.goal.isBlank() && chat.isOpen) tuc.jarvis.lastPlan else null
+        lead(before ?: Plan(t.goal), spoken, open = before != null)
     }
 
-    fun nextStep() { lesson?.next(last?.let { Images.hash(it.bitmap) }); refresh(0) }
-
-    private fun showStep(cap: Captured) {
-        val r = lesson ?: return
-        val step = r.step
-        if (step == null) {
-            lesson = null; marks.clear()
-            chat.add(ChatLog.Who.TUC, "✓ Lesson done! You can do it yourself next time.")
-            status("TUC ▸ DONE", "Lesson done! You can do it yourself next time.")
-            if (tuc.settings.speak) voice.say("Done. You can do it yourself next time.")
+    /**
+     * How something is done. In the chat: an answer with pictures and a button. In another app: led
+     * at once when it is about the app or website in front; else the steps are found first, and then
+     * it is asked whether to go there.
+     */
+    private fun learn(said: String, what: LookUp, spoken: Boolean) {
+        job?.cancel()
+        if (chat.isOpen) { job = tuc.jarvis.lookUp(said, what, spoken, addUser = false).also { it.invokeOnCompletion { scope.launch { rest() } } }; return }
+        if (inFront(what)) {
+            lead(Plan(what.how), spoken)
+            val g = guide
+            scope.launch { tuc.jarvis.lookUp(said, what, spoken = false, addUser = false, quiet = true) { m -> m.extras.plan?.let { g?.learned(it) }; rest() } }
             return
         }
-        val head = "STEP ${r.index + 1}/${r.lesson.steps.size}"
-        val target = r.target(cap.frame)
-        if (target != null) show(listOf(PlacedMark(MarkShape.parse(step.shape) ?: MarkShape.ARROW, target, step.title, Certainty.CONFIRMED)), cap, forever = true)
-        else marks.clear()
-        val why = if (step.why.isNotBlank()) "\nWhy: ${step.why}" else ""
-        val missing = if (target == null) "\n(I cannot see \"${step.target}\" yet. Scroll or go back.)" else ""
-        status("TUC ▸ $head", "${step.title}$why$missing")
-        chat.add(ChatLog.Who.SYSTEM, "$head ▸ ${step.title}")
-        if (tuc.settings.speak) voice.say("${step.title}. ${step.why}")
+        status("${tuc.settings.wakeName.uppercase()} ▸ SEARCHING THE WEB", what.how)
+        job = tuc.jarvis.lookUp(said, what, spoken = false, addUser = false, quiet = true) { m -> offer(m, spoken) }.also { it.invokeOnCompletion { scope.launch { rest() } } }
+    }
+
+    /** What they want to learn is about the app, or the website, that is open. */
+    private fun inFront(what: LookUp): Boolean {
+        val (tree, pkg) = runCatching { ScreenEyes.elements(this) }.getOrNull() ?: return false
+        val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString().lowercase() }.getOrDefault("")
+        val site = Address.shown(tree, resources.displayMetrics.heightPixels).let { if (it.isBlank()) "" else Address.site(Address.host("https://$it")).substringBefore('.') }
+        val words = " " + "${what.how} ${what.query} ${what.site}".lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ") + " "
+        return listOf(label, site).any { it.length > 2 && " $it " in words }
+    }
+
+    /** The steps are known: go there now? Without an answer the steps are in the chat all the same. */
+    private fun offer(m: ChatLog.Msg, spoken: Boolean) {
+        val p = m.extras.plan
+        if (p == null || chat.isOpen) { showAnswer(); return }
+        if (p.place.isBlank()) { lead(p, spoken); return }
+        val q = "I found the steps. Shall I open ${p.place} and lead you through them?"
+        if (aloud(spoken)) voice.say(q)
+        confirm(q) { yes -> if (yes) lead(p, spoken, open = true) else status("${tuc.settings.wakeName.uppercase()} ▸ ANSWER", "The steps are in the chat.") }
+    }
+
+    /** Leads them through [p], on the screen in front or, with [open], on its own website or app. */
+    internal fun lead(p: Plan, spoken: Boolean, open: Boolean = false) {
+        if (!tuc.settings.brainReady) { chat.add(ChatLog.Who.TUC, "To lead you I need my brain first: sign in with Google in ⚙ Settings."); return }
+        clearTheWay()
+        reader.stop(silent = true); player.stop(silent = true); hush()
+        marks.clear()
+        if (live != null) stopLive() // one voice at a time
+        chat.add(ChatLog.Who.SYSTEM, "GUIDE ▸ " + p.goal.ifBlank { "THIS SCREEN" })
+        chat.close()
+        guide = GuideRun(this, scope, p, spoken).also { it.start(open) }
+        rest()
+    }
+
+    internal fun guideOver(g: GuideRun, head: String, say: String, spoken: Boolean) {
+        if (guide !== g) return
+        guide = null
+        agentBar.dismiss()
+        rest()
+        status("${tuc.settings.wakeName.uppercase()} ▸ $head", say)
+        if (aloud(spoken)) voice.say(say)
+    }
+
+    /** "Ikaw na lang": the agent goes on from here, and asks before anything risky as always. */
+    internal fun takeOver(g: Guide) {
+        val p = g.plan
+        runAgent(p.goal.ifBlank { g.steps.lastOrNull()?.say ?: "finish what this screen is for" } + if (p.steps.isBlank()) "" else "\n(It is already begun on the screen in front. How it is done: ${p.steps.take(1_500)})", spoken = false, addUser = false)
     }
 
     private val keyCatcher = KeyCatcher(this)
@@ -1043,30 +1067,11 @@ class TucAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> screenMoved = true
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) screenMoved = true // TUC's own screens came up or went
-        val runner = lesson ?: return
-        val cap = last ?: return
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                val b = ARect().also { r -> event.source?.getBoundsInScreen(r) }
-                if (!b.isEmpty && runner.onTap(b.exactCenterX() * cap.k, b.exactCenterY() * cap.k, cap.frame, Images.hash(cap.bitmap))) refresh(700)
-            }
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
-                if (event.packageName?.toString() != packageName) refresh(900)
-        }
+        // The clock and the keyboard's own keys change all the time: nothing that happens in the app.
+        guide?.let { g -> if (event.packageName?.toString().let { it != null && it != packageName && it != "com.android.systemui" && it != keyboard() }) g.on(event) }
     }
 
-    /** Look again after the screen settles, at most every 1.5 s; completes "change" and "text" steps. */
-    private fun refresh(delayMs: Long) {
-        refreshJob?.cancel()
-        refreshJob = scope.launch {
-            delay(maxOf(delayMs, 1500 - (System.currentTimeMillis() - lastRefresh)))
-            lastRefresh = System.currentTimeMillis()
-            val cap = runCatching { capture(hide = false, live = true) }.getOrNull() ?: return@launch
-            last = cap
-            lesson?.onFrame(cap.frame, Images.hash(cap.bitmap))
-            showStep(cap)
-        }
-    }
+    private fun keyboard() = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
 
     // ---- live conversation about the screen ([ScreenLive]) ----------------------------------
 
@@ -1099,9 +1104,21 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     /** Aloud: a spoken order gets a spoken answer. During Live there is one voice, and that is Gemini's. */
-    private fun aloud(spoken: Boolean) = live == null && (spoken || tuc.settings.speak)
+    internal fun aloud(spoken: Boolean) = live == null && (spoken || tuc.settings.speak)
 
     // ---- seeing ------------------------------------------------------------------------------
+
+    /** The phone allows no picture of this app (a bank, a private tab): the names on the screen, when there are enough. */
+    internal fun blind(): Captured? {
+        val m = resources.displayMetrics
+        val (fw, fh) = ImageBudget.sizeFor(tuc.settings.brain.kind, m.widthPixels, m.heightPixels, false, false)
+        val k = fw / m.widthPixels.toFloat()
+        val (nodes, pkg) = ScreenEyes.elements(this)
+        val f = Frame(FrameSource.SCREEN, fw, fh, null, nodes.map { it.copy(bounds = it.bounds.scale(k)) }, pkg)
+        return if (com.tuc6.core.agent.TextOnly.enough(f)) Captured(f, k, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)) else null
+    }
+
+    internal fun keyboardUp(): Boolean = runCatching { windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrDefault(false)
 
     /** [tree]: the screen's elements when they were just read, so they are not read twice. [sharp]: small print matters. */
     internal suspend fun capture(hide: Boolean, live: Boolean, tree: Pair<List<UiElement>, String>? = null, sharp: Boolean = false): Captured {
@@ -1137,6 +1154,8 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     /** Frame pixels (k per screen pixel) to the overlay's own pixels. */
+    internal fun mapping(k: Float) = mappingFor(k)
+    internal fun showMarks(list: List<PlacedMark>, k: Float) = show(list, k, forever = true)
     private fun mappingFor(k: Float): MarkView.Mapping {
         val loc = IntArray(2).also { root.getLocationOnScreen(it) }
         return MarkView.Mapping(1f / k, -loc[0].toFloat(), -loc[1].toFloat())
@@ -1209,7 +1228,7 @@ class TucAccessibilityService : AccessibilityService() {
 
     /** Arrows stay until their target is tapped, so there is a small button to send them away as well. */
     private fun arrowsVisible(visible: Boolean) {
-        val want = visible && agentCancel == null && lesson == null
+        val want = visible && agentCancel == null && guide == null
         val chip = clearChip
         if (want && chip == null) {
             val c = HudKit.chip(this, if (marks.current.size > 1) "Clear arrows" else "Clear arrow", Glyph.CROSS, Hud.AMBER) { marks.clear() }
@@ -1266,7 +1285,7 @@ class TucAccessibilityService : AccessibilityService() {
         caption.post { placeClear() }
     }
 
-    private val hideCaption = Runnable { if (lesson == null) { caption.visibility = View.GONE; placeClear() } }
+    private val hideCaption = Runnable { caption.visibility = View.GONE; placeClear() }
 
     private fun addOverlay() {
         root = FrameLayout(this)
@@ -1305,10 +1324,8 @@ class TucAccessibilityService : AccessibilityService() {
         /** What TUC says when only its name is called. */
         private val REPLIES = listOf("Yes?", "Yes, sir?", "Go ahead.")
 
-        private val SKIP = setOf("next", "susunod", "laktaw", "skip", "sunod")
         /** How long after a scroll "pa" and "pataas naman" are about it. */
         private const val FRESH_MS = 90_000L
-        private val TEACH_PREFIX = Regex("^(turuan mo ako|turuan mo ko|turuan ako|teach me|ituro mo sa akin kung paano|ituro mo kung paano|ipakita mo kung paano|show me how)\\s*(kung paano |paano |how to |to |mag-?)?", RegexOption.IGNORE_CASE)
         /** How long the chat screen takes to step aside for the app behind it. */
         private const val LEAVE_MS = 650L
 

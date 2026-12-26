@@ -9,6 +9,8 @@ import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import com.tuc6.app.tuc
+import com.tuc6.core.web.Extras
+import com.tuc6.core.web.Rich
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
@@ -29,6 +31,11 @@ class ChatLog(private val ctx: Context) {
         /** A page with more about it, opened by a button under the message. */
         var link: String = ""
             set(v) { field = v; changed(this) }
+        /** Pictures, sources, and where the thing explained is done. */
+        var extras: Extras = Extras()
+            set(v) { field = v; changed(this) }
+        /** What it says, without the signs for pictures and sources. */
+        val plain: String get() = if (who == Who.TUC) Rich.plain(text) else text
         /** Tapping the message points at its marks again (an index into the service's answers). */
         var replay: Int? = null
             internal set
@@ -141,7 +148,7 @@ class ChatLog(private val ctx: Context) {
         val all = messages
         for (i in all.indices) if (all[i].who == Who.USER) {
             val a = all.drop(i + 1).firstOrNull { it.who != Who.SYSTEM } ?: continue
-            if (a.who == Who.TUC && !a.text.startsWith("⟳")) out += all[i].text to a.text
+            if (a.who == Who.TUC && !a.text.startsWith("⟳")) out += all[i].text to a.plain
         }
         return out.takeLast(max)
     }
@@ -196,7 +203,7 @@ class ChatLog(private val ctx: Context) {
 
     private fun save() {
         val arr = JSONArray()
-        for (m in messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("w", m.who.name).put("t", m.text).put("at", m.time).put("l", m.link))
+        for (m in messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("w", m.who.name).put("t", m.text).put("at", m.time).put("l", m.link).apply { if (!m.extras.empty) put("x", m.extras.encode()) })
         Thread { runCatching { file.writeText(arr.toString()) } }.start()
     }
 
@@ -205,7 +212,7 @@ class ChatLog(private val ctx: Context) {
         synchronized(list) {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at")).also { it.link = o.optString("l") }
+                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at")).also { it.link = o.optString("l"); if (o.has("x")) it.extras = Extras.decode(o.getString("x")) }
             }
         }
     }

@@ -35,6 +35,7 @@ import com.tuc6.core.hear.Sound
 import com.tuc6.core.agent.Router
 import com.tuc6.core.agent.Sentences
 import com.tuc6.core.agent.ShellCommands
+import com.tuc6.core.agent.Teach
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Hearing
 import com.tuc6.core.llm.LlmErrors
@@ -42,7 +43,11 @@ import com.tuc6.core.model.Rect
 import com.tuc6.core.read.PageText
 import com.tuc6.core.read.ReadIntent
 import com.tuc6.core.read.Reading
+import com.tuc6.core.web.Extras
 import com.tuc6.core.web.LookUp
+import com.tuc6.core.web.Plan
+import com.tuc6.core.web.Rich
+import com.tuc6.core.web.Study
 import com.tuc6.core.web.Web
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -105,7 +110,7 @@ class Jarvis(private val app: TucApp) {
         if (readMsg === m) { reader.stop(); return }
         hold(); reader.stop()
         TucAccessibilityService.instance?.hush()
-        val r = Reading(PageText.fromText(m.text.replace(NOT_SAID, ""), NOWHERE))
+        val r = Reading(PageText.fromText(m.plain.replace(NOT_SAID, ""), NOWHERE))
         if (r.size == 0) return
         readMsg = m
         reader.start(r)
@@ -242,6 +247,11 @@ class Jarvis(private val app: TucApp) {
             reply("To read other apps aloud, TUC must be on in Accessibility. To read something in front of you, open the camera here and tap \"Read\".", spoken)
             return
         }
+        Teach.of(said)?.let { t ->
+            val p = if (t.here) t.goal.takeIf { it.isNotBlank() }?.let { Plan(it) } ?: lastPlan ?: Plan("") else null
+            if (p == null) learn(said, LookUp(t.goal, how = t.goal), spoken, addUser = true) else { log.add(ChatLog.Who.USER, said); guide(p, spoken) }
+            return
+        }
         LookUp.of(said)?.let { thought = lookUp(said, it, spoken); return }
         QuickCommand.parse(said, app.scroller.motion ?: lastMotion)?.let { quick(it, said, spoken); return }
         val mode = Router.inApp(said) { onPhone(it) }
@@ -255,7 +265,8 @@ class Jarvis(private val app: TucApp) {
                 is Mind.Wish.Work -> follow(wish.goal, spoken, Router.Mode.DO)
                 is Mind.Wish.Show, is Mind.Wish.See, is Mind.Wish.Read -> follow(said, spoken, Router.Mode.POINT)
                 is Mind.Wish.Talk -> chat(said, spoken, addUser = false)
-                is Mind.Wish.Find -> thought = lookUp(said, wish.what, spoken, addUser = false)
+                is Mind.Wish.Find, is Mind.Wish.Learn -> learn(said, (wish as? Mind.Wish.Find)?.what ?: (wish as Mind.Wish.Learn).what, spoken, addUser = false)
+                is Mind.Wish.Lead -> guide(lastPlan ?: Plan(wish.goal), spoken)
                 is Mind.Wish.Ask -> reply(wish.question, spoken)
                 is Mind.Wish.Which -> which(wish, spoken)
                 Mind.Wish.Stop -> halted("", spoken)
@@ -322,42 +333,93 @@ class Jarvis(private val app: TucApp) {
     }
 
     /**
-     * "Mag-research ka ng balita sa AI": looked up on the web right now, and told in a few points with
-     * where they come from. Without the AI, the headlines themselves. The button opens Google for the rest.
+     * "Mag-research ka ng balita sa AI", "turuan mo ako gumawa ng GitHub account": looked up on the web
+     * right now. For news, the headlines told in a few points; for the rest, the best pages are read,
+     * pictures are found and looked at, and the answer is written with them, saying where it is from.
+     * When it is about how to do something, a button then leads through it on the real website or app.
+     * [quiet]: not aloud, whatever the settings say. [onDone] gets the finished answer.
      */
-    fun lookUp(said: String, what: LookUp, spoken: Boolean, addUser: Boolean = true): Job {
+    fun lookUp(said: String, what: LookUp, spoken: Boolean, addUser: Boolean = true, quiet: Boolean = false, onDone: (ChatLog.Msg) -> Unit = {}): Job {
+        val history = log.history(3)
         if (addUser) log.add(ChatLog.Who.USER, said)
-        var wanted = true
         val answer = log.add(ChatLog.Who.TUC, "⟳ Searching the web…")
         log.state = ChatLog.State.THINKING
-        val aloud = if (spoken || app.settings.speak) Sentences() else null
+        val aloud = if (!quiet && (spoken || app.settings.speak)) Sentences() else null
+        val how = what.how.isNotBlank()
         var first = true
         val mine = ++talk
-        fun speak(soFar: String, done: Boolean) = aloud?.next(soFar, done)?.forEach { if (mine == talk) { voice.say(it, add = !first); first = false } }
+        fun speak(soFar: String, done: Boolean) {
+            // Of a how-to only what comes before the steps is spoken; those are read, or shown one by one.
+            val steps = if (how) FIRST_STEP.find(soFar)?.range?.first else null
+            aloud?.next(Rich.shown(if (steps != null) soFar.substring(0, steps) else soFar), done || steps != null)?.forEach { if (mine == talk) { voice.say(it, add = !first); first = false } }
+        }
+        var wanted = true
         return scope.launch {
             try {
-                val hits = scope.async(Dispatchers.IO) { Web.find(what, app.web) }.await()
+                fun stage(s: String) { scope.launch { if (wanted && log.has(answer) && answer.text.startsWith("⟳")) answer.text = "⟳ $s" } }
+                val brain = app.settings.brainReady
+                // A page in Tagalog on it is rare: the search goes in the words such pages use.
+                val l = if (how && brain && what.query == what.how) withTimeoutOrNull(5_000) { scope.async(Dispatchers.IO) { runCatching { app.brain().searchFor(what.how, history) }.getOrNull() }.await() } ?: what else what
+                val found = scope.async(Dispatchers.IO) { Study(app.web).find(l) { stage(it) } }.await()
                 ensureActive()
-                if (hits.isEmpty()) {
+                // With nothing found Gemini still answers what it knows, and says that it is from memory; not so for news and pictures.
+                val none = if (l.pictures) found.empty else found.hits.isEmpty()
+                if (none && (!brain || l.news || l.pictures)) {
                     log.state = ChatLog.State.IDLE
-                    answer.text = "I could not reach the web just now. Check the internet, or open it in Google."
-                    answer.link = Web.googlePage(what)
+                    answer.text = if (l.pictures) "I found no fitting picture just now. Open it in Google to see more." else "I found nothing on that just now. Check the internet, or open it in Google."
+                    answer.link = Web.googlePage(l)
                     if (aloud != null) voice.say(answer.text)
+                    onDone(answer)
                     return@launch
                 }
-                val r = scope.async(Dispatchers.IO) { runCatching { app.brain().report(said, what, hits) { soFar -> scope.launch { if (wanted && log.has(answer)) { answer.text = soFar; speak(soFar, done = false) } } } } }.await()
+                if (found.pics.isNotEmpty() && brain) stage("Looking at ${found.pics.size} pictures…")
+                val (pics, sheet) = if (brain) scope.async(Dispatchers.IO) { runCatching { app.pictures.sheet(found.pics) }.getOrDefault(emptyList<com.tuc6.core.web.Pic>() to null) }.await() else emptyList<com.tuc6.core.web.Pic>() to null
+                ensureActive()
+                val extras = Extras(pics, if (l.news) emptyList() else found.sources)
+                val apps = if (how) Names.now().apps else emptyList()
+                val r = scope.async(Dispatchers.IO) {
+                    runCatching {
+                        val show = { soFar: String -> scope.launch { if (wanted && log.has(answer)) { if (answer.extras.empty) answer.extras = extras; answer.text = soFar; speak(soFar, done = false) } }; Unit }
+                        if (l.news) app.brain().report(said, l, found.hits, show) else app.brain().write(said, l, found, pics, sheet, apps, show)
+                    }
+                }.await()
                 wanted = false
                 ensureActive()
                 log.state = ChatLog.State.IDLE
                 val text = r.getOrNull().orEmpty()
-                if (text.isNotBlank()) { answer.text = text; speak(text, done = true) }
-                else { answer.text = app.phrase("This is what I found:") + "\n" + Web.list(hits); if (aloud != null) voice.say("This is what I found:") }
-                answer.link = Web.googlePage(what)
+                if (text.isNotBlank()) {
+                    answer.extras = if (how) extras.copy(plan = Rich.plan(l.how, said, text, found.hits)) else extras
+                    answer.text = text.replace(Regex("\\s*\\[\\[\\s*(?:open|app)\\b[^\\]]*]]\\s*$"), "")
+                    speak(text, done = true)
+                    if (how && aloud != null && log.isOpen) voice.say("The steps are here. Say \"guide me\" and I lead you through them.", add = true)
+                } else if (found.hits.isNotEmpty()) {
+                    answer.extras = extras.copy(pics = emptyList())
+                    answer.text = app.phrase("This is what I found:") + "\n" + Web.list(found.hits)
+                    if (aloud != null) voice.say("This is what I found:")
+                } else answer.text = "⚠ ${LlmErrors.friendly(r.exceptionOrNull() ?: java.io.IOException(), app.settings.brain.model)}"
+                answer.link = Web.googlePage(l)
+                onDone(answer)
             } catch (e: CancellationException) {
                 wanted = false
                 if (answer.text.startsWith("⟳")) log.remove(answer)
                 throw e
             }
+        }
+    }
+
+    /** "Turuan mo ako…": how it is done, in the chat, with pictures; the button under it leads through it. */
+    private fun learn(said: String, what: LookUp, spoken: Boolean, addUser: Boolean) { thought?.cancel(); thought = lookUp(said, what, spoken, addUser) }
+
+    /** What the last answer explained how to do, if that was not long ago: "gabayan mo ako" is about it. */
+    val lastPlan: Plan? get() = log.messages.takeLast(6).lastOrNull { it.extras.plan != null }?.takeIf { System.currentTimeMillis() - it.time < 45 * 60_000 }?.extras?.plan
+
+    /** The button under a how-to: led through it on the website or in the app itself. */
+    fun guide(p: Plan, spoken: Boolean = false) {
+        val svc = TucAccessibilityService.instance
+        if (svc != null) { svc.lead(p, spoken, open = true); return }
+        scope.launch {
+            if (withContext(Dispatchers.IO) { AccessGuard.heal(app) }) TucAccessibilityService.instance?.let { it.lead(p, spoken, open = true); return@launch }
+            reply("To lead you on the screen, TUC must be on in Accessibility. Tap \"Turn on\".", spoken)
         }
     }
 
@@ -642,6 +704,7 @@ class Jarvis(private val app: TucApp) {
         private const val MIC_FREE_MS = 180L
         /** Hints and notes TUC adds under an answer: for the eye, not the ear. */
         private val NOT_SAID = Regex("(?m)^(↗ .*|\\((?:Say|Sabihin ang) \".*|READING ▸.*)$")
+        private val FIRST_STEP = Regex("(?m)^\\s*1[.)] ")
         private val NOWHERE = Rect(0f, 0f, 0f, 0f)
         private val NONE = Regex("(?:none|neither|none of them|none of these|wala|wala diyan|wala dyan|wala sa kanila|wala po|hindi iyan|hindi yan|hindi iyon)(?: po)?")
         private val SETTING_WORDS = Regex("\\b(wi-?fi|bluetooth|data|hotspot|airplane|display|sound|tunog|battery|baterya|storage|location|notification|settings?|dark mode|nfc|brightness|liwanag|volume|vpn|password|security|wallpaper|font)\\b")

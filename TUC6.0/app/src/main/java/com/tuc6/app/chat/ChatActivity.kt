@@ -10,6 +10,9 @@ import android.os.Bundle
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.view.Gravity
@@ -24,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.tuc6.app.MainActivity
+import com.tuc6.app.R
 import com.tuc6.app.access.TucAccessibilityService
 import com.tuc6.app.agent.AccessGuard
 import com.tuc6.app.agent.Privileged
@@ -39,6 +43,7 @@ import com.tuc6.app.overlay.HudKit
 import com.tuc6.app.overlay.HudTextView
 import com.tuc6.app.tuc
 import com.tuc6.app.wake.WakeService
+import com.tuc6.core.web.Rich
 
 /**
  * The chat with Jarvis, inside the app, like any LLM chat: type or speak, answers in words,
@@ -312,18 +317,66 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
             ChatLog.Who.SYSTEM -> { lp.gravity = Gravity.CENTER_HORIZONTAL; lp.topMargin = dp(4) }
         }
         box.layoutParams = lp
-        val body = Hud.label(HudTextView(this), mono = m.who == ChatLog.Who.SYSTEM, sizeSp = if (m.who == ChatLog.Who.SYSTEM) 11f else 15.5f,
-            color = if (m.who == ChatLog.Who.SYSTEM) Hud.TEXT_DIM else Hud.TEXT).apply { setTextIsSelectable(true); tag = "body"; setLineSpacing(0f, 1.12f) }
-        box.addView(body)
-        val extra = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; tag = "extra" }
-        box.addView(extra)
+        box.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "body" })
+        box.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "more" })
+        // Buttons that do not fit beside each other are a swipe away.
+        box.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; tag = "extra" }) })
         bind(box, m)
         return box
     }
 
+    private fun words(m: ChatLog.Msg) = Hud.label(HudTextView(this), mono = m.who == ChatLog.Who.SYSTEM, sizeSp = if (m.who == ChatLog.Who.SYSTEM) 11f else 15.5f,
+        color = if (m.who == ChatLog.Who.SYSTEM) Hud.TEXT_DIM else Hud.TEXT).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.12f) }
+
+    /** The words with the pictures between them. While an answer is being written only what is new changes. */
+    private fun fill(body: LinearLayout, m: ChatLog.Msg) {
+        val parts = if (m.who == ChatLog.Who.TUC) Rich.parts(Rich.shown(m.text), m.extras.pics.size) else emptyList()
+        val all = parts.ifEmpty { listOf(Rich.Part.Words(if (m.who == ChatLog.Who.TUC) "" else m.text)) }
+        for ((i, p) in all.withIndex()) {
+            val old = body.getChildAt(i)
+            when (p) {
+                is Rich.Part.Words -> {
+                    val t = old as? HudTextView ?: words(m).also { if (old != null) body.removeViewAt(i); body.addView(it, i) }
+                    t.text = if (m.who == ChatLog.Who.TUC) Md.render(p.text) else p.text
+                }
+                is Rich.Part.Pictures -> if (old?.tag != p) {
+                    if (old != null) body.removeViewAt(i)
+                    body.addView(PictureCards.row(this, p.which.map { m.extras.pics[it] }).apply { tag = p }, i)
+                }
+            }
+        }
+        while (body.childCount > all.size) body.removeViewAt(all.size)
+    }
+
+    /** Under an answer from the web: where it comes from, and, when it was about how to do something, being led through it. */
+    private fun fillMore(more: LinearLayout, m: ChatLog.Msg) {
+        val writing = log.state == ChatLog.State.THINKING && log.messages.lastOrNull() === m
+        val key = if (writing) null else m.extras
+        if (more.childCount > 0 && more.getTag(R.id.tuc_extras) == key) return
+        more.removeAllViews()
+        more.setTag(R.id.tuc_extras, key)
+        if (writing || m.extras.empty) return
+        val cited = Rich.cited(m.text)
+        val from = m.extras.sources.withIndex().filter { it.index + 1 in cited }.ifEmpty { m.extras.sources.withIndex().take(3) }.filter { it.value.host.isNotBlank() }
+        if (from.isNotEmpty()) more.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, dp(2)) }
+            for ((i, s) in from) row.addView(chip("${i + 1} ${s.host}", null, Hud.TEXT_DIM) { PictureCards.open(context, s.url) }.apply { contentDescription = "Source ${i + 1}: ${s.title}"; setPadding(dp(9), dp(5), dp(9), dp(5)) })
+            addView(row)
+        })
+        m.extras.plan?.let { p ->
+            more.addView(HudKit.button(this, if (p.place.isBlank()) "Guide me on the screen" else if (p.app.isNotBlank()) "Guide me in ${p.app}" else "Guide me on ${p.place}", Glyph.TARGET, sizeSp = 12.5f) { tuc.jarvis.guide(p) },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
+        }
+    }
+
     private fun bind(v: View, m: ChatLog.Msg) {
         val box = v as LinearLayout
-        (box.findViewWithTag<TextView>("body")).text = if (m.who == ChatLog.Who.TUC) Md.render(m.text) else m.text
+        fill(box.findViewWithTag("body"), m)
+        fillMore(box.findViewWithTag("more"), m)
+        // Pictures need the room; a line of words does not.
+        val wide = if (m.extras.pics.isNotEmpty() || m.extras.plan != null) -1 else -2
+        (box.layoutParams as? LinearLayout.LayoutParams)?.let { if (it.width != wide && m.who == ChatLog.Who.TUC) { it.width = wide; it.marginEnd = dp(if (wide == -1) 10 else 28); box.layoutParams = it } }
         val extra = box.findViewWithTag<LinearLayout>("extra")
         extra.removeAllViews()
         m.question?.let {
@@ -337,7 +390,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         m.picked?.let { extra.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it.isBlank()) "✗ None" else "✓ $it"; setPadding(0, dp(6), 0, 0) }) }
         m.answered?.let { extra.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = if (it) "✓ Yes" else "✗ No"; setPadding(0, dp(6), 0, 0) }) }
         // Any answer longer than a line can be read aloud, to its end.
-        if (m.who == ChatLog.Who.TUC && m.question == null && m.choices.isEmpty() && m.text.length >= READABLE && !m.text.startsWith("⟳")) {
+        if (m.who == ChatLog.Who.TUC && m.question == null && m.choices.isEmpty() && m.plain.length >= READABLE && !m.text.startsWith("⟳")) {
             val on = tuc.jarvis.reads(m)
             extra.addView(chip(if (on) "Stop reading" else "Read aloud", if (on) Glyph.STOP else Glyph.SOUND, if (on) Hud.AMBER else Hud.CYAN) { tuc.jarvis.readAloud(m) })
         }
@@ -463,7 +516,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
 
     // ---- widgets -----------------------------------------------------------------------------------------
 
-    private fun chip(t: String, g: Glyph, accent: Int = Hud.CYAN, onClick: () -> Unit) = HudKit.chip(this, t, g, accent, onClick).apply {
+    private fun chip(t: String, g: Glyph?, accent: Int = Hud.CYAN, onClick: () -> Unit) = HudKit.chip(this, t, g, accent, onClick).apply {
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8); topMargin = dp(6) }
     }
 
@@ -481,19 +534,24 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener {
         private val EXAMPLES = listOf(
             "Turn on the flashlight" to Glyph.BOLT, "Open YouTube and search lofi" to Glyph.PLAY,
             "Show me the Play Store" to Glyph.TARGET, "Read my notifications" to Glyph.BELL,
-            "Turn on dark mode" to Glyph.GEAR, "Read the whole screen" to Glyph.READ,
-            "Call Mom" to Glyph.PERSON, "What should I cook for dinner tonight?" to Glyph.LIST,
+            "Teach me how to make a GitHub account" to Glyph.TEACH, "Read the whole screen" to Glyph.READ,
+            "Show me pictures of Mayon Volcano" to Glyph.CAMERA, "What is new in AI? Research it" to Glyph.LIST,
         )
     }
 }
 
 /** Just enough Markdown for chat answers: **bold**, `code`, and "- " lists as bullets. */
 object Md {
+    private val HANG = (18 * android.content.res.Resources.getSystem().displayMetrics.density).toInt()
+    /** "[2]": where it is from. */
+    private val SOURCE = Regex("\\[\\d{1,2}(?:, ?\\d{1,2})*]")
+
     fun render(s: String): CharSequence {
         val out = SpannableStringBuilder()
         val lines = s.lines()
         lines.forEachIndexed { i, raw ->
             var line = raw
+            val from = out.length
             if (Regex("^\\s*[-*] ").containsMatchIn(line)) line = line.replaceFirst(Regex("^(\\s*)[-*] "), "$1• ")
             if (Regex("^#{1,4} ").containsMatchIn(line)) line = "**" + line.replaceFirst(Regex("^#{1,4} "), "") + "**"
             var rest = line
@@ -508,6 +566,13 @@ object Md {
                 if (m === b) out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 else out.setSpan(TypefaceSpan("monospace"), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 rest = rest.substring(m.range.last + 1)
+            }
+            // The second line of a step or a point starts under its words, not under its number.
+            Regex("^\\s*(?:\\d{1,2}\\.|•) ").find(line)?.let { out.setSpan(LeadingMarginSpan.Standard(0, HANG), from, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            for (c in SOURCE.findAll(out.substring(from))) {
+                val a = from + c.range.first; val b = from + c.range.last + 1
+                out.setSpan(ForegroundColorSpan(Hud.CYAN), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                out.setSpan(RelativeSizeSpan(0.72f), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             if (i < lines.lastIndex) out.append('\n')
         }

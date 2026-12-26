@@ -31,6 +31,8 @@ sealed class QuickCommand {
     data class WhatsApp(val who: String, val body: String) : QuickCommand()
     data class YouTube(val query: String) : QuickCommand()
     data class WebSearch(val query: String) : QuickCommand()
+    /** A website by its address ("github.com"). */
+    data class OpenSite(val url: String) : QuickCommand()
     data class Navigate(val place: String) : QuickCommand()
     data object Photo : QuickCommand()
     /** Closes an app for real (Shizuku or root: force stop). */
@@ -294,6 +296,7 @@ sealed class QuickCommand {
         private fun openApp(t: String): QuickCommand? {
             val o = obj(t, Regex("^(buksan|bukas|open|i-open|iopen|launch|simulan|start|pumunta sa|go to|punta sa)\\b")) ?: return null
             val name = o.removeSuffix(" app").removePrefix("app ").trim()
+            com.tuc6.core.web.Address.said(name.replace(Regex("^(?:website|site|page|link)(?: ng| of)? |^(?:sa|to) "), ""))?.let { return OpenSite(it) }
             if (name.isBlank() || name.split(' ').size > 4 || NOT_APPS.matches(name) || toggleOf(name) != null || TORCH.matches(name)) return null
             return OpenApp(name)
         }

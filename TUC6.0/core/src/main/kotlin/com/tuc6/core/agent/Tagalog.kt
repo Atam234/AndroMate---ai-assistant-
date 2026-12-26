@@ -97,10 +97,17 @@ object Tagalog {
         "I keep repeating \"{x}\"; please take over here." to "Paulit-ulit na ako sa \"{x}\"; kayo na po muna rito.", "I will not do this: {s}." to "Hindi ko ito gagawin: {s}.",
         "I scrolled {dir} {x} times and did not find it." to "{x} beses na akong nag-scroll {dir} pero hindi ko nakita.", "Is it somewhere else?" to "Nasa ibang lugar kaya ito?",
         "I reached {x} steps and it is not done yet." to "Naka-{x} hakbang na ako at hindi pa tapos.", "Tell me if I should carry on." to "Sabihin kung itutuloy ko.",
-        "Making a lesson…" to "Gumagawa ng lesson…", "Follow the marks; each step moves on by itself." to "Sundan ang mga marka; kusang lilipat ang bawat hakbang.", "Type \"next\" to skip a step or \"stop\" to end." to "I-type ang \"susunod\" para lumaktaw o \"stop\" para tapusin.",
-        "Lesson done!" to "Tapos na ang lesson!", "You can do it yourself next time." to "Kaya mo na itong gawin sa susunod.",
+        // being led through a website or an app
+        "Looking at the screen…" to "Tinitingnan ang screen…", "Now this: **{x}**." to "Ngayon ito: **{x}**.", "It is done." to "Tapos na po.",
+        "I cannot see this screen, so I cannot lead you here." to "Hindi ko makita ang screen na ito, kaya hindi ko kayo magagabayan dito.",
+        "I have looked many times and it is not done yet." to "Maraming beses na akong tumingin pero hindi pa ito tapos.", "Say what you see, or ask me again." to "Sabihin kung ano ang nakikita ninyo, o magtanong ulit.",
+        "I am still here when you want to go on." to "Nandito lang ako kapag gusto ninyong ituloy.", "Say \"guide me\"." to "Sabihin ang \"gabayan mo ako\".",
+        "I found the steps." to "Nahanap ko na ang mga hakbang.", "Shall I open {x} and lead you through them?" to "Bubuksan ko po ba ang {x} at gagabayan kayo?",
+        "The steps are in the chat." to "Nasa chat ang mga hakbang.", "The steps are here." to "Nandito ang mga hakbang.", "Say \"guide me\" and I lead you through them." to "Sabihin ang \"gabayan mo ako\" at isa-isa ko itong ituturo.",
+        "To lead you on the screen, TUC must be on in Accessibility." to "Para magabayan kayo sa screen, kailangang naka-on ang TUC sa Accessibility.",
+        "To lead you I need my brain first: sign in with Google in ⚙ Settings." to "Para magabayan kayo, kailangan ko muna ng utak: mag-sign in gamit ang Google sa ⚙ Settings.",
         // the web
-        "Searching the web…" to "Naghahanap sa web…", "This is what I found:" to "Ito ang nahanap ko:", "I could not reach the web just now." to "Hindi ko maabot ang web ngayon.", "Check the internet, or open it in Google." to "Tingnan ang internet, o buksan ito sa Google.",
+        "Searching the web…" to "Naghahanap sa web…", "Reading {x}…" to "Binabasa ang {x}…", "Looking at {x} pictures…" to "Tinitingnan ang {x} larawan…", "This is what I found:" to "Ito ang nahanap ko:", "I found nothing on that just now." to "Wala akong nahanap tungkol diyan ngayon.", "I found no fitting picture just now." to "Wala akong nahanap na tugmang larawan ngayon.", "Open it in Google to see more." to "Buksan ito sa Google para makakita pa ng iba.", "Check the internet, or open it in Google." to "Tingnan ang internet, o buksan ito sa Google.",
         // when the AI cannot answer
         "Gemini's free quota is used up on every model TUC can use." to "Ubos na ang libreng limit ng Gemini sa lahat ng model na kaya ng TUC.", "Wait a minute and try again." to "Maghintay ng isang minuto at subukan ulit.",
         "Try again now." to "Subukan ulit ngayon.", "Try again in {x} seconds." to "Subukan ulit pagkalipas ng {x} segundo.", "It starts again at {x}." to "Babalik ito ng {x}.", "Try again in a few seconds." to "Subukan ulit pagkalipas ng ilang segundo.",
@@ -121,7 +128,7 @@ object Tagalog {
     private val DOING = listOf(
         "scrolling {dir} without stopping" to "tuloy-tuloy na pag-scroll {dir}", "scrolling {dir} to the top" to "pag-scroll {dir} hanggang itaas", "scrolling {dir} to the end" to "pag-scroll {dir} hanggang dulo",
         "scrolling {dir} to find {x}" to "pag-scroll {dir} para hanapin ang {x}", "scrolling {dir}" to "pag-scroll {dir}", "carrying out the order \"{x}\"" to "paggawa ng utos na \"{x}\"", "carrying out an order" to "paggawa ng utos",
-        "reading aloud" to "pagbabasa", "pointing at things one by one" to "pagtuturo nang isa-isa", "giving a lesson" to "pagtuturo", "working on what was asked" to "ginagawa ko",
+        "reading aloud" to "pagbabasa", "pointing at things one by one" to "pagtuturo nang isa-isa", "guiding you" to "paggabay", "working on what was asked" to "ginagawa ko",
     )
     private val DIRECTION = mapOf("up" to "pataas", "down" to "pababa", "left" to "pakaliwa", "right" to "pakanan")
     private val DATE = mapOf(

@@ -14,6 +14,8 @@ kotlin {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    // Reads web pages (MIT)
+    implementation("org.jsoup:jsoup:1.24.1")
     testImplementation(kotlin("test"))
 }
 

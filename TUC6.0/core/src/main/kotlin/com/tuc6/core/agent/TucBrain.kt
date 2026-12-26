@@ -4,6 +4,8 @@ import com.tuc6.core.hear.Sound
 import com.tuc6.core.grounding.GroundingParser
 import com.tuc6.core.grounding.Prompts
 import com.tuc6.core.hear.Hearing
+import com.tuc6.core.lesson.Guide
+import com.tuc6.core.lesson.Next
 import com.tuc6.core.llm.LlmClient
 import com.tuc6.core.llm.Thinking
 import com.tuc6.core.llm.VisionRequest
@@ -23,9 +25,12 @@ import com.tuc6.core.snap.PhraseFinder
 import com.tuc6.core.snap.Snapper
 import com.tuc6.core.tour.Inventory
 import com.tuc6.core.tour.TourItem
+import com.tuc6.core.web.Found
 import com.tuc6.core.web.Hit
 import com.tuc6.core.web.LookUp
+import com.tuc6.core.web.Pic
 import com.tuc6.core.web.Web
+import com.tuc6.core.web.Writer
 
 /** What TUC says and where it points. */
 data class Answer(val speech: String, val marks: List<PlacedMark>, val raw: String = "", val quick: Boolean = false)
@@ -133,6 +138,37 @@ class TucBrain(
     fun report(asked: String, l: LookUp, hits: List<Hit>, onText: (String) -> Unit = {}): String =
         talker.stream(VisionRequest(Web.system(language), Web.results(asked, l, hits), null, 0, 0, Thinking.MINIMAL)) { onText(it.trim()) }.trim()
 
+    /**
+     * What to type into a search engine to learn how [goal] is done, and on which website it is, if
+     * that is certain. Words said in Tagalog find little; the instructions are mostly in English.
+     */
+    fun searchFor(goal: String, history: List<Pair<String, String>> = emptyList()): LookUp {
+        val before = history.takeLast(2).joinToString("") { (q, a) -> "User: ${q.take(200)}\nJarvis: ${a.take(300)}\n" }
+        val ask = (if (before.isBlank()) "" else "Said before:\n$before\n") + "Someone wants to learn this: \"${goal.take(300)}\"\n" +
+            "Reply with only JSON: {\"goal\":\"what they want to get done, complete, in their own language\",\"query\":\"what to type into a search engine to find good step-by-step instructions, in English, with the name of the website or app, at most 9 words\",\"site\":\"the address of the website it is done on, only when certain, else empty\",\"pages\":[\"full address of a page on that website's own help or sign-up pages that explains it; at most 3, only ones you know, else none\"]}"
+        val o = AgentParser.firstObject(talker.ask(VisionRequest("", ask, null, 0, 0, Thinking.MINIMAL, patienceMs = HURRY_MS))) ?: return LookUp(goal, how = goal)
+        fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
+        return LookUp(str("query").take(120).ifBlank { goal }, how = str("goal").take(300).ifBlank { goal }, site = str("site").takeIf { com.tuc6.core.web.Address.said(it) != null }.orEmpty(),
+            pages = (o["pages"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content })
+    }
+
+    /** The answer out of all that was [found], with pictures from the [sheet] ([pics], as numbered on it) where they belong. */
+    fun write(asked: String, l: LookUp, found: Found, pics: List<Pic>, sheet: Sheet?, apps: List<String> = emptyList(), onText: (String) -> Unit = {}): String {
+        val req = VisionRequest(Writer.system(l, language, pics.size, apps), Writer.user(asked, l, found, pics), sheet?.jpeg, sheet?.width ?: 0, sheet?.height ?: 0, if (l.how.isNotBlank()) Thinking.LOW else Thinking.MINIMAL)
+        // Steps have to be right: the better model writes them.
+        return (if (l.how.isNotBlank()) brain else talker).stream(req) { onText(it.trim()) }.trim()
+    }
+
+    /** Many small pictures on one, each with its number. */
+    class Sheet(val jpeg: ByteArray, val width: Int, val height: Int)
+
+    /** Leading someone ([Guide]): the one next thing on this screen, and where it is. */
+    fun next(g: Guide, frame: Frame, address: String = "", remark: String = ""): Pair<Next, List<PlacedMark>> {
+        val space = Wire.coordSpace(brain.config, frame.width, frame.height)
+        val n = g.take(brain.ask(VisionRequest(g.system(language, space), g.user(frame, space, address, remark), frame.jpeg, frame.width, frame.height, Thinking.LOW)), space)
+        return n to n.marks.mapNotNull { place(it, frame) }
+    }
+
     /** All the text in the picture, for reading aloud; "" when there is none. */
     fun copyText(frame: Frame): String =
         said(brain.ask(VisionRequest("", Prompts.TRANSCRIBE, frame.jpeg, frame.width, frame.height, Thinking.MINIMAL)))
@@ -235,12 +271,6 @@ class TucBrain(
 
     /** Checks the key and model with a text-only call; returns the model's short reply. */
     fun ping(): String = brain.ask(VisionRequest("", "Reply with exactly: OK", null, 0, 0, Thinking.MINIMAL)).trim()
-
-    /** A free-form question about the frame (lesson writing); the reply text as is. */
-    fun raw(prompt: String, frame: Frame): String {
-        val space = Wire.coordSpace(brain.config, frame.width, frame.height)
-        return brain.ask(VisionRequest("", Prompts.user(prompt, frame, space), frame.jpeg, frame.width, frame.height))
-    }
 
     /** One description to a point, straight from the grounder (or the brain when no grounder is set). */
     fun ground(description: String, frame: Frame, shape: MarkShape = MarkShape.ARROW): PlacedMark? {

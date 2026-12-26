@@ -48,6 +48,10 @@ object Mind {
         data class Which(val name: String, val app: String, val order: QuickCommand) : Wish()
         /** Find this out on the internet. */
         data class Find(val what: LookUp) : Wish()
+        /** Teach them how this is done ([LookUp.how]), from what the web says about it. */
+        data class Learn(val what: LookUp) : Wish()
+        /** Lead them through it on the screen in front; [goal] may be "". */
+        data class Lead(val goal: String) : Wish()
         data object Stop : Wish()
     }
 
@@ -61,7 +65,7 @@ object Mind {
     val CAN = listOf(
         "scroll up", "scroll down", "scroll left", "scroll right", "scroll up a little", "scroll down 3 times", "scroll up to the end", "scroll down to the end", "keep scrolling down", "scroll down until Bluetooth",
         "go back", "go home", "recent apps", "notifications", "quick settings", "screenshot", "lock phone",
-        "open YouTube", "close YouTube", "start live", "stop live", "open TUC camera", "open TUC settings", "close all apps", "clear cache",
+        "open YouTube", "close YouTube", "open github.com", "start live", "stop live", "open TUC camera", "open TUC settings", "close all apps", "clear cache",
         "turn on wifi", "turn off bluetooth", "turn on mobile data", "turn on airplane mode", "turn on do not disturb", "turn on auto-rotate", "turn on location", "turn on dark mode", "turn on battery saver", "turn on nfc", "turn on auto brightness", "turn on flashlight",
         "volume up", "volume down", "volume 40%", "mute", "unmute", "brightness up", "brightness down", "brightness 40%",
         "play", "pause", "next song", "previous song",
@@ -78,7 +82,10 @@ object Mind {
         append("{\"kind\":\"do\",\"orders\":[\"scroll up\"]}   the phone does this by itself. One or more of these orders, in English, in the order they should happen, written exactly like these: ")
         append(CAN.joinToString("; ")).append(". Keep names, messages and searches in the user's own words.\n")
         append("{\"kind\":\"look_up\",\"query\":\"...\",\"news\":false}   something to be found out on the internet: they say research, search, look up or hanapin (outside an app), or it is about news, prices, results, people or anything that may have changed lately. ")
-        append("The query is what you would type into Google; news: true for the news.\n")
+        append("The query is what you would type into Google; news: true for the news. Add \"pictures\":true when they want to see pictures of it.\n")
+        append("{\"kind\":\"how_to\",\"goal\":\"...\",\"query\":\"...\",\"site\":\"...\"}   they want to learn how something is done on a website, in an app, online or on the phone (turuan mo ako, paano mag-, how do I, ano ang gagawin para), and not to have it done for them. ")
+        append("goal: what they want to get done, complete, in their words; query: what to type into a search engine to find good instructions, in English, with the name of the website or app; site: the website's address when you are sure of it, else leave it out.\n")
+        append("{\"kind\":\"guide\",\"goal\":\"...\"}   they want to be led through the screen in front of them, or ask what to do on it now (ano ang gagawin ko dito, gabayan mo ako, what next).\n")
         append("{\"kind\":\"work\",\"goal\":\"...\"}   something else to be done on the screen, step by step (tap, type, look for something inside an app). The goal says everything needed, also what is only understood from before, and nothing they did not ask for.\n")
         append("{\"kind\":\"show\",\"thing\":\"...\"}   they want to be shown where something is on the screen, not to have it tapped.\n")
         append("{\"kind\":\"see\"}   a question about what is on the screen now.\n")
@@ -175,7 +182,9 @@ object Mind {
             "see" -> Wish.See(said)
             "read" -> Wish.Read((o["whole"] as? JsonPrimitive)?.booleanOrNull ?: false)
             "talk" -> Wish.Talk(said)
-            "look_up", "lookup", "search" -> LookUp(str("query").ifBlank { LookUp.of(said)?.query.orEmpty() }, (o["news"] as? JsonPrimitive)?.booleanOrNull ?: false).takeIf { it.query.isNotBlank() || it.news }?.let { Wish.Find(it) }
+            "look_up", "lookup", "search" -> LookUp(str("query").ifBlank { LookUp.of(said)?.query.orEmpty() }, (o["news"] as? JsonPrimitive)?.booleanOrNull ?: false, pictures = (o["pictures"] as? JsonPrimitive)?.booleanOrNull ?: false).takeIf { it.query.isNotBlank() || it.news }?.let { Wish.Find(it) }
+            "how_to", "howto", "teach" -> str("goal").ifBlank { said }.let { g -> Wish.Learn(LookUp(str("query").ifBlank { g }, how = g, site = str("site").takeIf { com.tuc6.core.web.Address.said(it) != null }.orEmpty())) }
+            "guide", "lead" -> Wish.Lead(str("goal"))
             "stop" -> Wish.Stop
             "ask" -> str("say").takeIf { it.isNotBlank() }?.let { Wish.Ask(it) }
             else -> null
@@ -193,6 +202,8 @@ object Mind {
         }
         if (wish is Wish.Do) {
             for (o in wish.orders) {
+                // A website nobody named: what is known about it is looked up, and nothing is opened on a guess.
+                if (o is QuickCommand.OpenSite && !named(said, o.url)) return Wish.Find(LookUp(said.replace(OPENING, "").trim().ifBlank { said }))
                 val app = (o as? QuickCommand.OpenApp)?.name ?: (o as? QuickCommand.ForceStop)?.app ?: continue
                 Hearing.misfit(said, app)?.let { return Wish.Which(it, app, o) }
             }
@@ -200,6 +211,12 @@ object Mind {
             return wish.copy(orders = wish.orders.map { if (it is QuickCommand.Scroll && it.motion.direction == own.opposite()) QuickCommand.Scroll(it.motion.copy(direction = own)) else it })
         }
         return wish
+    }
+
+    private val OPENING = Regex("^(?:jarvis,? )?(?:paki-?)?(?:buksan|open|i-?open|pumunta|punta|go)(?: mo)?(?: nga| po)?(?: ang| the| sa| to)?\\s+", RegexOption.IGNORE_CASE)
+    private fun named(said: String, url: String): Boolean {
+        val owner = com.tuc6.core.web.Address.site(com.tuc6.core.web.Address.host(url)).substringBefore('.').replace("-", "")
+        return owner in said.lowercase().replace(Regex("[^a-z0-9]"), "") || Hearing.misfit(said, owner) == null
     }
 
     /** The one way named in [said], when it is only one and not a no ("hindi pababa"). */

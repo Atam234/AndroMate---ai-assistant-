@@ -9,7 +9,8 @@ text is reproduced, it is named here.
   irreversible/sensitive word lists and the change-hash threshold, adapted in `core/grounding`,
   `core/snap`, `core/safety` and `core/vision/FrameHash.kt`. Changes: rewritten in Kotlin for Android
   accessibility nodes, Tagalog words added.
-- **TutorialOverlay** — MIT, Copyright (c) 2026 Nick. Lesson format (steps, why, until), `core/lesson`.
+- **TutorialOverlay** — MIT, Copyright (c) 2026 Nick. The idea of steps that complete themselves, `core/lesson`; its lesson format was
+  used up to 7.6.
 - **UGround** — MIT, Copyright (c) 2025 OSU Natural Language Processing. The grounding prompt is
   reproduced verbatim in `core/grounding/Prompts.kt` (`Prompts.uground`).
 - **Xiaomi-Lens-0** — Apache License 2.0. Output format `<bbox>[x1, y1, x2, y2]</bbox>` (0–1000) parsed in
@@ -25,9 +26,13 @@ text is reproduced, it is named here.
 - **LiveLens (live-multimodal-voice-agent)** — PolyForm Noncommercial 1.0.0, Copyright Puneet Bajaj.
   Only three numbers are used (768 px, JPEG quality 0.6, 1 fps), which are not code. No code from this
   project is included; do not copy any into TUC6.0 if it is ever sold or used commercially.
+- **ddgs** (deedy5), **web-search-mcp** (mrkrsl), **Vane** (ItzCrazyKns), **bing-image-search-mcp** (ai-hub-admin) — MIT;
+  **morphic** (Yoshiki Miura) — Apache License 2.0. Read for how answer engines work and where public search pages keep
+  their results (`core/web`); no code copied.
 
 Libraries: AndroidX, CameraX and ML Kit (Google, Apache 2.0 / ML Kit terms), OkHttp (Apache 2.0),
 kotlinx.serialization and kotlinx.coroutines (Apache 2.0), Shizuku API and provider (RikkaApps, MIT),
+jsoup (Jonathan Hedley, MIT),
 Porcupine for Android (Picovoice, Apache 2.0; using it needs a Picovoice AccessKey under Picovoice's terms).
 sherpa-onnx (Xiaomi Corporation and the k2-fsa authors, Apache 2.0; `app/libs/sherpa-onnx-2.0.4-slim.aar`
 holds its release files unchanged, see `app/libs/README.md`), which bundles ONNX Runtime (Microsoft, MIT).

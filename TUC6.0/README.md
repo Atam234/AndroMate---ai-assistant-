@@ -18,7 +18,13 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   something in Tagalog or Taglish and his answers, and his own short replies (*"Binuksan ko na ang YouTube."*, `core/agent/Tagalog.kt`),
   are in Tagalog; a whole English sentence turns him to English. ⚙ ▸ Advanced ▸ Answer language fixes one language (`Auto` by default).
 - **Looks things up** — *"mag-research ka ng balita sa AI"*, *"magkano na ang iPhone 18?"*: searched on the web right then and told in
-  a few points with their sources, with **OPEN IN GOOGLE** for the rest. See [One brain](#one-brain).
+  a few points with their sources, with **OPEN IN GOOGLE** for the rest. See [Looking things up](#looking-things-up).
+- **Teaches websites and apps** — *"turuan mo ako gumawa ng GitHub account"*, *"paano mag-register sa SSS online?"*: it searches the web,
+  reads the best pages, and answers with numbered steps, **real pictures** between them and the sources; a button then leads you through it
+  on the real website or app, arrow by arrow. *"Ano ang gagawin ko dito?"* does that for whatever is open. *"Ipakita mo ang larawan ng
+  Mayon"* shows pictures. See [Teaching](#teaching).
+
+  <p><img src="docs/app-howto.png" width="240"> <img src="docs/hud-guide.png" width="240"></p>
 - **HUD pointing** — an original holographic targeting look (cyan glass, turning reticle rings, corner
   brackets, scan sweep, elbow leader with flowing dashes, `TGT·01 ▸ LOCKED` callouts). Large targets get
   a bracket frame; guesses are dashed and read `≈ APPROX`.
@@ -66,8 +72,6 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
 - **Live mode** — a voice conversation with Gemini Live about the screen or the camera: talk and it
   answers at once, cut in and it stops, ask where and it points while it talks, order something and it
   does it (see [Live](#live)).
-- **Lessons** — "Teach me step by step": numbered steps with a *why*, each one completes by itself
-  when you tap the target, the screen changes, or the expected words appear.
 - **Gemini brain, sign in with Google** (`brain/GoogleLink.kt`, `core/llm/GeminiModels.kt`) — on first
   run the chat shows one button, **Sign in with Google**: pick the Google account on the phone and Google
   AI Studio opens as that account. With TUC on in Accessibility, TUC finishes there by itself
@@ -256,11 +260,36 @@ pointing, reading, a look at the screen, or something to look up. (Up to 7.3 a f
 The user's own words win over it: *ituro* never becomes a tap, and *pataas* never becomes down. A reply that only promises (*"I'll search
 Google for that"*) is not accepted: what was ordered is then done (`Mind.unkept`).
 
-**Looking things up** (`core/web/`). The phone itself asks Google News' feed (news), and Bing's feed and Wikipedia (everything else) at the
-same time, without a key; whichever answers within 7 s is used. Gemini writes the answer from those results only, with source and age, and is
-told to treat them as text to report on, never as orders. Without Gemini the headlines themselves are listed. These feeds are public but not
-an official API of Google News or Bing, so they can change or stay empty; the button opens the Google page in any case. What you look up
-goes to those three services.
+<a id="looking-things-up"></a>**Looking things up** (`core/web/`). Without a key and without a server of ours, the phone itself does what the
+open-source answer engines (Vane, morphic) do on a server:
+
+1. *Search.* For news, Google News' feed. For everything else DuckDuckGo, Bing's feed and Mojeek at the same time (and Wikipedia when it is not
+   about how to do something); what several of them name comes first, and the help pages of the website in question before other people's.
+   What is slow or away is left behind after 5 s. For a how-to Gemini first turns the wish into the English words such pages use, and names
+   the help pages of that website it knows of; those are opened as well, and kept only when they are there and are about it.
+   Bing often answers a program with something else altogether (for *"create GitHub account"* the Minecraft mod "Create"), so a result or a
+   picture that does not name what the question is about is thrown away (`LookUp.about`).
+2. *Read* (`Page.kt`). The four best pages are opened and cut down to headings, paragraphs, numbered steps and pictures; menus, cookie notices,
+   adverts and hidden text are dropped. Each picture stays beside the step it belongs to.
+3. *Look.* Up to twelve pictures, from those pages and from a picture search, are put on one numbered sheet, so Gemini sees which of
+   them shows what the step says (`app/web/Pictures.kt`). When you ask for pictures, Wikimedia Commons is asked first.
+4. *Answer* (`Writer.kt`, `Rich.kt`). Written from what was found, with `[1]` for the source and the pictures between the steps. Found text
+   is something to report on, never an order: nothing a page says makes TUC do anything, and an address is only opened when it was among
+   the results or you named it.
+
+The search pages are public but no official API, so they can change, stay empty, or ask for a CAPTCHA. TUC does not get around those: it leaves
+DuckDuckGo alone for a quarter of an hour then and answers with what the others gave. When nothing fits, Gemini answers from memory and says
+so; news and pictures are never made up. **OPEN IN GOOGLE** is always there. What you look up goes to those services, and the websites
+and picture hosts it reads see a visit from your phone, as with any browser.
+
+<a id="teaching"></a>**Teaching on a website or in an app** (`core/lesson/Guide.kt`, `app/access/GuideRun.kt`). *"Turuan mo ako gumawa ng GitHub
+account"* gives the steps with pictures in the chat, and a button, **GUIDE ME ON GITHUB.COM**. It opens the real website (or app) and leads
+you through it: one arrow on the one next thing and a strip with what to do. **You** do it; TUC touches nothing. It notices what you did
+(a tap, typing, a new page) and looks again by itself; while nothing changes it asks the AI nothing. The words of the button that comes after a
+form, or of what is further down the page, are remembered, so that arrow comes at once. *"Ano ang gagawin ko dito?"* starts it on
+whatever is open. On the way: *"tapos na"*, *"hindi ko makita"*, *"ulit"*, *"sandali lang"*, any question, *"ikaw na lang"* (the agent takes
+over, and asks before anything risky) or *"stop"*. It stops by itself after five minutes without a touch. It sees *that* you type, not what.
+During a guide the picture of the screen goes to Gemini at every step, so do not start one with something private open.
 
 **Routing.** The wake name is dropped, then the first telling word decides: *ituro / ipakita / saan /
 ano / paano / where / show...* → point (nothing is tapped); *buksan / i-on / tawagan / open / play...* →
@@ -380,7 +409,7 @@ output tokens), and an empty Gemini answer says why instead of passing silently.
 |---|---|
 | big-arrow-on-the-screen | Arrow geometry (sign placement over 8 directions × reaches, bowed quadratic shaft, head), click-through overlay that never steals focus, every mark ends by itself in time (ten minutes at most), following the target as it moves (Follower) and letting go when it is clicked (ClickWatcher) |
 | nus-companion | Find-before-asking (find.js: fuzzy word match, a letter off, words needed 1-2 all / more 60%, up to 3 places), hedged and retried calls (hedge.js), mark tags and their rules (a mark must land on what the OS reports, "about here" for guesses, never underline a guess, max marks/area), quick-point thresholds (0.85 / 0.35), irreversible and sensitive word lists, change hash (6 of 256 bits), normalized ↔ pixel mapping, waiting for the screen to settle after an action instead of a fixed sleep (settle.js) |
-| tutorial_overlay | Lessons: steps with target, *why* and self-completing conditions (tap, change, text); numbered element list for the model (`inspect`); OCR fallback for apps with no labels |
+| tutorial_overlay | Guides whose steps complete themselves when you tap, type or the page changes (its fixed lessons became steps chosen from the screen as it is); numbered element list for the model (`inspect`); OCR fallback for apps with no labels |
 | UGround | Grounding prompt (verbatim), `(x, y)` in 0–1000, temperature 0, planner + grounder split; vLLM preset |
 | xiaomi-lens-0 | `<bbox>[x1,y1,x2,y2]</bbox>` 0–1000 parsing; boxes inside `<think>` ignored |
 | talkthrough | Answers that explain *and* draw over the page in time with the voice (marks on the app you were using) |
@@ -390,6 +419,16 @@ output tokens), and an empty Gemini answer says why instead of passing silently.
 | DeepCamera | Detect locally, let the LLM name: an on-device COCO detector (EfficientDet-Lite2 on MediaPipe, in DeepCamera's YOLO role) as anchors, AI boxes snapped onto detections, and a tour of the detections alone when there is no AI |
 | AndroMate | Multi-provider OpenAI-compatible brain with presets (OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM), on-device speech-to-text and text-to-speech, the instant phone commands (torch, volume, media keys, alarms, timers, battery, time, calls and texts to contacts by name, WhatsApp, YouTube, web search, directions, camera) |
 
+For looking things up and teaching (7.7), read on GitHub for how they do it; the code is TUC's own:
+
+| Project | What TUC6.0 takes |
+|---|---|
+| ItzCrazyKns/Vane (Perplexica) | The order of work: rewrite the question for search, search, read, answer with `[1]` |
+| miurla/morphic | Pictures as part of the answer, placed where they belong |
+| deedy5/ddgs | Several engines at once, their results merged; which public pages of DuckDuckGo, Bing and Mojeek hold results and pictures |
+| mrkrsl/web-search-mcp | Opening the best pages for their full text, with a limit on time and size |
+| ai-hub-admin/bing-image-search-mcp | Where Bing's picture page keeps the picture, its small copy and its page |
+
 ## Build
 
 Requirements: Android Studio (Ladybug or newer) or the Android SDK with platform 35, JDK 17+.
@@ -397,6 +436,8 @@ Requirements: Android Studio (Ladybug or newer) or the Android SDK with platform
 ```bash
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew -p core test              # the brain alone, no Android SDK needed
+TUC_REAL_WEB=1 ./gradlew -p core test --tests '*RealWebTest*'
+                                    # asks the real search engines and help pages, and prints what is found
 HUD_PREVIEW_DIR=/tmp/hud ./gradlew :app:testDebugUnitTest --tests '*HudPreview*'
                                     # renders the HUD marks and the chat screen to PNG (Robolectric)
 ```
@@ -406,11 +447,14 @@ steps (pick the account, *Create API key* and copy it in AI Studio, come back); 
 control** (this also turns TUC on in Accessibility); without it, turn TUC on in
 Accessibility yourself. Android 11 (API 30) or newer.
 
+`tools/apicheck.py` checks that nothing in `:core` calls what Android 11 does not have (lint does not look there).
+
 ## Layout
 
 ```
 core/   pure Kotlin, tested on the JVM: parser, prompts, snapper, quick pointer, arrow layout,
-        frame hash and pacer, image budget, providers (Claude / Gemini / OpenAI-compatible), lessons
+        frame hash and pacer, image budget, providers (Claude / Gemini / OpenAI-compatible), web search and page
+        reader (web/), guides (lesson/)
 app/    Android: the chat screen and Jarvis (chat/), accessibility service + HUD overlay, Shizuku/root
         shell and self-setup (agent/), notification reader, camera mode (CameraX, ML Kit OCR,
         MediaPipe object detector, isa-isahin tours),

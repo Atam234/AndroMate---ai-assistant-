@@ -27,7 +27,7 @@ data class Halt(val then: String = "") {
             "sabi", "sinabi", "said", "i", "ay", "eh", "e", "ah", "oh", "hoy", "uy", "hey", "ok", "okay", "o", "sige", "lang", "kana", "nang", "ng", "sa", "dyan", "diyan", "jan", "dito", "there", "here",
             "jarvis", "jarbis", "tuc", "ginagawa", "ginagawa mo", "doing", "what", "you're", "youre", "are", "you", "lahat", "everything", "all", "pagbasa", "pagbabasa", "reading", "basa", "magbasa", "scrolling",
             "talking", "speaking", "salita", "magsalita", "pagsasalita", "working", "agent", "order", "utos", "task", "ako", "kong", "hindi", "no", "wait", "teka", "sandali", "again", "ulit", "uli", "just", "right", "page", "screen",
-            "utos", "command", "action", "guiding", "pointing", "pagturo", "tour", "lesson", "mag", "pag", "i",
+            "utos", "command", "action", "guiding", "pointing", "pagturo", "tour", "lesson", "guide", "gabay", "paggabay", "mag", "pag", "i",
         )
         private val JOIN = setOf("tapos", "at", "saka", "and", "then", "pagkatapos", "instead", "sa", "halip", "kundi")
 

@@ -194,6 +194,65 @@ class HudPreviewTest {
         save(shot, "hud-read.png")
     }
 
+    /** A page of a website to be led through, as a browser shows it: made up for the picture. */
+    private fun website(): Bitmap {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b); c.drawColor(Color.WHITE)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = Color.rgb(241, 243, 244); c.drawRect(0f, 0f, w.toFloat(), 250f, p)
+        p.color = Color.WHITE; c.drawRoundRect(60f, 120f, 1060f, 220f, 50f, 50f, p)
+        p.color = Color.rgb(60, 64, 67); p.textSize = 42f; c.drawText("photos.example/join", 130f, 184f, p)
+        p.color = Color.rgb(25, 28, 32); p.textSize = 84f; p.isFakeBoldText = true; c.drawText("Create your account", 80f, 470f, p); p.isFakeBoldText = false
+        for ((i, t) in listOf("Email", "Password", "Username").withIndex()) {
+            val y = 620f + i * 270f
+            p.color = Color.rgb(90, 95, 100); p.textSize = 44f; c.drawText(t, 80f, y, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 3f; c.drawRoundRect(80f, y + 30f, 1150f, y + 160f, 16f, 16f, p); p.style = Paint.Style.FILL
+        }
+        p.color = Color.rgb(31, 136, 61); c.drawRoundRect(80f, 1470f, 1150f, 1610f, 20f, 20f, p)
+        p.color = Color.WHITE; p.textSize = 52f; p.textAlign = Paint.Align.CENTER; c.drawText("Continue", 615f, 1558f, p); p.textAlign = Paint.Align.LEFT
+        p.color = Color.rgb(120, 125, 130); p.textSize = 40f; c.drawText("By continuing you accept the terms of this site.", 80f, 1710f, p)
+        return b
+    }
+
+    /** "Turuan mo ako": the steps with a picture between them, where they are from, and the button that leads through them. */
+    @Test fun taughtInTheChat() {
+        val page = website()
+        ctx.tuc.web = object : com.tuc6.core.web.Fetch {
+            override fun get(url: String) = throw java.io.IOException()
+            override fun bytes(url: String) = com.tuc6.app.util.Images.jpeg(Bitmap.createBitmap(page, 0, if ("top" in url) 260 else 900, w, if ("top" in url) 640 else 820))
+        }
+        try {
+            val log = ctx.tuc.chat
+            ctx.tuc.settings.brain = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
+            log.clear()
+            log.add(ChatLog.Who.USER, "turuan mo ako gumawa ng account sa Photos")
+            val m = log.add(ChatLog.Who.TUC, "Madali lang po ito (halimbawa lang ito para sa larawan).\n1. Buksan ang **photos.example** at pindutin ang **Join** [1].\n2. I-type ang email, password at username ninyo [1].\n[[pic 1]]\n3. Pindutin ang **Continue**, saka buksan ang email para sa code [2].")
+            fun pic(n: String, t: String, h: Int) = com.tuc6.core.web.Pic("https://help.photos.example/$n.jpg", page = "https://help.photos.example/join", title = t, w = w, h = h)
+            m.extras = com.tuc6.core.web.Extras(
+                listOf(pic("top", "The form for a new account", 640), pic("low", "Continue is the green button", 820)),
+                listOf(com.tuc6.core.web.Source("Make an account", "https://help.photos.example/join"), com.tuc6.core.web.Source("Your first day", "https://guides.example/photos")),
+                com.tuc6.core.web.Plan("gumawa ng account sa Photos", "1. ...", "https://photos.example/join"),
+            )
+            m.link = "https://www.google.com/search?q=photos"
+            save(activityShot { repeat(20) { Thread.sleep(60); org.robolectric.shadows.ShadowLooper.idleMainLooper() } }, "app-howto.png")
+        } finally { ctx.tuc.web = com.tuc6.core.web.UrlFetch(); ctx.tuc.chat.clear() }
+    }
+
+    /** Led through it on the website itself: the arrow on the one next thing, the strip where the arrow is not. */
+    @Test fun ledThroughAWebsite() {
+        val shot = website()
+        val c = Canvas(shot)
+        val marks = MarkView(ctx).apply { lifetimeMs = 60_000; show(listOf(PlacedMark(MarkShape.ARROW, Rect(80f, 650f, 1070f, 130f), "Email", Certainty.CONFIRMED))) }
+        Thread.sleep(1600)
+        render(marks, c, w, h)
+        val bar = AgentBar(ctx, ctx.getSystemService(WindowManager::class.java)) {}
+            .apply { guiding("JARVIS ▸ GUIDE ▸ 2", "I-type ang email ninyo rito, pagkatapos ay ang password at username. Kayo lang po ang dapat makaalam ng password.", paused = false, low = true) }
+        val spec = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY)
+        bar.view.measure(spec, View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST))
+        c.save(); c.translate(0f, h - 190f - bar.view.measuredHeight); renderWrap(bar.view, c); c.restore()
+        save(shot, "hud-guide.png")
+    }
+
     private fun article(): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)

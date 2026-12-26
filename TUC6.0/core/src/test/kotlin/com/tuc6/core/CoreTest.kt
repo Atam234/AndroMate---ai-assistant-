@@ -3,7 +3,6 @@ package com.tuc6.core
 import com.tuc6.core.agent.TucBrain
 import com.tuc6.core.grounding.CoordSpace
 import com.tuc6.core.grounding.GroundingParser
-import com.tuc6.core.lesson.LessonRunner
 import com.tuc6.core.llm.HttpTransport
 import com.tuc6.core.llm.LlmClient
 import com.tuc6.core.llm.ProviderConfig
@@ -164,14 +163,5 @@ class CoreTest {
         val a = ArrowLayout.layout(target, 420f, 140f, screen)
         assertTrue(screen.contains(a.sign)); assertNull(a.sign.intersect(target))
         assertTrue((a.tip - target.center).length < (a.tail - target.center).length)
-    }
-
-    @Test fun lessonParsesAndCompletesOnTap() {
-        val lesson = LessonRunner.parse("""Sure: {"title":"BT","steps":[{"title":"Open Bluetooth","why":"pairing lives here","target":"Bluetooth","until":{"type":"tap"}},{"title":"Done","until":{"type":"manual"}}]}""")
-        val r = LessonRunner(lesson)
-        assertNotNull(r.target(settingsScreen))
-        assertTrue(!r.onTap(10f, 10f, settingsScreen, null))
-        assertTrue(r.onTap(500f, 700f, settingsScreen, null))
-        assertEquals("Done", r.step?.title)
     }
 }

@@ -37,7 +37,7 @@ object Wake {
  * ang Wi-Fi") makes it an order; the agent then ends by pointing instead of tapping.
  */
 object Router {
-    /** POINT: an arrow on the screen. DO: the agent. CHAT: an answer in words (the chat in the app). TEACH: a lesson on the screen. */
+    /** POINT: an arrow on the screen. DO: the agent. CHAT: an answer in words (the chat in the app). TEACH: how something is done, step by step ([Teach]). */
     enum class Mode { POINT, DO, CHAT, TEACH }
 
     /** Words that ask to be shown. Matched as whole words in the first few words. */
@@ -70,7 +70,6 @@ object Router {
     private val WHERE = setOf("saan", "nasaan", "asan", "nasan", "where", "wheres")
     /** "Ano ito?", "what is this button", "dito sa screen": about what is on the screen. */
     private val DEICTIC = Regex("\\b(ito|iyan|yan|dito|diyan|this|that|here|screen|nakikita mo|see)\\b")
-    private val TEACH = Regex("^(turuan mo ako|turuan mo ko|turuan ako|teach me|ituro mo sa akin kung paano|ituro mo kung paano|ipakita mo kung paano|show me how)\\b")
 
     /**
      * The chat inside the app has nothing of its own on screen to point at, so most questions are just
@@ -80,7 +79,7 @@ object Router {
      */
     fun inApp(text: String, onPhone: (String) -> Boolean = { false }): Mode {
         val t = text.trim().lowercase()
-        if (TEACH.containsMatchIn(t)) return Mode.TEACH
+        if (Teach.of(text) != null) return Mode.TEACH
         val words = t.split(Regex("[\\s,?!.]+")).filter { it.isNotBlank() }
         val head = words.take(4)
         if (head.any { it in POINT_ONLY || stem(it) in POINT_ONLY }) return Mode.POINT

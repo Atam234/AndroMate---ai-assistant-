@@ -35,7 +35,10 @@ class AgentBar(
     private val pause = HudKit.dial(ctx, Glyph.PAUSE, "Pause") {
         onRead(if (paused) com.tuc6.core.read.ReadIntent.Command.GO_ON else com.tuc6.core.read.ReadIntent.Command.PAUSE)
     }
+    private val back = HudKit.dial(ctx, Glyph.BACK, "Back") { onRead(com.tuc6.core.read.ReadIntent.Command.BACK) }
     private var paused = false
+    private var guide = false
+    private var low = false
     private var answer: ((Boolean) -> Unit)? = null
     var isShown = false
         private set
@@ -57,7 +60,7 @@ class AgentBar(
         answers.addView(button("Yes, do it", Glyph.CHECK, Hud.AMBER) { reply(true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
         panel.addView(answers, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         fun control(v: View) = controls.addView(v, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12); marginEnd = dp(12) })
-        control(HudKit.dial(ctx, Glyph.BACK, "Back") { onRead(com.tuc6.core.read.ReadIntent.Command.BACK) })
+        control(back)
         control(pause)
         control(HudKit.dial(ctx, Glyph.NEXT, "Next") { onRead(com.tuc6.core.read.ReadIntent.Command.NEXT) })
         panel.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
@@ -70,13 +73,19 @@ class AgentBar(
     val view: View get() = root
 
     /** [low]: at the bottom, out of the way of the text being read. */
-    fun show(low: Boolean = false, stayOn: Boolean = low) {
+    fun show(low: Boolean = false, stayOn: Boolean = low, dials: Boolean = low) {
+        guide = false
+        place(low, stayOn, dials)
+    }
+
+    private fun place(low: Boolean, stayOn: Boolean, dials: Boolean) {
+        controls.visibility = if (dials) View.VISIBLE else View.GONE
+        this.low = low
         val at = if (low) Gravity.BOTTOM else Gravity.TOP
         if (isShown && lp.gravity == at && (lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0) == stayOn) return
         if (isShown) runCatching { wm.removeView(root) }
         lp.gravity = at; lp.y = dp(if (low) 64 else 34)
         body.maxLines = if (low) 8 else 3
-        controls.visibility = if (low) View.VISIBLE else View.GONE
         // A long text takes longer than the screen's own time-out.
         val awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         lp.flags = if (stayOn) lp.flags or awake else lp.flags and awake.inv()
@@ -87,8 +96,29 @@ class AgentBar(
     fun reading(headline: String, text: String, paused: Boolean) {
         this.paused = paused
         pause.glyph = if (paused) Glyph.PLAY else Glyph.PAUSE
+        back.glyph = Glyph.BACK; back.contentDescription = "Back"
         show(low = true)
         step(headline, text)
+    }
+
+    /** One step of being led through something: what to do, and Again, Pause and Next. */
+    fun guiding(headline: String, text: String, paused: Boolean, low: Boolean) {
+        this.paused = paused
+        pause.glyph = if (paused) Glyph.PLAY else Glyph.PAUSE
+        back.glyph = Glyph.SOUND; back.contentDescription = "Say it again"
+        place(low, stayOn = true, dials = true)
+        guide = true
+        body.maxLines = 6
+        step(headline, text)
+    }
+
+    /** The keyboard is up: the strip must not lie on it, and is small so that the field can be seen. */
+    fun dodge(keyboard: Boolean) {
+        if (!guide || !isShown) return
+        val dials = if (keyboard) View.GONE else View.VISIBLE
+        if (controls.visibility == dials && !(keyboard && low)) return
+        place(low && !keyboard, stayOn = true, dials = !keyboard)
+        body.maxLines = if (keyboard) 3 else 6
     }
 
     /** A live talk: who is talking and the last words; the screen stays on. */

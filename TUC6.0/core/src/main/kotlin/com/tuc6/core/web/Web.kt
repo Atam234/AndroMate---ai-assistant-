@@ -16,36 +16,32 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** Reads one page of the web. */
-fun interface Fetch { fun get(url: String): String }
+fun interface Fetch {
+    fun get(url: String): String
+    /** A picture. */
+    fun bytes(url: String): ByteArray = throw java.io.IOException("no pictures here")
+}
 
 /** One thing found: what it is called, who says it, when, and a few words of it. */
 data class Hit(val title: String, val source: String, val text: String = "", val at: Instant? = null, val link: String = "")
 
 /**
- * Finding things out on the internet, from the phone itself and without another key: the news from
- * Google News' feed, pages from Bing's, and what a thing is from Wikipedia. Whichever of them
- * answers is used; the AI then writes the answer from what was found and nothing else.
+ * The news, from the phone itself and without another key: Google News' feed. The AI then writes
+ * the answer from what was found and nothing else. Everything but the news is for [Study].
  */
 object Web {
     fun googlePage(l: LookUp) = "https://www.google.com/search?q=" + enc(l.query.ifBlank { "balita ngayon" }) + if (l.news) "&tbm=nws" else ""
 
-    private fun newsFeed(l: LookUp) = if (l.query.isBlank()) "https://news.google.com/rss?hl=en-PH&gl=PH&ceid=PH:en"
+    internal fun newsUrl(l: LookUp) = if (l.query.isBlank()) "https://news.google.com/rss?hl=en-PH&gl=PH&ceid=PH:en"
         else "https://news.google.com/rss/search?q=" + enc(l.query + if (l.news) " when:7d" else "") + "&hl=en-PH&gl=PH&ceid=PH:en"
-    private fun pageFeed(l: LookUp) = "https://www.bing.com/search?format=rss&count=10&q=" + enc(l.query)
-    private fun wiki(l: LookUp) = "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrlimit=3&prop=extracts&exintro=1&explaintext=1&exlimit=3&exchars=700&gsrsearch=" + enc(l.query)
+    internal fun wikiUrl(q: String) = "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrlimit=3&prop=extracts&exintro=1&explaintext=1&exlimit=3&exchars=700&gsrsearch=" + enc(q)
 
-    /** What the web has on [l], newest news first; empty when nothing could be reached. */
+    /** The news on [l], newest first and none of it stale; empty when it could not be reached. */
     fun find(l: LookUp, web: Fetch, now: Instant = Instant.now(), waitMs: Long = 7_000): List<Hit> {
-        val asks = buildList<() -> List<Hit>> {
-            add { feed(web.get(newsFeed(l)), news = true).sortedByDescending { it.at ?: Instant.EPOCH }.filter { !l.news || it.at == null || Duration.between(it.at, now).toDays() <= 14 }.take(if (l.news) 14 else 6) }
-            if (!l.news) { add { feed(web.get(pageFeed(l)), news = false).take(8) }; add { wikipedia(web.get(wiki(l))) } }
-        }
-        val pool = Executors.newFixedThreadPool(asks.size) { r -> Thread(r, "tuc-web").apply { isDaemon = true } }
+        val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "tuc-news").apply { isDaemon = true } }
         try {
-            val until = System.nanoTime() + waitMs * 1_000_000
-            val parts = asks.map { pool.submit(it) }.map { f -> runCatching { f.get((until - System.nanoTime()).coerceAtLeast(1), TimeUnit.NANOSECONDS) }.getOrDefault(emptyList()) }
-            // What a thing is comes first, then pages, then what the papers say.
-            return (if (l.news) parts[0] else parts.drop(1).reversed().flatten() + parts[0]).distinctBy { it.title.lowercase() }
+            return runCatching { pool.submit<List<Hit>> { feed(web.get(newsUrl(l)), news = true) }.get(waitMs, TimeUnit.MILLISECONDS) }.getOrDefault(emptyList())
+                .sortedByDescending { it.at ?: Instant.EPOCH }.filter { it.at == null || Duration.between(it.at, now).toDays() <= 14 }.take(14).distinctBy { it.title.lowercase() }
         } finally { pool.shutdownNow() }
     }
 
@@ -61,7 +57,7 @@ object Web {
         Hit(title, source, if (news) "" else field("description").take(400), at, link)
     }.toList()
 
-    private fun wikipedia(json: String): List<Hit> {
+    internal fun wikipedia(json: String): List<Hit> {
         val pages = JsonTools.json.parseToJsonElement(json).jsonObject["query"]?.jsonObject?.get("pages") as? JsonObject ?: return emptyList()
         fun str(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
         return pages.values.map { it.jsonObject }.sortedBy { str(it, "index").toIntOrNull() ?: 99 }
@@ -104,16 +100,48 @@ object Web {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 }
 
+/** Reads the web as a browser would, but only pages of the public web, over https, and not too much of them. */
 class UrlFetch : Fetch {
     override fun get(url: String): String {
-        val c = URI(url).toURL().openConnection() as HttpURLConnection
-        c.connectTimeout = 5_000; c.readTimeout = 6_000
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) TUC6")
-        c.setRequestProperty("Accept-Language", "en-PH,en;q=0.9,fil;q=0.8")
-        try {
-            if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
-            return c.inputStream.use { s -> s.readNBytes(MOST).toString(Charsets.UTF_8) }
-        } finally { c.disconnect() }
+        val (bytes, type) = read(url, PAGE)
+        if (type.isNotBlank() && TEXT.none { it in type.lowercase() }) throw java.io.IOException("not a page: $type")
+        val named = CHARSET.find(type)?.groupValues?.get(1) ?: CHARSET.find(String(bytes, 0, minOf(bytes.size, 2_048), Charsets.ISO_8859_1))?.groupValues?.get(1)
+        return String(bytes, named?.let { runCatching { charset(it) }.getOrNull() } ?: Charsets.UTF_8)
     }
-    private companion object { const val MOST = 1_500_000 }
+
+    override fun bytes(url: String): ByteArray = read(url, PICTURE).first
+
+    private fun read(url: String, most: Int): Pair<ByteArray, String> {
+        var at = Address.safe(url) ?: throw java.io.IOException("not a web address")
+        repeat(5) {
+            val c = URI(at).toURL().openConnection() as HttpURLConnection
+            c.connectTimeout = 5_000; c.readTimeout = 6_000
+            c.instanceFollowRedirects = false // each stop on the way is looked at as well
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) TUC6")
+            c.setRequestProperty("Accept-Language", "en-PH,en;q=0.9,fil;q=0.8")
+            if (Address.site(Address.host(at)) == "duckduckgo.com") c.setRequestProperty("Referer", "https://duckduckgo.com/")
+            try {
+                val code = c.responseCode
+                if (code in 300..399) { at = c.getHeaderField("Location")?.let { Address.safe(URI(at).resolve(it.replace(" ", "%20")).toString()) } ?: throw java.io.IOException("HTTP $code"); return@repeat }
+                if (code !in 200..299) throw java.io.IOException("HTTP $code")
+                return c.inputStream.use { upTo(it, most) } to c.contentType.orEmpty()
+            } finally { c.disconnect() }
+        }
+        throw java.io.IOException("sent round in circles")
+    }
+
+    /** InputStream.readNBytes(int) is only there from Android 13 on. */
+    private fun upTo(from: java.io.InputStream, most: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val piece = ByteArray(16_384)
+        while (out.size() < most) { val n = from.read(piece, 0, minOf(piece.size, most - out.size())); if (n < 0) break; out.write(piece, 0, n) }
+        return out.toByteArray()
+    }
+
+    private companion object {
+        const val PAGE = 1_500_000
+        const val PICTURE = 5_000_000
+        val TEXT = listOf("html", "xml", "json", "text", "javascript")
+        val CHARSET = Regex("charset=[\"']?([\\w-]+)", RegexOption.IGNORE_CASE)
+    }
 }

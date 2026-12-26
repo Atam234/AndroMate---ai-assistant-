@@ -81,11 +81,19 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
         is QuickCommand.WhatsApp -> Outcome.Done(whatsapp(c.who, c.body))
         is QuickCommand.YouTube -> Outcome.Done(youtube(c.query))
         is QuickCommand.WebSearch -> Outcome.Done(webSearch(c.query))
+        is QuickCommand.OpenSite -> Outcome.Done(openSite(c.url))
         is QuickCommand.Navigate -> Outcome.Done(navigate(c.place))
         // Only for a caller that cannot scroll or stop itself.
         is QuickCommand.Scroll -> Outcome.Done(Scroller.tell(c.motion, ctx.tuc.scroller.go(c.motion)).ifBlank { "Scrolled ${c.motion.direction.name.lowercase()}." })
         QuickCommand.Stop -> Outcome.Done(if (ctx.tuc.scroller.stop() == null) "Nothing is running." else "Stopped.")
         QuickCommand.Photo -> Outcome.Done(start(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Opened the camera."))
+    }
+
+    /** A website in the browser; an app that goes by that very name ("Booking.com") first. */
+    private fun openSite(url: String): String {
+        val host = com.tuc6.core.web.Address.host(url)
+        val own = Apps.list(ctx).firstOrNull { it.label.equals(host, ignoreCase = true) }?.let { ctx.packageManager.getLaunchIntentForPackage(it.pkg) }
+        return start(own ?: Intent(Intent.ACTION_VIEW, Uri.parse(url)), "Opened $host.")
     }
 
     // ---- the whole system, through Shizuku or root ------------------------------------------------

@@ -48,6 +48,7 @@ class TucApp : Application() {
 
     /** Pages of the web, for looking things up. */
     var web: com.tuc6.core.web.Fetch = com.tuc6.core.web.UrlFetch()
+    val pictures by lazy { com.tuc6.app.web.Pictures(this) }
 
     private val http = UrlConnectionTransport()
     /** Which Gemini models are used up or busy, remembered from one question to the next. */

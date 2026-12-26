@@ -2,6 +2,7 @@ package com.tuc6.core
 
 import com.tuc6.core.web.Fetch
 import com.tuc6.core.web.LookUp
+import com.tuc6.core.web.Study
 import com.tuc6.core.web.Web
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
@@ -31,14 +32,14 @@ class WebTest {
     }
 
     @Test fun researchAsksSeveralPlacesAndLivesWithoutOne() {
-        val web = Fetch { u -> when { "wikipedia" in u -> wiki; "bing" in u -> pages; else -> throw java.io.IOException("no") } }
-        assertEquals(listOf("Black hole", "Event horizon", "Black hole facts"), Web.find(LookUp("black holes"), web, now).map { it.title })
-        assertEquals("nasa.gov", Web.find(LookUp("black holes"), web, now).last().source)
-        assertTrue(Web.find(LookUp("x"), { throw java.io.IOException("offline") }, now).isEmpty())
-        // One that hangs does not hold up the others.
+        val web = Fetch { u -> when { "wikipedia" in u -> wiki; "bing.com/search" in u -> pages; else -> throw java.io.IOException("no") } }
+        val all = Study(web, now).find(LookUp("black holes")).hits
+        assertEquals(setOf("Black hole", "Event horizon", "Black hole facts"), all.map { it.title }.toSet())
+        assertEquals("nasa.gov", all.single { it.title == "Black hole facts" }.source)
+        assertTrue(Web.find(LookUp("x", news = true), { throw java.io.IOException("offline") }, now).isEmpty())
+        // News that hang are not waited for.
         val from = System.nanoTime()
-        val some = Web.find(LookUp("black holes"), { u -> if ("bing" in u) { Thread.sleep(5_000); pages } else if ("wiki" in u) wiki else news }, now, waitMs = 400)
-        assertTrue(some.any { it.source == "Wikipedia" } && some.any { it.source == "Rappler" } && (System.nanoTime() - from) / 1e9 < 2, "$some")
+        assertTrue(Web.find(LookUp("AI", news = true), { Thread.sleep(5_000); news }, now, waitMs = 400).isEmpty() && (System.nanoTime() - from) / 1e9 < 2)
     }
 
     @Test fun thePageForTheRest() {

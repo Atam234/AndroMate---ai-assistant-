@@ -94,7 +94,7 @@ class OneBrainTest {
         app.web = Fetch { throw java.io.IOException("offline") }
         app.jarvis.send("ano ang balita ngayon")
         waitFor("the bad news") { answered() }
-        assertTrue(replies.last().text, replies.last().text.startsWith("Hindi ko maabot ang web ngayon."))
+        assertTrue(replies.last().text, replies.last().text.startsWith("Wala akong nahanap tungkol diyan ngayon."))
         assertTrue(asked.isEmpty() && replies.last().link.startsWith("https://www.google.com/search"))
         // The web is there, the AI is not: the headlines themselves.
         app.web = news; ai = { null }

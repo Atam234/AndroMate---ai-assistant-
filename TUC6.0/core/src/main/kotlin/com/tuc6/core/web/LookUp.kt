@@ -2,9 +2,53 @@ package com.tuc6.core.web
 
 import com.tuc6.core.snap.TextMatch
 
-/** Something to be found out on the internet. An empty [query] with [news]: today's headlines. */
-data class LookUp(val query: String, val news: Boolean = false) {
+/**
+ * Something to be found out on the internet. An empty [query] with [news]: today's headlines.
+ * [how]: what they want to get done, when it is about how to do it; [site]: on which website, if known.
+ * [pictures]: they want to see it. [pages]: where Gemini believes the owner explains it; looked at, not trusted.
+ */
+data class LookUp(val query: String, val news: Boolean = false, val how: String = "", val site: String = "", val pictures: Boolean = false, val pages: List<String> = emptyList()) {
+    /** The words that matter in it. */
+    val words: Set<String> get() = "$query $how".lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filterTo(mutableSetOf()) { it.length > 2 && it !in SMALL }
+
+    /** Those that tell what it is about: "github", not "create" or "account". Names (written large) first. */
+    val telling: List<String> by lazy {
+        val all = query.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 1 }
+        fun name(w: String) = w[0].isUpperCase() && w.lowercase() !in SMALL
+        // Every sentence starts large: the first word is a name for certain only when the name goes on ("Mayon Volcano").
+        val first = all.firstOrNull()?.takeIf { name(it) && it.lowercase() !in COMMON }
+        val later = all.drop(1).filter(::name)
+        val names = if (first != null && all.getOrNull(1)?.let(::name) == true) listOf(first) + later else later + listOfNotNull(first)
+        val rest = all.map { it.lowercase() }.filter { it.length > 2 && it !in SMALL && it !in COMMON }
+        (names.map { it.lowercase() } + rest).distinct().ifEmpty { all.map { it.lowercase() }.filter { it !in SMALL }.distinct() }
+    }
+
+    /** How much of what it is about is in [text], 0 to 1. A word counts in its other forms too ("mountains"). */
+    fun about(text: String): Float {
+        if (telling.isEmpty()) return 1f
+        val there = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filterTo(HashSet()) { it.length > 1 }
+        return telling.count { w -> w in there || w.length > 4 && there.any { it.startsWith(w.dropLast(if (w.length > 6) 2 else 1)) } } / telling.size.toFloat()
+    }
+
+    /** [query] with what tells most in front: some engines look hardest at the first word ("create" is a game, not GitHub). */
+    val namesFirst: String get() {
+        val all = query.split(Regex("\\s+")).filter { it.lowercase() !in SMALL }
+        return all.sortedBy { w -> telling.indexOf(w.lowercase().trim { !it.isLetterOrDigit() }).let { if (it < 0) 99 else it } }.joinToString(" ").ifBlank { query }
+    }
+
     companion object {
+        /** Words of every other instruction: a page that shares only these with the question is about something else. */
+        private val COMMON = setOf("create", "make", "new", "account", "accounts", "website", "site", "page", "online", "app", "apps", "screenshot", "sign", "signup", "login", "log", "register", "registration", "free", "guide", "tutorial", "best", "get", "set", "setup", "open", "start", "add", "change", "find", "help", "easy", "official", "web", "internet", "picture", "pictures", "photo", "photos", "image", "images", "gumawa", "mag", "pag", "sa", "na", "ng", "gawin")
+        private val SMALL = setOf("a", "an", "to", "of", "in", "on", "at", "is", "do", "i", "my", "ng", "sa", "na", "it", "ito", "iyan", "iyon", "yan", "yun", "who", "when", "why", "where", "which", "sino", "saan", "bakit", "kailan", "alin", "the", "and", "for", "with", "how", "what", "from", "your", "you", "can", "does", "did", "are", "was", "that", "this", "into", "using", "use", "phone", "android", "mobile", "ang", "mga", "paano", "ako", "ano", "para", "kung", "step", "steps")
+        private const val SEEN = "(?:pictures?|pics?|photos?|images?|larawan|litrato|imahe)"
+        private val LOOKS = listOf(
+            Regex("^(?:ipakita|pakita|pakipakita|ipakita mo|pakita mo|show|show me|hanap|hanapin|hanapan|maghanap|find|find me|search|search for|bigyan|give me|gusto ko ng|gusto kong makita ang|i want to see|let me see)\\b(?: mo| nga| naman| po| ako| sa akin| sakin| me| us| ng| ang| a| the| some| mga)*\\s+$SEEN (?:ng|ni|nina|of|sa|nila|para sa)(?: mga| the| a| an| isang)* (.+)$"),
+            Regex("^(?:ano|anong|ano po|ano ba)(?: ang| po| ba)*\\s+(?:itsura|hitsura|mukha)(?: po| ba)* (?:ng|ni|nina)(?: mga)? (.+)$"),
+            Regex("^what (?:does|do|did) (?:the |a |an )?(.+?) look like$"),
+            Regex("^$SEEN (?:ng|ni|of)(?: mga| the)? (.+)$"),
+        )
+        private val MINE = Regex("^(?:ko|akin|me|mine|sarili ko|myself|gallery|screen|camera)\\b|^(?:ito|iyan|yan|this|that|dito|here)\\b|\\bsa (?:gallery|phone|cellphone|cp)\\b")
+
         private val RESEARCH = Regex("\\b(?:(?:mag|i|pag)?[- ]?(?:re|ri)?sear?ch(?:in|an)?|(?:mag|i)?[- ]?(?:re|ri)serts?|(?:mag)?saliksik(?:in)?|look ?up|find out)\\b")
         /** Of the words above only these mean "find out for me"; plain "search" is an order for the app in front. */
         private val FOR_ME = Regex("\\b(?:(?:mag|i|pag)?[- ]?(?:re|ri)sear?ch(?:in|an)?|(?:mag|i)?[- ]?(?:re|ri)serts?|(?:mag)?saliksik(?:in)?|look ?up|find out)\\b")
@@ -22,6 +66,8 @@ data class LookUp(val query: String, val news: Boolean = false) {
         fun of(said: String): LookUp? {
             val t = said.lowercase().replace(Regex("[^\\p{L}\\p{N}\\s'&+.-]"), " ").replace(Regex("\\s+"), " ").trim()
             if (t.isEmpty() || t.split(' ').size > 30) return null
+            val see = t.trimEnd('.', '-').replace(Regex("^(?:(?:hey|please|paki|jarvis) )+|(?: (?:please|po|nga|naman|sa google|online|sa internet))+$"), "")
+            for (r in LOOKS) r.find(see)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() && !MINE.containsMatchIn(it) }?.let { return LookUp(asWritten(it, said), pictures = true) }
             val news = NEWS.containsMatchIn(t)
             val research = FOR_ME.containsMatchIn(t)
             if (!research && !(news && WANTS_NEWS.containsMatchIn(t))) return null
@@ -30,9 +76,11 @@ data class LookUp(val query: String, val news: Boolean = false) {
             q = FILLER.replace(q, " ").replace(Regex("(?<=\\s|^)(?:mag|i|pag)?-(?=\\s|$)"), " ").replace(Regex("\\b(?:mag|pag)\\b"), " ").replace(Regex("\\s+"), " ").trim(' ', '-', '.')
             repeat(2) { q = EDGE.replace(q, "").trim(' ', '-', '.') }
             if (q.isEmpty() && !news) return null
-            // As they wrote it: "AI", not "ai".
-            return LookUp(q.split(' ').joinToString(" ") { w -> Regex("(?i)(?<![\\p{L}\\p{N}])" + Regex.escape(w) + "(?![\\p{L}\\p{N}])").find(said)?.value ?: w }, news)
+            return LookUp(asWritten(q, said), news)
         }
+
+        /** As they wrote it: "AI", not "ai". */
+        private fun asWritten(q: String, said: String) = q.split(' ').joinToString(" ") { w -> Regex("(?i)(?<![\\p{L}\\p{N}])" + Regex.escape(w) + "(?![\\p{L}\\p{N}])").find(said)?.value ?: w }
 
         internal fun same(a: String, b: String) = TextMatch.normalize(a) == TextMatch.normalize(b)
     }

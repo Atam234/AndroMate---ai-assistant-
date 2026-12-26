@@ -31,6 +31,7 @@ import com.tuc6.core.hear.TwoEars
 import com.tuc6.core.hear.Wav
 import com.tuc6.core.llm.GeminiModels
 import com.tuc6.core.read.ReadIntent
+import com.tuc6.core.agent.Teach
 import com.tuc6.core.web.LookUp
 
 /**
@@ -207,7 +208,7 @@ class SmartEars(private val ctx: Context) {
     }
 
     /** Words the phone acts on without the AI. */
-    private fun clear(t: String) = QuickCommand.parse(t) != null || LookUp.of(t) != null || Router.looks(t) || ReadIntent.parse(t) != null
+    private fun clear(t: String) = QuickCommand.parse(t) != null || LookUp.of(t) != null || Teach.of(t) != null || Router.looks(t) || ReadIntent.parse(t) != null
 
     private fun release() { runCatching { audio.abandonAudioFocusRequest(quietPlease) } }
 

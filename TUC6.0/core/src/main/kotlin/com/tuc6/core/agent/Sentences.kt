@@ -3,7 +3,7 @@ package com.tuc6.core.agent
 /**
  * Cuts an answer that is still being written into whole sentences, so Jarvis starts speaking with
  * the first one instead of waiting for the last. The whole answer is spoken, however long, and
- * Markdown signs are left out.
+ * Markdown signs, pictures and source numbers are left out.
  */
 class Sentences {
     private var said = 0
@@ -20,7 +20,7 @@ class Sentences {
         return out
     }
 
-    private fun plain(s: String) = s.replace(MARKDOWN, "").trim()
+    private fun plain(s: String) = com.tuc6.core.web.Rich.plain(s.replace(MARKDOWN, ""))
 
     private companion object {
         /** A mark that ends a sentence with a space after it (not the dot in "6.8" or "Dr."), or a line's end. */
