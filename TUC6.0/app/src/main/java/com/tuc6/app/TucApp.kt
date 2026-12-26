@@ -18,6 +18,9 @@ class TucApp : Application() {
     val chat by lazy { com.tuc6.app.chat.ChatLog(this) }
     val jarvis by lazy { com.tuc6.app.chat.Jarvis(this) }
 
+    /** The chat head: the same conversation in a small bubble over other apps, when it is turned on. */
+    val head by lazy { com.tuc6.app.head.Head(this) }
+
     /** Whoever is asked to scroll, there is one page and one way to stop it. */
     val scroller by lazy { com.tuc6.app.agent.Scroller(this) { com.tuc6.app.access.TucAccessibilityService.instance } }
 
@@ -25,6 +28,8 @@ class TucApp : Application() {
         super.onCreate()
         settings = Settings(this)
         com.tuc6.app.agent.Privileged.init(this)
+        registerActivityLifecycleCallbacks(head)
+        head.refresh()
         // Android turned TUC off in Accessibility (a crash, battery saving, an update): put it back,
         // if Shizuku or root once allowed TUC to (Settings ▸ "Ibigay ang buong kontrol").
         if (settings.keepOn) Thread { runCatching { com.tuc6.app.agent.AccessGuard.ensureOn(this) } }.start()
@@ -33,6 +38,8 @@ class TucApp : Application() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e -> runCatching { recordError(e) }; previous?.uncaughtException(t, e) }
     }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) { super.onConfigurationChanged(newConfig); head.turned() }
 
     /** Memory runs short: the phone's own ear lets go of its half gigabyte. */
     @Suppress("DEPRECATION") // still told to older phones, and to newer ones in the background

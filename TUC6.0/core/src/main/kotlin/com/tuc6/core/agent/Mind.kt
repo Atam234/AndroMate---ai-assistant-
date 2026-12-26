@@ -65,7 +65,7 @@ object Mind {
     val CAN = listOf(
         "scroll up", "scroll down", "scroll left", "scroll right", "scroll up a little", "scroll down 3 times", "scroll up to the end", "scroll down to the end", "keep scrolling down", "scroll down until Bluetooth",
         "go back", "go home", "recent apps", "notifications", "quick settings", "screenshot", "lock phone",
-        "open YouTube", "close YouTube", "open github.com", "start live", "stop live", "open TUC camera", "open TUC settings", "close all apps", "clear cache",
+        "open YouTube", "close YouTube", "open github.com", "start live", "stop live", "open TUC camera", "open TUC settings", "turn on TUC bubble", "turn off TUC bubble", "close all apps", "clear cache",
         "turn on wifi", "turn off bluetooth", "turn on mobile data", "turn on airplane mode", "turn on do not disturb", "turn on auto-rotate", "turn on location", "turn on dark mode", "turn on battery saver", "turn on nfc", "turn on auto brightness", "turn on flashlight",
         "volume up", "volume down", "volume 40%", "mute", "unmute", "brightness up", "brightness down", "brightness 40%",
         "play", "pause", "next song", "previous song",
@@ -96,6 +96,7 @@ object Mind {
         append("- They speak Tagalog, Taglish or English. pataas, paitaas, taas, akyat = up; pababa, ibaba, baba = down; kaliwa = left; kanan = right; konti = a little; tuloy-tuloy = keep going; tigil, hinto, tama na, wag na = stop. \"Scroll up\" shows what is higher on the page.\n")
         append("- Their words were often written down by ear").append(if (whispered) ", this time from a whisper, where b sounds like p, d like t, g like k, v like f" else "").append(": when a word makes no sense, take the one that sounds like it and fits what is going on (\"pesbuk\" is Facebook).\n")
         append("- \"Live\" (also written layb, laiv, life) is Jarvis' own live talk, no app: \"buksan ang live\", \"mag-live tayo\" = start live.\n")
+        append("- Jarvis' own chat head, also called the bubble or floating chat, is TUC bubble: \"alisin ang bubble\" = turn off TUC bubble. It is no app.\n")
         append("- Open or close only an app they named or described. When the name is unclear, or not among their apps, give it just as it was said (open layb): the phone finds it by its sound. Never put another app in its place.\n")
         append("- A correction (\"hindi, pataas\", \"no, the other one\", \"mali\") changes the last order: give the corrected order in full. \"Ulit\", \"isa pa\", \"more\" repeat it. \"Gawin mo na\", \"sige\" and \"oo\" after you spoke of doing something mean: do it now.\n")
         append("- A complaint is a wish: \"ang dilim\" wants more brightness, \"ang ingay\" less volume, \"ang init ng phone\" the apps closed.\n")

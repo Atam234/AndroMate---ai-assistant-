@@ -6,13 +6,17 @@ TUC6.0 is an Android app that uses Google Gemini (or any LLM API) as its brain a
 arrow, ring or box over the app you are in or over the live camera picture, and answers in chat.
 
 - **The chat is the app** (`chat/ChatActivity.kt`) — open TUC6.0 and talk to Jarvis like any LLM chat:
-  type or tap 🎙, answers in words (with **bold** and lists), the conversation kept on the phone. No
-  floating orb. Orders are done on the phone (*"i-on ang dark mode"*, *"buksan ang YouTube at hanapin
+  type or tap 🎙, answers in words (with **bold** and lists), the conversation kept on the phone. Nothing
+  floats over other apps unless you turn the chat head on. Orders are done on the phone (*"i-on ang dark mode"*, *"buksan ang YouTube at hanapin
   ang lofi"*). Pointing (*"ituro ang Play Store"*, *"ano ito sa screen?"*, *"saan ang Bluetooth?"*) makes
   the chat step aside and draws on the app behind it; the answer waits in the chat, and
   *↗ point again* points again. Questions that are not about the phone are just answered
   (`Router.inApp`). Yes/no questions (a call, a restart) get **YES, DO IT / NO** buttons. From any other
   app: say *"Jarvis"*, or add the **Jarvis** Quick Settings tile. Settings are behind ⚙.
+- **Chat head, on only when you want it** — a small bubble over any app: tap it and the same chat opens over that app, hold it
+  to speak, drag it onto the red cross to turn it off. Off by default; see [The chat head](#the-chat-head).
+
+  <p><img src="docs/head-answer.png" width="200"> <img src="docs/head-chat.png" width="200"> <img src="docs/head-drag.png" width="200"></p>
 - **Full control with Shizuku or root** — see [Full control](#full-control-shizuku-or-root).
 - **Answers in your language** — buttons and labels are in English, but Jarvis answers in the language you speak: say or type
   something in Tagalog or Taglish and his answers, and his own short replies (*"Binuksan ko na ang YouTube."*, `core/agent/Tagalog.kt`),
@@ -97,6 +101,22 @@ Screenshots and screen text go only to the providers you set, only while answeri
 are never sent as text and never typed into.
 
 <p><img src="docs/app-chat.png" width="240"> <img src="docs/app-welcome.png" width="240"> <img src="docs/app-settings.png" width="240"> <img src="docs/hud-marks.png" width="240"> <img src="docs/hud-agent-confirm.png" width="240"> <img src="docs/hud-controls.png" width="240"></p>
+
+## The chat head
+
+`head/Head.kt` (when it shows), `head/HeadOrb.kt` (the bubble), `head/HeadPanel.kt` (the chat over the app), `core/snap/HeadSpot.kt` (where it rests).
+
+- **On and off**: **BUBBLE: OFF / ON** above the text box of the chat, ⚙ ▸ Chat head, the **TUC bubble** tile in Quick Settings, by
+  voice or text (*"bubble on"*, *"i-on ang bubble"*, *"alisin ang bubble"*), or by dragging it onto the red **TURN OFF** cross.
+- **Permission**: none while TUC is on in Accessibility. While it is off there, Android's *Display over other apps* is needed; TUC opens
+  that page once, or allows itself with Shizuku or root.
+- **Tap**: the conversation of the chat screen in a panel at the top, so that the keyboard has its room below. Questions about *"this"* and
+  *"here"* are about the app behind it. Pointing, reading, guiding and orders fold it first. Back, Home, the small line or a tap beside it folds it too.
+- **Hold**: speak an order without opening anything. With Accessibility off and *"Jarvis"* listening off, Android gives the microphone only to
+  a screen of the app, so the chat opens and listens.
+- **An amber dot** means an answer you have not seen; with Accessibility off the first words of it also show beside the bubble.
+- **Never in the way**: it fades and tucks itself a little past the edge, moves off what an arrow points at, is not in the pictures TUC takes of the
+  screen, and is gone while TUC taps for you, during Live, on the lock screen and over TUC's own chat and camera.
 
 ## Full control: Shizuku or root
 

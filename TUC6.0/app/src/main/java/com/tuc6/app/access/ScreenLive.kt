@@ -110,10 +110,11 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
         val rest = if (stopped) Halt.parse(text)?.then.orEmpty() else text
         soon?.cancel()
         val scroll = rest.takeIf { it.isNotBlank() }?.let { QuickCommand.parse(it, svc.motionNow) } as? QuickCommand.Scroll ?: return
-        if (acted?.let { it.order == scroll && now() - it.at < SAME_ORDER_MS } == true) return
+        fun done() = acted?.let { it.order == scroll && now() - it.at < SAME_ORDER_MS } == true
+        if (done()) return
         soon = scope.launch {
             kotlinx.coroutines.delay(SETTLED_MS)
-            if (!svc.living) return@launch
+            if (!svc.living || done()) return@launch // Gemini can be faster than this
             acted = Acted(scroll, "Already done: ${scroll.motion.doing()}.", now(), text)
             svc.quick(scroll, rest, spoken = false, addUser = false)
         }
@@ -247,7 +248,7 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
             if (svc.busy) svc.stopAll()
             fun go() {
                 order = result
-                if (quick is QuickCommand.Scroll) acted = Acted(quick, "Already done: ${quick.motion.doing()}.", now(), words())
+                if (quick is QuickCommand.Scroll) { soon?.cancel(); acted = Acted(quick, "Already done: ${quick.motion.doing()}.", now(), words()) }
                 if (asked != null) svc.runAgent(asked, spoken = false, answer = wanted, addUser = false)
                 else if (quick != null) svc.quick(quick, said, spoken = false, addUser = false) else svc.runAgent(said, spoken = false, addUser = false)
             }

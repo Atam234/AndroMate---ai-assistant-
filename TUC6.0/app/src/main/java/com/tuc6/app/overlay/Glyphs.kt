@@ -17,7 +17,7 @@ import kotlin.math.sin
 /** TUC's own line icons, drawn in light like the rest of the HUD (no emoji, no icon font). */
 enum class Glyph {
     MIC, SEND, GEAR, PLUS, CAMERA, TARGET, LIST, TEACH, LIVE, STOP, CHECK, CROSS, WARN, BOLT, SPIN, POINT,
-    BACK, NEXT, PLAY, PAUSE, SOUND, MUTE, POWER, DOT, RING, BLOCK, KEY, BELL, BATTERY, PERSON, SHIELD, READ, LOAD,
+    BACK, NEXT, PLAY, PAUSE, SOUND, MUTE, POWER, DOT, RING, BLOCK, KEY, BELL, BATTERY, PERSON, SHIELD, READ, LOAD, BUBBLE, WIDEN, SHRINK,
 }
 
 /**
@@ -131,6 +131,16 @@ object Glyphs {
                 seg(st, 0f, -0.42f, 0f, 0.14f); st.moveTo(-0.2f, -0.06f); st.lineTo(0f, 0.14f); st.lineTo(0.2f, -0.06f)
                 st.moveTo(-0.38f, 0.16f); st.lineTo(-0.38f, 0.4f); st.lineTo(0.38f, 0.4f); st.lineTo(0.38f, 0.16f)
             }
+            Glyph.BUBBLE -> { // a round speech balloon
+                st.addArc(RectF(-0.38f, -0.4f, 0.38f, 0.32f), 118f, 324f)
+                st.moveTo(-0.18f, 0.28f); st.lineTo(-0.24f, 0.44f); st.lineTo(0.03f, 0.32f)
+                for (x in listOf(-0.17f, 0f, 0.17f)) fl.addCircle(x, -0.04f, 0.045f, Path.Direction.CW)
+            }
+            Glyph.WIDEN -> for (k in listOf(-1f, 1f)) { // to the whole screen
+                seg(st, 0.1f * k, 0.1f * k, 0.34f * k, 0.34f * k)
+                st.moveTo(0.34f * k, 0.08f * k); st.lineTo(0.34f * k, 0.34f * k); st.lineTo(0.08f * k, 0.34f * k)
+            }
+            Glyph.SHRINK -> seg(st, -0.3f, 0.2f, 0.3f, 0.2f)
             Glyph.SHIELD -> {
                 st.moveTo(0f, -0.42f); st.lineTo(0.34f, -0.28f); st.lineTo(0.3f, 0.06f)
                 st.cubicTo(0.26f, 0.26f, 0.12f, 0.36f, 0f, 0.44f); st.cubicTo(-0.12f, 0.36f, -0.26f, 0.26f, -0.3f, 0.06f); st.lineTo(-0.34f, -0.28f); st.close()

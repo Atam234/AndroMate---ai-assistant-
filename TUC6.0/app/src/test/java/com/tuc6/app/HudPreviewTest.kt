@@ -253,6 +253,44 @@ class HudPreviewTest {
         save(shot, "hud-guide.png")
     }
 
+    /** The chat head: resting over an app, with an answer waiting, dragged to the cross, and open. */
+    @Test fun chatHead() {
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        val app = ctx.tuc; val head = app.head; val log = app.chat
+        fun priv(o: Any, n: String): Any? = o.javaClass.getDeclaredField(n).apply { isAccessible = true }.get(o)
+        fun pass(ms: Long) = org.robolectric.shadows.ShadowLooper.idleMainLooper(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
+        fun put(v: View, c: Canvas) {
+            val at = v.layoutParams as WindowManager.LayoutParams
+            val wide = if (at.width > 0) at.width else 900
+            v.measure(View.MeasureSpec.makeMeasureSpec(wide, if (at.width > 0) View.MeasureSpec.EXACTLY else View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(if (at.height > 0) at.height else h, if (at.height > 0) View.MeasureSpec.EXACTLY else View.MeasureSpec.AT_MOST))
+            v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+            val x = if (at.gravity and android.view.Gravity.RIGHT == android.view.Gravity.RIGHT) w - at.x - v.measuredWidth else at.x
+            c.saveLayerAlpha(x.toFloat(), at.y.toFloat(), x + v.measuredWidth.toFloat(), at.y + v.measuredHeight.toFloat(), (255 * v.alpha).toInt())
+            c.translate(x.toFloat(), at.y.toFloat()); v.draw(c); c.restore()
+        }
+        try {
+            app.settings.brain = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
+            log.clear(); head.turn(true); pass(4000)
+            val orb = { priv(head, "orb")!! }
+            fun view() = (orb() as com.tuc6.app.head.HeadOrb).view
+            save(home().also { put(view(), Canvas(it)) }, "head-rest.png")
+            log.add(ChatLog.Who.TUC, "Tapos na po: naka-on na ang alarm ninyo sa 6:00 ng umaga."); pass(300)
+            save(home().also { val c = Canvas(it); put(view(), c); put(priv(orb(), "balloon") as View, c) }, "head-answer.png")
+            // Dragged down: the cross waits at the bottom.
+            fun touch(a: Int, x: Float, y: Float) { val t = android.os.SystemClock.uptimeMillis(); view().dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, a, x, y, 0)); pass(16) }
+            touch(0, 1150f, 960f); for (i in 1..10) touch(2, 1150f - 40f * i, 960f + 100f * i)
+            save(home().also { val c = Canvas(it); put(priv(orb(), "cross") as View, c); put(view(), c) }, "head-drag.png")
+            touch(3, 750f, 1960f)
+            log.clear()
+            log.add(ChatLog.Who.USER, "ano ang gagawin ko dito?")
+            log.add(ChatLog.Who.TUC, "Form po ito para gumawa ng account. I-type ang email ninyo sa **Email**, tapos pindutin ang **Continue**.\n\nGusto po ba ninyong ituro ko isa-isa?")
+            head.expand(); pass(400); Thread.sleep(100)
+            save(website().also { put((priv(head, "panel") as com.tuc6.app.head.HeadPanel).view, Canvas(it)) }, "head-chat.png")
+            log.clear(); pass(200)
+            save(website().also { put((priv(head, "panel") as com.tuc6.app.head.HeadPanel).view, Canvas(it)) }, "head-chat-empty.png")
+        } finally { head.turn(false); log.clear(); org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false) }
+    }
+
     private fun article(): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)

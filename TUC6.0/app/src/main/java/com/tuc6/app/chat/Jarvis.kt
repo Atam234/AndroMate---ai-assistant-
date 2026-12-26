@@ -158,7 +158,7 @@ class Jarvis(private val app: TucApp) {
     /** Starts or stops the app's own ear to match the settings. One microphone, one ear: the service's goes first. */
     fun applyWake() {
         val s = app.settings
-        val listen = s.wakeOn && TucAccessibilityService.instance == null && (log.visible || WakeService.running) &&
+        val listen = s.wakeOn && TucAccessibilityService.instance == null && (log.inApp || WakeService.running) &&
             app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!listen) { ownEar?.release(); ownEar = null; return }
         val e = ownEar ?: WakeEar(app, object : WakeEar.Callbacks {
@@ -184,7 +184,7 @@ class Jarvis(private val app: TucApp) {
 
     /** The microphone button, or the name was called: hears one order and does it. */
     fun listen() {
-        TucAccessibilityService.instance?.let { it.askByVoice(inApp = log.isOpen); return }
+        TucAccessibilityService.instance?.let { it.askByVoice(); return }
         hold()
         hear(voice, ownEar, onNothing = { log.setStatus(it); unhold() }) { send(it, spoken = true) }
     }
@@ -496,6 +496,7 @@ class Jarvis(private val app: TucApp) {
             Own.CAMERA -> screen(com.tuc6.app.camera.CameraActivity::class.java)
             Own.SETTINGS -> screen(com.tuc6.app.MainActivity::class.java)
             Own.CHAT -> screen(ChatActivity::class.java)
+            Own.HEAD -> app.head.turn(c.on).also { if (c.on && app.head.lacks) runCatching { app.startActivity(app.head.permission()) } }
         }
     }
 
@@ -659,7 +660,7 @@ class Jarvis(private val app: TucApp) {
 
     /** The chat screen to the front, from the background: the shell may start it when the app may not. */
     private fun bringChat() {
-        log.open()
+        if (log.open()) return // over the app, in the chat head's panel
         Thread { Privileged.tryRun(ShellCommands.start("${app.packageName}/${ChatActivity::class.java.name}")) }.start()
     }
 

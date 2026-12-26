@@ -23,6 +23,9 @@ object Tagalog {
         "Live sees your screen, so TUC must be on in Accessibility first." to "Nakikita ng Live ang screen mo, kaya kailangan munang i-on ang TUC sa Accessibility.", "Tap \"Turn on\"." to "Pindutin ang \"Turn on\".",
         "Sign in with Google first (⚙ Settings ▸ 1): Live talks with Gemini." to "Mag-sign in muna sa Google (⚙ Settings ▸ 1): Gemini ang kausap sa Live.",
         "Live needs the microphone." to "Kailangan ng Live ang mikropono.", "Tap the microphone button here once to allow it." to "Pindutin nang isang beses ang mic dito para payagan.",
+        "The chat bubble is on: tap it to chat, hold it to talk." to "Naka-on na ang bubble: pindutin para mag-chat, pindutin nang matagal para magsalita.",
+        "The chat bubble is off." to "Naka-off na ang bubble.",
+        "To let the bubble float over your apps, turn on \"Display over other apps\" for TUC6.0." to "Para lumutang ang bubble sa ibabaw ng mga app mo, i-on ang \"Display over other apps\" para sa TUC6.0.",
         // done at once
         "Opened the camera." to "Binuksan ko na ang camera.", "Opened {x}." to "Binuksan ko na ang {x}.", "Closed the background apps." to "Isinara ko na ang mga app sa likod.",
         "Closed {x}." to "Isinara ko na ang {x}.", "There is no \"{x}\" app on this phone." to "Walang \"{x}\" na app sa phone na ito.", "There is no \"{x}\" app." to "Walang \"{x}\" na app.",

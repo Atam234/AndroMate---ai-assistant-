@@ -1,8 +1,6 @@
 package com.tuc6.app.chat
 
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -153,37 +151,52 @@ class ChatLog(private val ctx: Context) {
         return out.takeLast(max)
     }
 
-    // ---- the chat screen ---------------------------------------------------------------------------
+    // ---- where it is shown ---------------------------------------------------------------------------
 
-    @Volatile var visible = false
-        private set
-    private var screen: WeakReference<Activity>? = null
-    /** When the chat last stepped aside for the app behind it (to look at it or act on it). */
+    /** The chat screen, or the chat head's panel over another app. */
+    interface Place {
+        /** It lies over the app in front: what is asked there is about that app. */
+        val floating: Boolean
+        /** Out of the way, so that TUC can see and touch the app behind. */
+        fun stepAside()
+    }
+
+    @Volatile private var visible = false
+    private var place: WeakReference<Place>? = null
+    /** When the chat last stepped aside for the app behind it (to look at it or act on it), and how long that takes. */
     @Volatile var leftAt = 0L
+        private set
+    @Volatile var leavesIn = 0L
         private set
     /** Text to put in the input box (an example, a follow-up). */
     var draft: String? = null
+    /** Listen as soon as the chat screen is there (the chat head was held, and only a screen of the app may use the microphone now). */
+    var talkFirst = false
 
-    fun attach(a: Activity) { screen = WeakReference(a); visible = true }
-    fun detach(a: Activity) { if (screen?.get() === a) visible = false }
+    fun attach(p: Place) { place = WeakReference(p); visible = true }
+    fun detach(p: Place) { if (place?.get() === p) visible = false }
 
+    /** The chat is in front, as a screen of its own or as a panel over another app. */
     val isOpen: Boolean get() = visible
+    /** The chat screen itself is in front: there is no other app to speak about. */
+    val inApp: Boolean get() = visible && place?.get()?.floating == false
 
-    /** Steps aside (the app goes to the background) so TUC can see and point at the app behind. */
+    /** Steps aside so TUC can see and point at the app behind. */
     fun close(): Boolean {
-        val a = screen?.get() ?: return false
+        val p = place?.get() ?: return false
         if (!visible) return false
         leftAt = SystemClock.uptimeMillis()
-        main.post { a.moveTaskToBack(true) }
+        leavesIn = if (p.floating) PANEL_MS else SCREEN_MS
         visible = false
+        main.post { p.stepAside() }
         return true
     }
 
-    /** Brings the chat screen up (from anywhere). */
-    fun open() {
-        runCatching {
-            ctx.startActivity(Intent(ctx, ChatActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-        }
+    /** Brings the chat up from anywhere: over the app in front when the chat head is on, else as the chat screen. True for the first. */
+    fun open(): Boolean {
+        if (ctx.tuc.head.expand()) return true
+        runCatching { ctx.startActivity(ChatActivity.intent(ctx)) }
+        return false
     }
 
     // ---- on the phone ------------------------------------------------------------------------------
@@ -217,5 +230,10 @@ class ChatLog(private val ctx: Context) {
         }
     }
 
-    companion object { private const val MAX = 300 }
+    companion object {
+        private const val MAX = 300
+        /** How long the chat screen, and the panel, take to be gone from the screen. */
+        private const val SCREEN_MS = 650L
+        private const val PANEL_MS = 200L
+    }
 }

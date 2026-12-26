@@ -101,6 +101,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var batteryButton: HudButton
     private val ticker = object : Runnable { override fun run() { refreshStates(); window.decorView.postDelayed(this, 700) } }
     private lateinit var shizukuButton: HudButton
+    private lateinit var headState: TextView
+    private lateinit var headButton: HudButton
     private lateinit var powerState: TextView
     private lateinit var powerResult: TextView
     private lateinit var rootButton: HudButton
@@ -197,6 +199,16 @@ class MainActivity : AppCompatActivity() {
         batteryButton.text = if (free) "Battery saver will not stop TUC" else "Don't let battery saver stop TUC ▸"
         batteryButton.glyph = if (free) Glyph.CHECK else Glyph.BATTERY
         batteryButton.setTextColor(if (free) Hud.TEXT_DIM else Hud.AMBER)
+        val head = tuc.head
+        headState.text = when {
+            !head.on -> "○ OFF"
+            head.lacks -> "⚠ ON, but Android does not let it float yet: allow \"Display over other apps\" for TUC6.0."
+            else -> "✓ ON: go to any app and tap it."
+        }
+        headState.setTextColor(if (!head.on) Hud.TEXT_DIM else if (head.lacks) Hud.AMBER else Hud.CYAN)
+        headButton.text = if (!head.on) "Turn the bubble on" else if (head.lacks) "Allow the bubble ▸" else "Turn the bubble off"
+        headButton.glyph = if (!head.on || head.lacks) Glyph.BUBBLE else Glyph.STOP
+        headButton.setTextColor(if (head.on) Hud.AMBER else Hud.CYAN)
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val ear = tuc.jarvis.ear
         val wake = s.wakeOn && mic
@@ -347,6 +359,21 @@ class MainActivity : AppCompatActivity() {
             c.addView(hudButton("Allow microphone and camera", Glyph.MIC, solid = false) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA), 1)
             })
+        })
+
+        // The chat head.
+        col.addView(card("CHAT HEAD: THE BUBBLE OVER YOUR APPS", Glyph.BUBBLE) { c ->
+            c.addView(note("A small bubble over any app, only while you want it. Tap it: this same chat opens over the app, and Jarvis sees that app when you ask about it. Hold it: speak. Drag it anywhere; drag it onto the red cross to turn it off. It hides on the lock screen and while Jarvis works for you."))
+            headState = note("").also { c.addView(it) }
+            headButton = hudButton("Turn the bubble on", Glyph.BUBBLE) {
+                val head = tuc.head
+                toast(head.turn(!head.on || head.lacks))
+                if (head.on && head.lacks) runCatching { startActivity(head.permission()) }
+                refreshStates()
+            }.also { c.addView(it) }
+            if (android.os.Build.VERSION.SDK_INT >= 33) c.addView(hudButton("Add its switch to Quick Settings ▸", Glyph.POWER, solid = false) { com.tuc6.app.head.HeadTile.offer(this) })
+            else c.addView(note("Its switch is also in Quick Settings: swipe down, tap the pencil and add \"TUC bubble\"."))
+            c.addView(note("Or just say: \"bubble on\", \"alisin ang bubble\"."))
         })
 
         // Step 3: use it.

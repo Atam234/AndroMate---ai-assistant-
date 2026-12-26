@@ -104,6 +104,9 @@ object ShellCommands {
     /** Lets an app change system settings (brightness, rotation) without the shell. */
     fun allowWriteSettings(packageName: String) = "appops set ${pkg(packageName)} WRITE_SETTINGS allow"
 
+    /** Lets an app float over others (the chat head while TUC is off in Accessibility). */
+    fun allowOverlay(packageName: String) = "appops set ${pkg(packageName)} SYSTEM_ALERT_WINDOW allow"
+
     /** Takes an app off battery optimisation, so the system does not stop it. */
     fun keepAwake(packageName: String) = "cmd deviceidle whitelist +${pkg(packageName)}"
 

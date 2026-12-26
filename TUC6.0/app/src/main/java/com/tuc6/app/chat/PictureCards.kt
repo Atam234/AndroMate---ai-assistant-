@@ -76,6 +76,7 @@ object PictureCards {
     fun whole(ctx: Context, p: Pic) {
         val d = ctx.resources.displayMetrics.density
         val dialog = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        if (ctx.floating) { ctx.tuc.head.windowType?.let { dialog.window?.setType(it) }; whole = java.lang.ref.WeakReference(dialog) }
         val zoom = ZoomView(ctx)
         val root = FrameLayout(ctx).apply { setBackgroundColor(Color.rgb(3, 9, 18)); addView(zoom, FrameLayout.LayoutParams(-1, -1)) }
         val foot = LinearLayout(ctx).apply {
@@ -90,11 +91,20 @@ object PictureCards {
         }
         root.addView(foot, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { val m = (12 * d).toInt(); setMargins(m, m, m, m) })
         dialog.setContentView(root)
-        dialog.show()
+        runCatching { dialog.show() }.onFailure { return open(ctx, p.page.ifBlank { p.url }) }
         load(ctx, p, 2 * WIDE) { b -> if (b != null) zoom.show(b) }
     }
 
+    /** The picture that is shown whole over the panel; it goes with it. */
+    private var whole: java.lang.ref.WeakReference<Dialog>? = null
+    val showing: Boolean get() = whole?.get()?.isShowing == true
+    fun dismiss() { whole?.get()?.let { runCatching { it.dismiss() } }; whole = null }
+
+    /** Shown in the chat head's panel, not on a screen of the app. */
+    private val Context.floating: Boolean get() = generateSequence(this) { (it as? android.content.ContextWrapper)?.baseContext }.none { it is android.app.Activity }
+
     fun open(ctx: Context, url: String) {
+        if (ctx.floating) { dismiss(); ctx.tuc.chat.close() } // the page comes up behind the panel
         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { Toast.makeText(ctx, "No browser on this phone.", Toast.LENGTH_SHORT).show() }
     }

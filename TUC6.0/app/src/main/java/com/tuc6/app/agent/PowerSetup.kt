@@ -41,6 +41,7 @@ object PowerSetup {
         if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
         steps += Step("Microphone, camera, contacts, calls", perms.all { p -> runCatching { Privileged.run(ShellCommands.grant(pkg, p)).first == 0 }.getOrDefault(false) })
         step("Change system settings (brightness, rotation)", ShellCommands.allowWriteSettings(pkg))
+        step("Float over other apps (the chat bubble, when you turn it on)", ShellCommands.allowOverlay(pkg))
         step("Battery saver will not stop TUC", ShellCommands.keepAwake(pkg))
         step("Read notifications", ShellCommands.allowNotificationListener(ComponentName(ctx, TucNotifications::class.java).flattenToString()))
         steps += Step("Turn on TUC in Accessibility", AccessGuard.ensureOn(ctx))

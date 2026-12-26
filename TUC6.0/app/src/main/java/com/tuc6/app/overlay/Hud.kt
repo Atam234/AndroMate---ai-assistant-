@@ -47,7 +47,7 @@ object Hud {
     }
 
     /** Glass panel with a glowing chamfered border and faint scan lines, for any View background. */
-    class PanelDrawable(private val ctx: Context, private val accent: Int = CYAN, private val deep: Boolean = false) : Drawable() {
+    class PanelDrawable(private val ctx: Context, private val accent: Int = CYAN, private val deep: Boolean = false, private val opaque: Boolean = false) : Drawable() {
         private val cut = dp(ctx, 12f)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -61,7 +61,8 @@ object Hud {
             val b = RectF(bounds).apply { inset(dp(ctx, 2f), dp(ctx, 2f)) }
             val path = chamfer(b, cut)
             fill.shader = LinearGradient(0f, b.top, 0f, b.bottom, if (deep) GLASS_DEEP else GLASS, GLASS_DEEP, Shader.TileMode.CLAMP)
-            canvas.drawPath(path, fill)
+            if (opaque) { fill.shader = null; fill.color = Color.rgb(3, 9, 18); canvas.drawPath(path, fill) } // much text on it: nothing shines through
+            else canvas.drawPath(path, fill)
             canvas.save(); canvas.clipPath(path)
             var y = b.top; val step = dp(ctx, 4f)
             while (y < b.bottom) { canvas.drawRect(b.left, y, b.right, y + 1f, scan); y += step }

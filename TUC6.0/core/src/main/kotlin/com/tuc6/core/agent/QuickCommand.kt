@@ -45,7 +45,7 @@ sealed class QuickCommand {
     data class Power(val restart: Boolean) : QuickCommand()
     /** Reads the notifications aloud, or clears them ([clear]). */
     data class Notifications(val clear: Boolean) : QuickCommand()
-    /** One of TUC's own parts: its Live talk, its camera, its settings, its chat. Only Live can be turned off. */
+    /** One of TUC's own parts: its Live talk, its camera, its settings, its chat, its bubble. Only Live and the bubble can be turned off. */
     data class Mine(val part: Own, val on: Boolean = true) : QuickCommand()
     /** Moves the page; UP shows what is higher up. */
     data class Scroll(val motion: Motion) : QuickCommand()

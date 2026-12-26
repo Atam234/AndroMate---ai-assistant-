@@ -102,6 +102,15 @@ class Settings(context: Context) {
     /** [markHold] in milliseconds. Even "until I tap it" ends: an arrow forgotten for ten minutes goes. */
     val markMs: Long get() = if (markHold == 0) MARK_LIMIT_MS else markHold * 1000L
 
+    /** The chat head, a small bubble over other apps: only when you turn it on. */
+    var headOn: Boolean
+        get() = p.getBoolean("head.on", false)
+        set(v) = p.edit().putBoolean("head.on", v).apply()
+    /** Where you left it. */
+    var headSpot: com.tuc6.core.snap.HeadSpot
+        get() = com.tuc6.core.snap.HeadSpot().let { d -> com.tuc6.core.snap.HeadSpot(p.getBoolean("head.right", d.right), p.getFloat("head.down", d.down)) }
+        set(v) = p.edit().putBoolean("head.right", v.right).putFloat("head.down", v.down).apply()
+
     /** Read typed answers aloud too (voice questions are always answered aloud). */
     var speak: Boolean
         get() = p.getBoolean("speak", false)

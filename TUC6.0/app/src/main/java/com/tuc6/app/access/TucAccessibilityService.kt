@@ -167,12 +167,14 @@ class TucAccessibilityService : AccessibilityService() {
         tuc.settings.watch(prefWatcher)
         tuc.jarvis.applyWake() // the app's own ear lets go of the microphone; this one takes over
         applyWakeSettings()
+        tuc.head.refresh()
     }
 
     override fun onDestroy() {
         // Turning the service off and on can destroy the old copy after the new one connected:
         // only forget it if it is still this one, or the app and the wake word lose TUC.
         if (instance === this) instance = null
+        tuc.head.refresh() // the chat head floats by another right now, or goes
         stopLive()
         if (::ear.isInitialized) ear.release()
         if (instance == null) tuc.jarvis.applyWake() // Jarvis keeps hearing you without Accessibility
@@ -195,8 +197,8 @@ class TucAccessibilityService : AccessibilityService() {
 
     // ---- chat --------------------------------------------------------------------------------------
 
-    /** Typed (or said) in the chat screen: questions are answered in words unless pointing is asked for. */
-    fun fromApp(text: String, spoken: Boolean = false) = route(text, spoken, inApp = true)
+    /** Typed (or said) in the chat. On the chat screen questions are answered in words unless pointing is asked for; in the panel they may well be about the app behind it. */
+    fun fromApp(text: String, spoken: Boolean = false) = route(text, spoken, inApp = chat.inApp)
 
     /**
      * What to do with an order or a question. First what the phone understands by itself, at once: a
@@ -228,7 +230,7 @@ class TucAccessibilityService : AccessibilityService() {
         // "Tapos na", "hindi ko makita", "ano ang ilalagay ko rito?" on the way: for whoever leads them. Orders are still orders.
         guide?.let { g ->
             val order = Teach.word(said) == null && (QuickCommand.parse(said, motionNow) != null || LookUp.of(said) != null || Router.wants(said) == Router.Mode.DO || Teach.of(said)?.let { !it.here || it.goal.isNotBlank() } == true)
-            if (g.took(said, question = !order)) { if (inApp) chat.close(); return }
+            if (g.took(said, question = !order)) { chat.close(); return }
         }
         if (com.tuc6.core.agent.TucBrain.wantsCloserLook(said)) lastQuestion?.let { ask(it, spoken, closer = true); return }
         val pending = pendingGoal
@@ -276,7 +278,7 @@ class TucAccessibilityService : AccessibilityService() {
                 is Mind.Wish.Talk -> tuc.jarvis.chat(said, spoken, addUser = false)
                 is Mind.Wish.Find -> findOut(said, wish.what, spoken)
                 is Mind.Wish.Learn -> learn(said, wish.what, spoken)
-                is Mind.Wish.Lead -> lead(tuc.jarvis.lastPlan?.takeIf { chat.isOpen || wish.goal.isBlank() } ?: Plan(wish.goal), spoken)
+                is Mind.Wish.Lead -> lead(tuc.jarvis.lastPlan?.takeIf { chat.inApp || wish.goal.isBlank() } ?: Plan(wish.goal), spoken)
                 is Mind.Wish.Ask -> { chat.add(ChatLog.Who.TUC, wish.question); if (aloud(spoken)) voice.say(wish.question) }
                 Mind.Wish.Stop -> halted(said, spoken, addUser = false)
             }
@@ -322,6 +324,7 @@ class TucAccessibilityService : AccessibilityService() {
     private fun aside(c: QuickCommand) = when (c) {
         is QuickCommand.Torch, is QuickCommand.Volume, is QuickCommand.Media, is QuickCommand.Brightness, is QuickCommand.Switch, QuickCommand.Battery,
         QuickCommand.Time, QuickCommand.Date, is QuickCommand.Notifications -> true
+        is QuickCommand.Mine -> c.part == com.tuc6.core.agent.Own.HEAD
         else -> false
     }
 
@@ -402,10 +405,10 @@ class TucAccessibilityService : AccessibilityService() {
     private fun onPhone(subject: String) = com.tuc6.app.agent.Apps.find(this, subject) != null ||
         Regex("\\b(wi-?fi|bluetooth|data|hotspot|airplane|display|sound|battery|storage|location|notification|settings?|dark mode|nfc|brightness|volume)\\b").containsMatchIn(subject.lowercase())
 
-    /** Waits for the chat screen to finish stepping aside, so TUC sees the app behind it. */
+    /** Waits for the chat to finish stepping aside, so TUC sees the app behind it. */
     private suspend fun afterLeaving() {
         val since = android.os.SystemClock.uptimeMillis() - chat.leftAt
-        if (since in 0 until LEAVE_MS) delay(LEAVE_MS - since)
+        if (since in 0 until chat.leavesIn) delay(chat.leavesIn - since)
     }
 
     /** Tapping an answer in the chat: step aside and point at its marks again. */
@@ -427,6 +430,7 @@ class TucAccessibilityService : AccessibilityService() {
         lastQuestion = question
         if (addUser) chat.add(ChatLog.Who.USER, question)
         val reply = chat.add(ChatLog.Who.TUC, "⟳ Looking at the screen…").also { workMsg = it }
+        val fromPanel = chat.isOpen && !chat.inApp
         chat.close()
         job = scope.launch {
             chat.state = ChatLog.State.THINKING
@@ -467,6 +471,7 @@ class TucAccessibilityService : AccessibilityService() {
                     val more = if (a.marks.size >= 3) "\n(Say \"one by one\" and I point at each in turn.)" else ""
                     reply.text = if (a.marks.isNotEmpty()) "$text${if (legend.isNotEmpty()) "\n\n$legend$more" else ""}\n\n↗ tap to point again" else text
                     if (a.marks.isNotEmpty()) { answers += a.marks to cap.k; chat.setReplay(reply, answers.lastIndex) }
+                    else if (fromPanel) tuc.head.expand() // asked in the panel, and nothing to point at: read there
                     status("TUC ▸ ${if (a.marks.isEmpty()) "ANSWER" else "${a.marks.size} TARGET"}", if (legend.isNotEmpty()) "$text\n$legend" else text)
                     if (spoken || tuc.settings.speak) voice.say(text)
                 }.onFailure { e ->
@@ -675,7 +680,7 @@ class TucAccessibilityService : AccessibilityService() {
     }
 
     /** [inApp]: asked from the chat screen (answered there unless pointing is asked for). */
-    fun askByVoice(inApp: Boolean = chat.isOpen) {
+    fun askByVoice(inApp: Boolean = chat.inApp) {
         status("TUC ▸ LISTENING", "Speak after the chime…")
         tuc.jarvis.hear(
             voice, ear,
@@ -741,11 +746,11 @@ class TucAccessibilityService : AccessibilityService() {
                     continue
                 }
                 val shot = cmd is QuickCommand.Global && cmd.action == QuickCommand.GlobalAction.SCREENSHOT
-                if (shot) { root.visibility = View.INVISIBLE; delay(250) } // not in the picture
+                if (shot) { root.visibility = View.INVISIBLE; tuc.head.away(true); delay(250) } // not in the picture
                 val out = withContext(Dispatchers.IO) {
                     runCatching { quickHands.run(cmd) }.getOrElse { com.tuc6.app.agent.QuickHands.Outcome.Done("I could not do it: ${it.message}") }
                 }
-                if (shot) { delay(700); root.visibility = View.VISIBLE }
+                if (shot) { delay(700); root.visibility = View.VISIBLE; tuc.head.away(false) }
                 when (out) {
                     is com.tuc6.app.agent.QuickHands.Outcome.Done -> { told += out.say; aloud += out.say }
                     is com.tuc6.app.agent.QuickHands.Outcome.Agent -> agent = listOf(agent, words.getOrNull(i) ?: said).filter { it.isNotBlank() }.joinToString(", then ")
@@ -976,7 +981,8 @@ class TucAccessibilityService : AccessibilityService() {
         chat.add(ChatLog.Who.USER, said)
         if (!t.here) { learn(said, LookUp(t.goal, how = t.goal), spoken); return }
         // "Gabayan mo ako" after an answer about how to do something is about that, on its website.
-        val before = if (t.goal.isBlank() && chat.isOpen) tuc.jarvis.lastPlan else null
+        // In the panel over an app, "ano ang gagawin ko dito" is about that app.
+        val before = if (t.goal.isBlank() && (chat.inApp || chat.isOpen && !HERE.containsMatchIn(said.lowercase()))) tuc.jarvis.lastPlan else null
         lead(before ?: Plan(t.goal), spoken, open = before != null)
     }
 
@@ -1124,8 +1130,8 @@ class TucAccessibilityService : AccessibilityService() {
     internal suspend fun capture(hide: Boolean, live: Boolean, tree: Pair<List<UiElement>, String>? = null, sharp: Boolean = false): Captured {
         chat.close() // never our own chat in the picture
         afterLeaving()
-        if (hide) { root.visibility = View.INVISIBLE; delay(120) }
-        val shot = try { ScreenEyes.screenshot(this) } finally { root.visibility = View.VISIBLE }
+        if (hide) { root.visibility = View.INVISIBLE; tuc.head.away(true); delay(120) }
+        val shot = try { ScreenEyes.screenshot(this) } finally { root.visibility = View.VISIBLE; if (hide) tuc.head.away(false) }
         return withContext(Dispatchers.Default) {
             val (nodes, pkg) = tree ?: ScreenEyes.elements(this@TucAccessibilityService)
             val (fw, fh) = ImageBudget.sizeFor(tuc.settings.brain.kind, shot.width, shot.height, live, sharp)
@@ -1228,6 +1234,7 @@ class TucAccessibilityService : AccessibilityService() {
 
     /** Arrows stay until their target is tapped, so there is a small button to send them away as well. */
     private fun arrowsVisible(visible: Boolean) {
+        clearHead(visible)
         val want = visible && agentCancel == null && guide == null
         val chip = clearChip
         if (want && chip == null) {
@@ -1238,7 +1245,10 @@ class TucAccessibilityService : AccessibilityService() {
         } else if (!want && chip != null) { clearChip = null; runCatching { wm.removeView(chip) } }
     }
 
-    private fun placeClear() { clearChip?.let { setClearPlace(); runCatching { wm.updateViewLayout(it, clearPlace) } } }
+    /** The chat head moves off whatever is pointed at. */
+    private fun clearHead(visible: Boolean = !marks.hidden) = tuc.head.keepClear(if (visible) marks.current.map { it.rect.scaledBy(1f / shownK) } else emptyList())
+
+    private fun placeClear() { clearHead(); clearChip?.let { setClearPlace(); runCatching { wm.updateViewLayout(it, clearPlace) } } }
 
     /** Above the caption, on the side (or at the end of the screen) where it covers no target. */
     private fun setClearPlace() {
@@ -1324,11 +1334,10 @@ class TucAccessibilityService : AccessibilityService() {
         /** What TUC says when only its name is called. */
         private val REPLIES = listOf("Yes?", "Yes, sir?", "Go ahead.")
 
+        private val HERE = Regex("\\b(?:dito|rito|ito|here|this|screen)\\b")
+
         /** How long after a scroll "pa" and "pataas naman" are about it. */
         private const val FRESH_MS = 90_000L
-        /** How long the chat screen takes to step aside for the app behind it. */
-        private const val LEAVE_MS = 650L
-
         /** How often the follower may look again while the screen moves, and how long a gone target is waited for. */
         private const val FOLLOW_MS = 250L
         private const val LOST_MS = 1800L
