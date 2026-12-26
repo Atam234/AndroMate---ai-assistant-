@@ -92,6 +92,15 @@ class MindTest {
         assertIs<Mind.Reply.Say>(Mind.read("Sandali lang ang buhay, kaya mahalin mo ito.", "ano ang payo mo"))
     }
 
+    @Test fun howMuchToLookUp() {
+        fun find(reply: String, said: String) = assertIs<Mind.Wish.Find>(Mind.parse(reply, said)).what
+        assertEquals(LookUp("best beaches Philippines", more = listOf("magandang beach", "top beach Philippines"), sites = 20), find("""{"kind":"look_up","query":"best beaches Philippines","more":["magandang beach","top beach Philippines"],"sites":20}""", "saan maganda mag-beach, tingnan mo sa 20 website"))
+        assertEquals(LookUp("dollar to peso", quick = true), find("""{"kind":"look_up","query":"dollar to peso","quick":true}""", "magkano ang dolyar"))
+        // "Mag-research ka" is never a quick look, and what they said about how many counts.
+        assertEquals(LookUp("solar panel price", sites = 12), find("""{"kind":"look_up","query":"solar panel price","quick":true,"sites":3}""", "mag-research ka ng solar panel gamit ang 12 website"))
+        for (w in listOf("\"quick\":true", "\"more\":[", "\"shots\":15")) assertTrue(w in Mind.system("Tagalog", emptyList()), w)
+    }
+
     @Test fun whatToLookUp() {
         for ((said, want) in listOf(
             "Mag research ka nga sa google ng mga balitang AI" to LookUp("AI", true), "ano ang balita ngayon" to LookUp("", true),

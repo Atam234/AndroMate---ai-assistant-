@@ -111,6 +111,20 @@ class Settings(context: Context) {
         get() = com.tuc6.core.snap.HeadSpot().let { d -> com.tuc6.core.snap.HeadSpot(p.getBoolean("head.right", d.right), p.getFloat("head.down", d.down)) }
         set(v) = p.edit().putBoolean("head.right", v.right).putFloat("head.down", v.down).apply()
 
+    /** Jarvis remembers what you tell him about yourself ([com.tuc6.app.memory.Memories]). */
+    var memoryOn: Boolean
+        get() = p.getBoolean("memory.on", true)
+        set(v) = p.edit().putBoolean("memory.on", v).apply()
+
+    /** He speaks louder than the phone's volume alone would have him. */
+    var loudVoice: Boolean
+        get() = p.getBoolean("voice.loud", false)
+        set(v) = p.edit().putBoolean("voice.loud", v).apply()
+    /** How fast he speaks, against the phone's own setting. */
+    var voicePace: Float
+        get() = p.getFloat("voice.pace", 1f)
+        set(v) = p.edit().putFloat("voice.pace", v.coerceIn(0.5f, 2f)).apply()
+
     /** Read typed answers aloud too (voice questions are always answered aloud). */
     var speak: Boolean
         get() = p.getBoolean("speak", false)

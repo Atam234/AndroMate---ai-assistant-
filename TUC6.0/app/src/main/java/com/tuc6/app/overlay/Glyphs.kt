@@ -17,7 +17,7 @@ import kotlin.math.sin
 /** TUC's own line icons, drawn in light like the rest of the HUD (no emoji, no icon font). */
 enum class Glyph {
     MIC, SEND, GEAR, PLUS, CAMERA, TARGET, LIST, TEACH, LIVE, STOP, CHECK, CROSS, WARN, BOLT, SPIN, POINT,
-    BACK, NEXT, PLAY, PAUSE, SOUND, MUTE, POWER, DOT, RING, BLOCK, KEY, BELL, BATTERY, PERSON, SHIELD, READ, LOAD, BUBBLE, WIDEN, SHRINK,
+    BACK, NEXT, PLAY, PAUSE, SOUND, MUTE, POWER, DOT, RING, BLOCK, KEY, BELL, BATTERY, PERSON, SHIELD, READ, LOAD, BUBBLE, WIDEN, SHRINK, MEMORY,
 }
 
 /**
@@ -139,6 +139,11 @@ object Glyphs {
             Glyph.WIDEN -> for (k in listOf(-1f, 1f)) { // to the whole screen
                 seg(st, 0.1f * k, 0.1f * k, 0.34f * k, 0.34f * k)
                 st.moveTo(0.34f * k, 0.08f * k); st.lineTo(0.34f * k, 0.34f * k); st.lineTo(0.08f * k, 0.34f * k)
+            }
+            Glyph.MEMORY -> { // a chip with its pins
+                st.addRoundRect(RectF(-0.27f, -0.27f, 0.27f, 0.27f), 0.06f, 0.06f, Path.Direction.CW)
+                for (k in listOf(-0.14f, 0.14f)) for (e in listOf(-1f, 1f)) { seg(st, k, 0.27f * e, k, 0.42f * e); seg(st, 0.27f * e, k, 0.42f * e, k) }
+                fl.addCircle(0f, 0f, 0.09f, Path.Direction.CW)
             }
             Glyph.SHRINK -> seg(st, -0.3f, 0.2f, 0.3f, 0.2f)
             Glyph.SHIELD -> {

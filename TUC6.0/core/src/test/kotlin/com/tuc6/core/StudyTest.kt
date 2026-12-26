@@ -58,6 +58,12 @@ class StudyTest {
         assertEquals("docs.github.com", d[0].source)
         val m = Engines.mojeek("""<ul class="results-standard"><li class="r1"><h2><a class="title" href="https://a.org/x">A page</a></h2><p class="s">About it.</p></li><li><p>nothing</p></li></ul>""")
         assertEquals(listOf(Hit("A page", "a.org", "About it.", link = "https://a.org/x")), m)
+        val y = Engines.yahoo("""<div class="dd algo algo-sr relsrch"><div class="compTitle options-toggle"><a href="https://r.search.yahoo.com/_ylt=A/RV=2/RE=1/RO=10/RU=https%3a%2f%2fwww.solar.ph%2fprice%3fa%3d1/RK=2/RS=x-"><h3 class="title">Solar price</h3></a></div><div class="compText aAbs"><p>From 100,000.</p></div></div>
+            <div class="relsrch"><div class="compTitle"><a href="https://www.bing.com/aclick?ld=1">An advert</a></div></div>""")
+        assertEquals(listOf(Hit("Solar price", "solar.ph", "From 100,000.", link = "https://www.solar.ph/price?a=1")), y)
+        val b = Engines.brave("""<div class="snippet" data-type="web"><a href="https://a.org/x"><div class="site-name-wrapper">a.org</div><div class="title search-snippet-title">A page</div></a><div class="generic-snippet"><div class="content">About it.</div></div></div><div data-type="videos"><a href="https://b.org"><div class="title">no</div></a></div>""")
+        assertEquals(listOf(Hit("A page", "a.org", "About it.", link = "https://a.org/x")), b)
+        for (bad in listOf("", "<html>blocked</html>")) assertTrue(Engines.yahoo(bad).isEmpty() && Engines.brave(bad).isEmpty())
         val p = Engines.bingPictures(shots)
         assertEquals(2, p.size)
         assertEquals(Pic("https://img.example.org/signup-form.jpg", "https://tse1.mm.bing.net/th?id=1", "https://example.org/github-guide", "GitHub sign up form", w = 1200, h = 800), p[0])
@@ -109,7 +115,7 @@ class StudyTest {
         assertEquals(1, f.pages.size)
         assertTrue(asked.none { "youtube" in it }, "a film is not read")
         assertEquals(listOf("https://docs.github.com/assets/signup.png", "https://img.example.org/signup-form.jpg"), f.pics.map { it.url }, "no stock pictures")
-        assertTrue(stages.single().startsWith("Reading ") && "docs.github.com" in stages.single())
+        assertTrue(stages[0].startsWith("Reading ") && "docs.github.com" in stages[0], "$stages")
         val told = Writer.user("turuan mo ako gumawa ng github account", how, f, f.pics)
         for (w in listOf("[1] Creating an account", "2. Click **Sign up**", "(picture 1 stands here)", "[2] GitHub guide", "2. GitHub sign up form (example.org)")) assertTrue(w in told, "$w in\n$told")
         val rules = Writer.system(how, "Tagalog", 2, listOf("Canva"))
@@ -131,7 +137,7 @@ class StudyTest {
         val junk = """<rss><channel><item><title>Create - Minecraft Mods - CurseForge</title><link>https://www.curseforge.com/minecraft/create</link></item>
             <item><title>Sign up for GitHub</title><link>https://github.com/signup</link></item></channel></rss>"""
         val f = Study({ u -> if ("bing.com/search" in u) junk else if ("bing.com/images" in u) shots.replace("https://www.shutterstock.com/a.jpg", "https://a.org/minecraft.jpg").replace("https://www.shutterstock.com/p", "https://a.org/p") else throw IOException() }).find(q)
-        assertEquals(listOf("https://github.com/signup"), f.hits.map { it.link })
+        assertEquals(listOf("https://github.com/signup", "https://example.org/github-guide"), f.hits.map { it.link }, "and the page a fitting picture stands on")
         assertEquals(listOf("https://img.example.org/signup-form.jpg"), f.pics.map { it.url })
     }
 
@@ -160,6 +166,8 @@ class StudyTest {
         assertEquals(listOf("Mayon Volcano 2018", "Second"), p.map { it.title })
         assertEquals("https://upload.wikimedia.org/a/900px-Mayon.jpg", p[0].url)
         assertTrue(Engines.commons("{\"batchcomplete\":\"\"}").isEmpty())
+        val o = Engines.openverse("""{"result_count":2,"results":[{"id":"1","title":"Mayon","foreign_landing_url":"https://www.flickr.com/photos/1/2","url":"https://live.staticflickr.com/2_b.jpg","thumbnail":"https://api.openverse.org/v1/images/1/thumb/","width":1024,"height":683},{"title":"no address"}]}""")
+        assertEquals(listOf(Pic("https://live.staticflickr.com/2_b.jpg", "https://api.openverse.org/v1/images/1/thumb/", "https://www.flickr.com/photos/1/2", "Mayon", w = 1024, h = 683)), o)
     }
 
     @Test fun whateverIsSlowOrAwayIsLeftBehind() {
@@ -171,7 +179,84 @@ class StudyTest {
         // The news is the news: no pages are opened for it.
         val asked = CopyOnWriteArrayList<String>()
         Study({ asked += it; "<rss></rss>" }).find(LookUp("AI", news = true))
-        assertTrue(asked.single().startsWith("https://news.google.com/rss/search?q=AI"))
+        assertTrue(asked.any { it.startsWith("https://news.google.com/rss/search?q=AI") } && asked.all { "news.google.com" in it || "duckduckgo.com" in it }, "$asked")
+    }
+
+    /** Thirty websites about solar panels, as the engines would give them, each with a page and a picture. */
+    private fun manySites(asked: MutableList<String>, slow: (String) -> Long = { 0 }) = Fetch { u ->
+        asked += u
+        Thread.sleep(slow(u))
+        fun hits(from: Int, n: Int) = (from until from + n).joinToString("") { """<div class="result"><a class="result__a" href="https://site$it.example$it.org/solar">Solar panel guide $it</a><a class="result__snippet">Prices $it</a></div>""" }
+        when {
+            "html.duckduckgo" in u -> if ("best+solar" in u) hits(20, 10) else if ("&s=10" in u) hits(10, 10) else hits(0, 10) + hits(0, 3).replace("/solar", "/other")
+            "bing.com/search" in u -> "<rss>" + (5..14).joinToString("") { "<item><title>Solar panel $it</title><link>https://site$it.example$it.org/solar/</link><description>x</description></item>" } + "</rss>"
+            "bing.com/images" in u -> (1..30).joinToString("") { """<a class="iusc" m="{&quot;murl&quot;:&quot;https://img.org/solar-$it.jpg&quot;,&quot;turl&quot;:&quot;https://t.org/$it&quot;,&quot;purl&quot;:&quot;https://site$it.org/p&quot;,&quot;t&quot;:&quot;Solar panel $it&quot;}"></a>""" }
+            "/solar" in u && "example" in u -> "<html><head><title>Solar panel guide of $u</title></head><body><main><h1>Solar</h1><p>${"A solar panel costs so much at this shop, says $u. ".repeat(60)}</p></main></body></html>"
+            else -> throw IOException("no")
+        }
+    }
+
+    @Test fun twentyWebsitesAndPicturesToChooseFifteenFrom() {
+        val asked = CopyOnWriteArrayList<String>()
+        val ahead = CopyOnWriteArrayList<Pic>()
+        val stages = CopyOnWriteArrayList<String>()
+        val l = LookUp("solar panel price")
+        val f = Study(manySites(asked)).find(l, onPics = { ahead += it }) { stages += it }
+        assertEquals(20, f.hits.size)
+        assertEquals(20, f.hits.map { Address.site(Address.host(it.link)) }.distinct().size, "twenty different ones")
+        assertTrue(f.pages.size >= 10, "${f.pages.size} read")
+        assertEquals(f.pages.map { it.url }, f.hits.take(f.pages.size).map { it.link }, "what was read comes first, by the same number")
+        assertEquals(24, f.pics.size); assertEquals(24, ahead.size)
+        assertEquals(asked.size, asked.distinct().size, "nothing is fetched twice")
+        assertTrue(stages.any { it.startsWith("Reading 20 websites: ") }, "$stages")
+        val told = Writer.user("magkano ang solar panel", l, f, f.pics)
+        assertTrue("[20] Solar panel" in told && told.length in 15_000..36_000, "${told.length}")
+        val rules = Writer.system(l, "Tagalog", f.pics.size)
+        assertTrue("up to 15 in all: [[pic" in rules, rules)
+        // Asked for in Tagalog: Gemini's other words find what the first ones do not. Those that come too late are not waited for.
+        val more = Study(manySites(CopyOnWriteArrayList()), wordings = { listOf("best solar panel", "solar panel price") }).find(l)
+        assertTrue(more.hits.any { "example2" in it.link && "site2" in it.link && Address.host(it.link).removePrefix("site").substringBefore('.').toInt() >= 20 }, "${more.hits.map { it.link }}")
+        // Fewer when they said so; a small fact does not open twenty pages.
+        assertEquals(5, Study(manySites(CopyOnWriteArrayList())).find(l.copy(sites = 5)).hits.size)
+        asked.clear()
+        val small = Study(manySites(asked)).find(l.copy(quick = true))
+        assertTrue(small.hits.size == 8 && asked.count { "example" in it } <= 4, "$asked")
+        // Fifteen pictures of something: no page is opened for them.
+        asked.clear()
+        assertEquals(24, Study(manySites(asked)).find(LookUp("solar panel", pictures = true)).pics.size)
+        assertTrue(asked.none { "example" in it })
+    }
+
+    @Test fun whenTheEnginesAreShortTheWebsitesOfThePicturesAndThePapersFillUp() {
+        val papers = "<rss>" + (1..30).joinToString("") { "<item><title>Solar panels in town $it - Paper $it</title><link>https://news.google.com/rss/articles/$it</link><source url=\"x\">Paper $it</source></item>" } + "</rss>"
+        val all = manySites(CopyOnWriteArrayList())
+        val f = Study({ u -> if ("html.duckduckgo" in u) throw IOException("puzzle") else if ("news.google" in u) papers else all.get(u) }).find(LookUp("solar panel price"))
+        assertEquals(20, f.sources.map { it.by }.distinct().size, "${f.sources}")
+        assertTrue(f.hits.any { it.link.startsWith("https://site3.org/p") }, "${f.hits.map { it.link }}")
+        // Without the pictures either: ten from Bing, five and more from the papers.
+        val g = Study({ u -> if ("html.duckduckgo" in u || "images" in u) throw IOException("away") else if ("news.google" in u) papers else all.get(u) }).find(LookUp("solar panel price"))
+        assertEquals(20, g.hits.size); assertTrue(g.sources.count { it.by.startsWith("Paper ") } == 10, "${g.sources}")
+    }
+
+    @Test fun slowWebsitesDoNotHoldUpTheRest() {
+        val from = System.nanoTime()
+        val f = Study(manySites(CopyOnWriteArrayList(), slow = { u -> if ("example" in u && Regex("site\\d?[1-4]\\.").containsMatchIn(u)) 9_000 else 0 })).find(LookUp("solar panel price"), Study.Patience(search = 2_000, pages = 1_500, grace = 200))
+        assertTrue(f.hits.size == 20 && f.pages.size >= 8 && (System.nanoTime() - from) / 1e9 < 4, "${f.pages.size} pages in ${(System.nanoTime() - from) / 1e9} s")
+    }
+
+    @Test fun howManyWereAskedFor() {
+        for ((said, l) in listOf(
+            "maghanap ka ng 20 website tungkol sa solar panel" to LookUp("solar panel", sites = 20),
+            "hanapan mo ako ng 20 na website at 15 na picture tungkol sa Bulkang Mayon" to LookUp("Bulkang Mayon", sites = 20, shots = 15),
+            "mag-research ka tungkol sa black holes, kumuha ka ng dalawampung website at labinlimang larawan" to LookUp("black holes", sites = 20, shots = 15),
+            "research solar panels using 10 sources" to LookUp("solar panels", sites = 10),
+            "maghanap ka ng maraming website tungkol sa diabetes" to LookUp("diabetes"),
+            "maghanap ka ng 15 larawan ng Taal Volcano" to LookUp("Taal Volcano", pictures = true, shots = 15),
+            "show me 5 pictures of the Eiffel Tower" to LookUp("Eiffel Tower", pictures = true, shots = 5),
+            "kumuha ka ng maraming litrato ng tarsier" to LookUp("tarsier", pictures = true),
+        )) assertEquals(l, LookUp.of(said), said)
+        for (no in listOf("buksan mo ang 3 website", "ituro mo ang 3 picture", "ipakita mo ang 5 picture ko", "open two sites")) assertNull(LookUp.of(no), no)
+        assertEquals(listOf(20, 15, 20, 5, 8, 3), listOf(LookUp("x").mostSites, LookUp("x").mostShots, LookUp("x", sites = 80).mostSites, LookUp("x", sites = 5).mostSites, LookUp("x", quick = true).mostSites, LookUp("x", quick = true).mostShots))
     }
 
     @Test fun anAnswerWithPicturesInIt() {

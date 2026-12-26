@@ -18,6 +18,9 @@ class TucApp : Application() {
     val chat by lazy { com.tuc6.app.chat.ChatLog(this) }
     val jarvis by lazy { com.tuc6.app.chat.Jarvis(this) }
 
+    /** What he remembers about you. */
+    val memories by lazy { com.tuc6.app.memory.Memories(this) }
+
     /** The chat head: the same conversation in a small bubble over other apps, when it is turned on. */
     val head by lazy { com.tuc6.app.head.Head(this) }
 
@@ -96,7 +99,7 @@ class TucApp : Application() {
 
     /** A brain built from the current settings (cheap: connections are shared). */
     fun brain(): TucBrain =
-        TucBrain(client(), settings.grounder?.let { LlmClient(it, http) }, language = answerLanguage, talker = client(chat = true))
+        TucBrain(client(), settings.grounder?.let { LlmClient(it, http) }, language = answerLanguage, talker = client(chat = true), memory = memories.told)
 }
 
 val android.content.Context.tuc: TucApp get() = applicationContext as TucApp

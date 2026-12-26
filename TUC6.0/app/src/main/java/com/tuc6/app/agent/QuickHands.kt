@@ -265,7 +265,8 @@ class QuickHands(private val ctx: Context, private val service: () -> Accessibil
             arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
             null, null, null,
         )?.use { cur -> while (cur.moveToNext()) entries += ContactMatch.Entry(cur.getString(0).orEmpty(), cur.getString(1).orEmpty()) }
-        return ContactMatch.best(who, entries)
+        // "Tawagan ang kapatid ko": you told Jarvis who that is. Otherwise as the contacts have it.
+        return ctx.tuc.memories.who(who)?.let { ContactMatch.best(it, entries) } ?: ContactMatch.best(who, entries)
     }
 
     private class NeedContacts : RuntimeException("First allow TUC to use contacts: ⚙ Settings ▸ \"Allow contacts and calls\" (or \"Give TUC full control\" with Shizuku).")

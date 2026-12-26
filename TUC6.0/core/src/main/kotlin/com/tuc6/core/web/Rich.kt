@@ -3,9 +3,12 @@ package com.tuc6.core.web
 import com.tuc6.core.llm.JsonTools
 import kotlinx.serialization.Serializable
 
-/** Where something in an answer was read. */
+/** Where something in an answer was read. [name]: the paper, when the address is not its own (Google News). */
 @Serializable
-data class Source(val title: String, val url: String) { val host: String get() = Address.host(url) }
+data class Source(val title: String, val url: String, val name: String = "") {
+    val host: String get() = Address.host(url)
+    val by: String get() = name.ifBlank { host }
+}
 
 /** Something to be done on a website or in an app, and how, as an answer in the chat explained it: enough to be led through it on the screen. */
 @Serializable

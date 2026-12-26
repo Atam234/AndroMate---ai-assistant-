@@ -37,7 +37,7 @@ class Voice(private val context: Context) {
 
     /** [engine] null: the phone's own choice. If that one cannot speak Filipino, Google's is used when it is there. */
     private fun start(engine: String?) {
-        ttsReady = false
+        ttsReady = false; rate = 1f
         tts = TextToSpeech(context, { status -> main.post { started(status == TextToSpeech.SUCCESS, engine) } }, engine)
     }
 
@@ -220,11 +220,18 @@ class Voice(private val context: Context) {
         pieces.forEachIndexed { i, p -> speak(p, add || i > 0, filipino, again = false, onDone.takeIf { i == pieces.lastIndex }) }
     }
 
-    /** How fast to speak, against the phone's own setting (1 = as set there). */
-    fun pace(factor: Float) {
+    private var factor = 1f
+    /** The rate the engine was given; 1 is the phone's own. */
+    private var rate = 1f
+    /** How fast to speak, against how he always speaks (1). */
+    fun pace(factor: Float) { this.factor = factor; pace() }
+    private fun pace() {
+        val want = factor * context.tuc.settings.voicePace
+        if (want == rate) return
         val own = runCatching { android.provider.Settings.Secure.getInt(context.contentResolver, android.provider.Settings.Secure.TTS_DEFAULT_RATE, 100) }.getOrDefault(100)
-        runCatching { tts?.setSpeechRate(own / 100f * factor) }
+        if (runCatching { tts?.setSpeechRate(own / 100f * want) }.isSuccess) rate = want
     }
+    private val loudness = Loudness(context)
 
     /** [again]: an online voice could not say it, so this is the second and last try. */
     private fun speak(text: String, add: Boolean, filipino: Boolean?, again: Boolean, onDone: (() -> Unit)?) {
@@ -232,6 +239,7 @@ class Voice(private val context: Context) {
         val s = Spoken.readable(text)
         if (!ttsReady || t == null || s.isBlank()) { onDone?.let { main.post(it) }; return }
         tune(t, s, add, filipino)
+        pace()
         val online = !again && t.voice?.isNetworkConnectionRequired == true
         val id = "tuc${counter++}"
         if (onDone != null) synchronized(pending) { pending[id] = onDone }
@@ -248,7 +256,7 @@ class Voice(private val context: Context) {
             }
             override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
         })
-        if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) finish(id)
+        if (t.speak(s, if (add) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, loudness.up(), id) != TextToSpeech.SUCCESS) finish(id)
         if (onDone != null) expect(id, 1500L + s.length * 90L)
     }
 
@@ -258,6 +266,7 @@ class Voice(private val context: Context) {
     }
 
     private fun finish(id: String?) {
+        loudness.down { speaking }
         val cb = synchronized(pending) { pending.remove(id ?: return) } ?: return
         main.post(cb)
     }
@@ -270,7 +279,7 @@ class Voice(private val context: Context) {
 
     fun stop() { tts?.stop(); session?.fail(NOTHING); smart.cancel() }
 
-    fun release() { session?.drop(); smart.drop(); recognizer?.destroy(); tts?.shutdown(); recognizer = null; tts = null }
+    fun release() { session?.drop(); smart.drop(); recognizer?.destroy(); tts?.shutdown(); loudness.release(); recognizer = null; tts = null }
 
     private companion object {
         const val ENGLISH = "en-US"

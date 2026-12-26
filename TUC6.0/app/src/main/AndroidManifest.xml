@@ -69,6 +69,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".memory.MemoryActivity"
+            android:exported="false"
+            android:label="TUC6.0 Memory"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+
+        <activity
             android:name=".camera.CameraActivity"
             android:exported="false"
             android:screenOrientation="portrait"

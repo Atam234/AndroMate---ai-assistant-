@@ -222,6 +222,7 @@ class TucAccessibilityService : AccessibilityService() {
             // "Jarvis, lakasan ang volume" in the middle of it: done, and the reading goes on. Anything bigger ends it.
             if (QuickCommand.parse(said, motionNow).let { it == null || !aside(it) }) reader.stop()
         }
+        com.tuc6.core.memory.MemoryIntent.parse(said)?.let { chat.add(ChatLog.Who.USER, said); tuc.jarvis.memo(it, aloud(spoken)); showAnswer(); return }
         if (ArrowIntent.clears(said) && marks.current.isNotEmpty()) { chat.add(ChatLog.Who.USER, said); marks.clear(); chat.add(ChatLog.Who.TUC, "Arrows cleared."); return }
         ReadIntent.parse(said)?.let { if (it.what == ReadIntent.What.ANSWER) tuc.jarvis.readAnswer(said) else readScreen(said, it.whole); return }
         if (player.running) TourIntent.command(said)?.let { chat.add(ChatLog.Who.USER, said); player.command(it); return }
@@ -272,6 +273,7 @@ class TucAccessibilityService : AccessibilityService() {
                 is Mind.Wish.Do -> { pendingGoal = null; quick(wish.orders, said, spoken, addUser = false, words = wish.words) }
                 is Mind.Wish.Work -> runAgent(wish.goal, spoken, addUser = false)
                 is Mind.Wish.Which -> tuc.jarvis.which(wish, spoken)
+                is Mind.Wish.Memo -> tuc.jarvis.memo(wish.what, aloud(spoken))
                 is Mind.Wish.Show -> ask("show me ${wish.thing}", spoken, addUser = false)
                 is Mind.Wish.See -> ask(said, spoken, addUser = false)
                 is Mind.Wish.Read -> readScreen(said, wish.whole, addUser = false)

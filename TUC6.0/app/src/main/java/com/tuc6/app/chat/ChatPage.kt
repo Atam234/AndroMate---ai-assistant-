@@ -20,6 +20,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.tuc6.app.R
 import com.tuc6.app.access.TucAccessibilityService
+import com.tuc6.app.memory.MemoryActivity
 import com.tuc6.app.overlay.ButtonDrawable
 import com.tuc6.app.overlay.Glyph
 import com.tuc6.app.overlay.Hud
@@ -102,6 +103,7 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
         box.layoutParams = lp
         box.addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; tag = "body" })
         box.addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; tag = "more" })
+        box.addView(Hud.label(HudTextView(ctx), sizeSp = 12.5f, color = Hud.TEXT_DIM).apply { tag = "kept"; visibility = View.GONE })
         // Buttons that do not fit beside each other are a swipe away.
         box.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; tag = "extra" }) })
         bind(box, m)
@@ -124,30 +126,57 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
                 }
                 is Rich.Part.Pictures -> if (old?.tag != p) {
                     if (old != null) body.removeViewAt(i)
-                    body.addView(PictureCards.row(ctx, p.which.map { m.extras.pics[it] }).apply { tag = p }, i)
+                    body.addView(PictureCards.row(ctx, p.which.map { m.extras.pics[it] }, small).apply { tag = p }, i)
                 }
             }
         }
         while (body.childCount > all.size) body.removeViewAt(all.size)
     }
 
+    /** Answers whose list of websites is open. */
+    private val unfolded = HashSet<Long>()
+
+    /** "20 websites": a tap unfolds them all, each to be opened. */
+    private fun websites(more: LinearLayout, m: ChatLog.Msg, row: LinearLayout) {
+        val all = m.extras.sources.withIndex().filter { it.value.host.isNotBlank() }
+        if (all.size < 4) return
+        val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; tag = "websites"; visibility = if (m.id in unfolded) View.VISIBLE else View.GONE }
+        fun fold(open: Boolean) {
+            if (open && list.childCount == 0) for ((i, s) in all) list.addView(Hud.label(HudTextView(ctx), sizeSp = 13f).apply {
+                text = SpannableStringBuilder("${i + 1}  ${s.by}\n${s.title.ifBlank { s.host }}").apply {
+                    setSpan(ForegroundColorSpan(Hud.CYAN), 0, indexOf("\n"), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE); setSpan(RelativeSizeSpan(0.86f), 0, indexOf("\n"), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(7), 0, dp(7)); minHeight = dp(44)
+                contentDescription = "Open source ${i + 1}: ${s.by}, ${s.title}"
+                setOnClickListener { PictureCards.open(ctx, s.url) }
+            })
+            list.visibility = if (open) View.VISIBLE else View.GONE
+        }
+        fold(m.id in unfolded)
+        row.addView(chip("${all.size} websites", Glyph.LIST) { val open = m.id !in unfolded; if (open) unfolded += m.id else unfolded -= m.id; fold(open); if (open) view.post { view.smoothScrollBy(0, dp(280)) } }.apply {
+            contentDescription = "All ${all.size} websites this is from"; setPadding(dp(9), dp(5), dp(9), dp(5))
+        }, 0)
+        more.addView(list)
+    }
+
     /** Under an answer from the web: where it comes from, and, when it was about how to do something, being led through it. */
     private fun fillMore(more: LinearLayout, m: ChatLog.Msg) {
         val writing = log.state == ChatLog.State.THINKING && log.messages.lastOrNull() === m
-        val key = if (writing) null else m.extras
+        val key: Any = if (writing) m.extras.sources else m.extras
         if (more.childCount > 0 && more.getTag(R.id.tuc_extras) == key) return
         more.removeAllViews()
         more.setTag(R.id.tuc_extras, key)
-        if (writing || m.extras.empty) return
+        if (m.extras.empty) return
         val cited = Rich.cited(m.text)
         val from = m.extras.sources.withIndex().filter { it.index + 1 in cited }.ifEmpty { m.extras.sources.withIndex().take(3) }.filter { it.value.host.isNotBlank() }
-        if (from.isNotEmpty()) more.addView(HorizontalScrollView(ctx).apply {
-            isHorizontalScrollBarEnabled = false
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, dp(2)) }
-            for ((i, s) in from) row.addView(chip("${i + 1} ${s.host}", null, Hud.TEXT_DIM) { PictureCards.open(context, s.url) }.apply { contentDescription = "Source ${i + 1}: ${s.title}"; setPadding(dp(9), dp(5), dp(9), dp(5)) })
-            addView(row)
-        })
-        m.extras.plan?.let { p ->
+        if (from.isNotEmpty()) {
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, dp(2)) }
+            if (!writing) for ((i, s) in from) row.addView(chip("${i + 1} ${s.by}", null, Hud.TEXT_DIM) { PictureCards.open(ctx, s.url) }.apply { contentDescription = "Source ${i + 1}: ${s.title}"; setPadding(dp(9), dp(5), dp(9), dp(5)) })
+            more.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            websites(more, m, row)
+        }
+        if (!writing) m.extras.plan?.let { p ->
             more.addView(HudKit.button(ctx, if (p.place.isBlank()) "Guide me on the screen" else if (p.app.isNotBlank()) "Guide me in ${p.app}" else "Guide me on ${p.place}", Glyph.TARGET, sizeSp = 12.5f) { ctx.tuc.jarvis.guide(p) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
         }
@@ -158,7 +187,7 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
         fill(box.findViewWithTag("body"), m)
         fillMore(box.findViewWithTag("more"), m)
         // Pictures need the room; a line of words does not.
-        val wide = if (m.extras.pics.isNotEmpty() || m.extras.plan != null) -1 else -2
+        val wide = if (!m.extras.empty) -1 else -2
         (box.layoutParams as? LinearLayout.LayoutParams)?.let { if (it.width != wide && m.who == ChatLog.Who.TUC) { it.width = wide; it.marginEnd = dp(if (wide == -1) 10 else 28); box.layoutParams = it } }
         val extra = box.findViewWithTag<LinearLayout>("extra")
         extra.removeAllViews()
@@ -177,10 +206,24 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
             val on = ctx.tuc.jarvis.reads(m)
             extra.addView(chip(if (on) "Stop reading" else "Read aloud", if (on) Glyph.STOP else Glyph.SOUND, if (on) Hud.AMBER else Hud.CYAN) { ctx.tuc.jarvis.readAloud(m) })
         }
+        if (m.memory == "") extra.addView(chip("Open my memory", Glyph.MEMORY) { ctx.startActivity(MemoryActivity.intent(ctx)) })
+        remembered(box.findViewWithTag("kept"), m.memory.orEmpty())
         if (m.link.isNotBlank()) extra.addView(chip("Open in Google", Glyph.TARGET) { PictureCards.open(ctx, m.link) })
         m.replay?.let { i ->
             extra.addView(chip("Point again on screen", Glyph.POINT) { TucAccessibilityService.instance?.replay(i) })
         }
+    }
+
+    /** What he took from it for his memory, in small letters under the answer; a tap opens the memory, where it can be taken out. */
+    private fun remembered(line: TextView, fact: String) {
+        line.visibility = if (fact.isBlank()) View.GONE else View.VISIBLE
+        if (fact.isBlank()) return
+        val size = dp(15)
+        line.text = "Remembered: $fact"
+        line.setCompoundDrawables(com.tuc6.app.overlay.GlyphDrawable(Glyph.MEMORY, size) { Hud.CYAN }.apply { setBounds(0, 0, size, size) }, null, null, null)
+        line.compoundDrawablePadding = dp(8); line.minHeight = dp(40); line.gravity = Gravity.CENTER_VERTICAL
+        line.contentDescription = "Remembered: $fact. Opens the memory."
+        line.setOnClickListener { ctx.startActivity(MemoryActivity.intent(ctx)) }
     }
 
     /** Held: the words go to the clipboard. */

@@ -6,8 +6,18 @@ import com.tuc6.core.snap.TextMatch
  * Something to be found out on the internet. An empty [query] with [news]: today's headlines.
  * [how]: what they want to get done, when it is about how to do it; [site]: on which website, if known.
  * [pictures]: they want to see it. [pages]: where Gemini believes the owner explains it; looked at, not trusted.
+ * [quick]: one small fact is wanted, soon, and not a study of it. [more]: the same question in other words, to
+ * find websites the first ones do not. [sites] and [shots]: how many websites and pictures they asked for, 0 when
+ * they did not say.
  */
-data class LookUp(val query: String, val news: Boolean = false, val how: String = "", val site: String = "", val pictures: Boolean = false, val pages: List<String> = emptyList()) {
+data class LookUp(
+    val query: String, val news: Boolean = false, val how: String = "", val site: String = "", val pictures: Boolean = false, val pages: List<String> = emptyList(),
+    val quick: Boolean = false, val more: List<String> = emptyList(), val sites: Int = 0, val shots: Int = 0,
+) {
+    /** How many websites an answer names at most, and how many pictures it shows. */
+    val mostSites: Int get() = if (sites > 0) minOf(sites, SITES) else if (quick) 8 else SITES
+    val mostShots: Int get() = if (shots > 0) minOf(shots, SHOTS) else if (quick) 3 else SHOTS
+
     /** The words that matter in it. */
     val words: Set<String> get() = "$query $how".lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filterTo(mutableSetOf()) { it.length > 2 && it !in SMALL }
 
@@ -37,12 +47,26 @@ data class LookUp(val query: String, val news: Boolean = false, val how: String 
     }
 
     companion object {
+        const val SITES = 20
+        const val SHOTS = 15
+        private val COUNTS = mapOf(
+            "isa" to 1, "isang" to 1, "one" to 1, "dalawa" to 2, "dalawang" to 2, "two" to 2, "tatlo" to 3, "tatlong" to 3, "three" to 3, "apat" to 4, "four" to 4, "lima" to 5, "limang" to 5, "five" to 5,
+            "anim" to 6, "six" to 6, "pito" to 7, "pitong" to 7, "seven" to 7, "walo" to 8, "walong" to 8, "eight" to 8, "siyam" to 9, "nine" to 9, "sampu" to 10, "sampung" to 10, "ten" to 10,
+            "labindalawa" to 12, "labindalawang" to 12, "twelve" to 12, "labinlima" to 15, "labinlimang" to 15, "labing lima" to 15, "labing limang" to 15, "fifteen" to 15,
+            "dalawampu" to 20, "dalawampung" to 20, "bente" to 20, "beinte" to 20, "twenty" to 20, "tatlumpu" to 30, "tatlumpung" to 30, "thirty" to 30,
+        )
+        private const val MANY = "maraming|marami|madaming|madami|many|lots of|a lot of|several|iba't ibang|different"
+        private val COUNT = "((?:\\d{1,3}|${COUNTS.keys.sortedByDescending { it.length }.joinToString("|")}|$MANY)(?: na| ng| mga| pong| different| iba't ibang| ibang| more| pang?)*)"
+        private val SAID_SITES = Regex("\\b$COUNT (?:web ?sites?|sites?|web ?pages?|sources?|links?|pinagkunan|pinagmulan)\\b")
+        private val SAID_SHOTS = Regex("\\b$COUNT (?:pictures?|pics?|photos?|images?|larawan|litrato|imahe)\\b")
+        private fun number(m: MatchResult?): Int = m?.groupValues?.get(1)?.let { c -> Regex("^\\d+").find(c)?.value?.toInt() ?: COUNTS.entries.sortedByDescending { it.key.length }.firstOrNull { c == it.key || c.startsWith(it.key + " ") }?.value } ?: 0
+
         /** Words of every other instruction: a page that shares only these with the question is about something else. */
         private val COMMON = setOf("create", "make", "new", "account", "accounts", "website", "site", "page", "online", "app", "apps", "screenshot", "sign", "signup", "login", "log", "register", "registration", "free", "guide", "tutorial", "best", "get", "set", "setup", "open", "start", "add", "change", "find", "help", "easy", "official", "web", "internet", "picture", "pictures", "photo", "photos", "image", "images", "gumawa", "mag", "pag", "sa", "na", "ng", "gawin")
         private val SMALL = setOf("a", "an", "to", "of", "in", "on", "at", "is", "do", "i", "my", "ng", "sa", "na", "it", "ito", "iyan", "iyon", "yan", "yun", "who", "when", "why", "where", "which", "sino", "saan", "bakit", "kailan", "alin", "the", "and", "for", "with", "how", "what", "from", "your", "you", "can", "does", "did", "are", "was", "that", "this", "into", "using", "use", "phone", "android", "mobile", "ang", "mga", "paano", "ako", "ano", "para", "kung", "step", "steps")
         private const val SEEN = "(?:pictures?|pics?|photos?|images?|larawan|litrato|imahe)"
         private val LOOKS = listOf(
-            Regex("^(?:ipakita|pakita|pakipakita|ipakita mo|pakita mo|show|show me|hanap|hanapin|hanapan|maghanap|find|find me|search|search for|bigyan|give me|gusto ko ng|gusto kong makita ang|i want to see|let me see)\\b(?: mo| nga| naman| po| ako| sa akin| sakin| me| us| ng| ang| a| the| some| mga)*\\s+$SEEN (?:ng|ni|nina|of|sa|nila|para sa)(?: mga| the| a| an| isang)* (.+)$"),
+            Regex("^(?:ipakita|pakita|pakipakita|ipakita mo|pakita mo|show|show me|hanap|hanapin|hanapan|maghanap|magpakita|kumuha|ikuha|kuhanan|find|find me|get|get me|search|search for|bigyan|give me|gusto ko ng|gusto kong makita ang|i want to see|let me see)\\b(?: mo| ka| pa| nga| naman| po| ako| sa akin| sakin| me| us| ng| ang| a| the| some| mga)*\\s+$SEEN (?:ng|ni|nina|of|sa|nila|para sa)(?: mga| the| a| an| isang)* (.+)$"),
             Regex("^(?:ano|anong|ano po|ano ba)(?: ang| po| ba)*\\s+(?:itsura|hitsura|mukha)(?: po| ba)* (?:ng|ni|nina)(?: mga)? (.+)$"),
             Regex("^what (?:does|do|did) (?:the |a |an )?(.+?) look like$"),
             Regex("^$SEEN (?:ng|ni|of)(?: mga| the)? (.+)$"),
@@ -52,6 +76,7 @@ data class LookUp(val query: String, val news: Boolean = false, val how: String 
         private val RESEARCH = Regex("\\b(?:(?:mag|i|pag)?[- ]?(?:re|ri)?sear?ch(?:in|an)?|(?:mag|i)?[- ]?(?:re|ri)serts?|(?:mag)?saliksik(?:in)?|look ?up|find out)\\b")
         /** Of the words above only these mean "find out for me"; plain "search" is an order for the app in front. */
         private val FOR_ME = Regex("\\b(?:(?:mag|i|pag)?[- ]?(?:re|ri)sear?ch(?:in|an)?|(?:mag|i)?[- ]?(?:re|ri)serts?|(?:mag)?saliksik(?:in)?|look ?up|find out)\\b")
+        private val GET = Regex("\\b(?:mag|i)?(?:hanap|hanapin|hanapan|kumuha|kunin|kuha|kunan|ikuha|bigyan|ipakita|pakita|magpakita|maglagay|lagyan|gumamit|gamitin|gamit|using|basahin|magbasa|search|find|get|give|show|use|read|include|with|need|kailangan|gusto)\\b")
         private val NEWS = Regex("\\b(?:balita|balitang|balitaan|news|headline|headlines)\\b")
         private val WANTS_NEWS = Regex("\\b(?:ano|anong|anu|may|meron|mga|hanap|hanapin|hanapan|maghanap|bigyan|sabihin|sabihan|balitaan|latest|pinakabago|pinakabagong|bagong|ngayon|today|what|whats|tell|give|get|find|show|search|kumusta|kamusta)\\b")
         /** Orders for an app, a place on the screen or a message, not questions to the internet. */
@@ -66,17 +91,24 @@ data class LookUp(val query: String, val news: Boolean = false, val how: String 
         fun of(said: String): LookUp? {
             val t = said.lowercase().replace(Regex("[^\\p{L}\\p{N}\\s'&+.-]"), " ").replace(Regex("\\s+"), " ").trim()
             if (t.isEmpty() || t.split(' ').size > 30) return null
-            val see = t.trimEnd('.', '-').replace(Regex("^(?:(?:hey|please|paki|jarvis) )+|(?: (?:please|po|nga|naman|sa google|online|sa internet))+$"), "")
-            for (r in LOOKS) r.find(see)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() && !MINE.containsMatchIn(it) }?.let { return LookUp(asWritten(it, said), pictures = true) }
+            val sites = SAID_SITES.find(t)
+            val shots = SAID_SHOTS.find(t)
+            // "20 website", "15 pictures": how many, not what about.
+            fun LookUp.counted() = copy(sites = number(sites), shots = number(shots))
+            val see = SAID_SHOTS.replace(t, "pictures").trimEnd('.', '-').replace(Regex("^(?:(?:hey|please|paki|jarvis) )+|(?: (?:please|po|nga|naman|sa google|online|sa internet))+$"), "")
+            for (r in LOOKS) r.find(see)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() && !MINE.containsMatchIn(it) }?.let { return LookUp(asWritten(it, said), pictures = true).counted() }
             val news = NEWS.containsMatchIn(t)
-            val research = FOR_ME.containsMatchIn(t)
+            // "Hanapan mo ako ng 20 website tungkol sa…": only the internet has those.
+            val research = FOR_ME.containsMatchIn(t) || sites != null && GET.containsMatchIn(t)
             if (!research && !(news && WANTS_NEWS.containsMatchIn(t))) return null
-            if (OTHER.containsMatchIn(t)) return null
-            var q = (if (research) RESEARCH.replace(t, " ") else t).replace(NEWS, " ")
+            var q = SAID_SHOTS.replace(SAID_SITES.replace(t, " "), " ")
+            if (OTHER.containsMatchIn(q)) return null
+            q = (if (research) RESEARCH.replace(q, " ") else q).replace(NEWS, " ")
+            if (sites != null || shots != null) q = GET.replace(q, " ")
             q = FILLER.replace(q, " ").replace(Regex("(?<=\\s|^)(?:mag|i|pag)?-(?=\\s|$)"), " ").replace(Regex("\\b(?:mag|pag)\\b"), " ").replace(Regex("\\s+"), " ").trim(' ', '-', '.')
             repeat(2) { q = EDGE.replace(q, "").trim(' ', '-', '.') }
             if (q.isEmpty() && !news) return null
-            return LookUp(asWritten(q, said), news)
+            return LookUp(asWritten(q, said), news).counted()
         }
 
         /** As they wrote it: "AI", not "ai". */

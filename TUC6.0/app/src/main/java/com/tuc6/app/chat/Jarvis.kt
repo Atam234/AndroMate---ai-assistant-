@@ -34,11 +34,14 @@ import com.tuc6.core.agent.YesNo
 import com.tuc6.core.hear.Sound
 import com.tuc6.core.agent.Router
 import com.tuc6.core.agent.Sentences
+import com.tuc6.core.agent.Spoken
 import com.tuc6.core.agent.ShellCommands
 import com.tuc6.core.agent.Teach
 import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Hearing
 import com.tuc6.core.llm.LlmErrors
+import com.tuc6.core.memory.Memory
+import com.tuc6.core.memory.MemoryIntent
 import com.tuc6.core.model.Rect
 import com.tuc6.core.read.PageText
 import com.tuc6.core.read.ReadIntent
@@ -241,6 +244,7 @@ class Jarvis(private val app: TucApp) {
             if (h.then.isNotBlank()) withoutAccessibility(h.then, spoken)
             return
         }
+        MemoryIntent.parse(said)?.let { log.add(ChatLog.Who.USER, said); memo(it, spoken); return }
         ReadIntent.parse(said)?.let {
             if (it.what == ReadIntent.What.ANSWER) { readAnswer(said); return }
             log.add(ChatLog.Who.USER, said)
@@ -269,6 +273,7 @@ class Jarvis(private val app: TucApp) {
                 is Mind.Wish.Lead -> guide(lastPlan ?: Plan(wish.goal), spoken)
                 is Mind.Wish.Ask -> reply(wish.question, spoken)
                 is Mind.Wish.Which -> which(wish, spoken)
+                is Mind.Wish.Memo -> memo(wish.what, spoken)
                 Mind.Wish.Stop -> halted("", spoken)
                 null -> follow(said, spoken, mode)
             }
@@ -319,8 +324,8 @@ class Jarvis(private val app: TucApp) {
                 if (before != ChatLog.State.ACTING) log.state = ChatLog.State.IDLE
                 r.onSuccess {
                     when (it) {
-                        is Mind.Reply.Say -> { answer.text = it.text; speak(it.text, done = true) }
-                        is Mind.Reply.Act -> { if (!written) log.remove(answer); act(it.wish) }
+                        is Mind.Reply.Say -> { answer.text = it.text; kept(it.keep, answer); speak(it.text, done = true) }
+                        is Mind.Reply.Act -> { if (!written) log.remove(answer); kept(it.keep, null); act(it.wish) }
                         null -> { if (!written) log.remove(answer); act(null) }
                     }
                 }.onFailure { answer.text = "⚠ ${LlmErrors.friendly(it, app.settings.brain.model)}" }
@@ -360,7 +365,9 @@ class Jarvis(private val app: TucApp) {
                 val brain = app.settings.brainReady
                 // A page in Tagalog on it is rare: the search goes in the words such pages use.
                 val l = if (how && brain && what.query == what.how) withTimeoutOrNull(5_000) { scope.async(Dispatchers.IO) { runCatching { app.brain().searchFor(what.how, history) }.getOrNull() }.await() } ?: what else what
-                val found = scope.async(Dispatchers.IO) { Study(app.web).find(l) { stage(it) } }.await()
+                // Asked in Tagalog, most of the web is only found in other words: Gemini thinks of them while the search is on its way.
+                val words = if (brain && l.more.isEmpty() && !how && !l.quick && !l.news && Spoken.filipino(l.query) == true) ({ app.brain().wordings(l.query) }) else null
+                val found = scope.async(Dispatchers.IO) { Study(app.web, wordings = words).find(l, onPics = { if (brain) app.pictures.warm(it) }) { stage(it) } }.await()
                 ensureActive()
                 // With nothing found Gemini still answers what it knows, and says that it is from memory; not so for news and pictures.
                 val none = if (l.pictures) found.empty else found.hits.isEmpty()
@@ -372,15 +379,18 @@ class Jarvis(private val app: TucApp) {
                     onDone(answer)
                     return@launch
                 }
+                // Where it comes from is there to be opened while the answer is still being written.
+                if (found.sources.isNotEmpty()) answer.extras = Extras(sources = found.sources)
                 if (found.pics.isNotEmpty() && brain) stage("Looking at ${found.pics.size} pictures…")
                 val (pics, sheet) = if (brain) scope.async(Dispatchers.IO) { runCatching { app.pictures.sheet(found.pics) }.getOrDefault(emptyList<com.tuc6.core.web.Pic>() to null) }.await() else emptyList<com.tuc6.core.web.Pic>() to null
                 ensureActive()
-                val extras = Extras(pics, if (l.news) emptyList() else found.sources)
+                val extras = Extras(pics, found.sources)
+                if (brain) stage(if (found.sources.size > 1) "Writing it from ${found.sources.size} websites…" else "Writing…")
                 val apps = if (how) Names.now().apps else emptyList()
                 val r = scope.async(Dispatchers.IO) {
                     runCatching {
-                        val show = { soFar: String -> scope.launch { if (wanted && log.has(answer)) { if (answer.extras.empty) answer.extras = extras; answer.text = soFar; speak(soFar, done = false) } }; Unit }
-                        if (l.news) app.brain().report(said, l, found.hits, show) else app.brain().write(said, l, found, pics, sheet, apps, show)
+                        val show = { soFar: String -> scope.launch { if (wanted && log.has(answer)) { if (answer.extras !== extras) answer.extras = extras; answer.text = soFar; speak(soFar, done = false) } }; Unit }
+                        app.brain().write(said, l, found, pics, sheet, apps, show)
                     }
                 }.await()
                 wanted = false
@@ -477,6 +487,60 @@ class Jarvis(private val app: TucApp) {
 
     private fun onPhone(subject: String): Boolean =
         Apps.find(app, subject) != null || SETTING_WORDS.containsMatchIn(subject.lowercase())
+
+    // ---- his memory of you -----------------------------------------------------------------------------
+
+    /**
+     * Said to his memory ("tandaan mo na…", "kalimutan mo…", "ano ang naaalala mo tungkol sa akin"):
+     * done at once, on the phone. What the user said is in the chat already.
+     */
+    internal fun memo(i: MemoryIntent, spoken: Boolean) {
+        val m = app.memories
+        val s = app.settings
+        fun tell(text: String, memory: String? = null) { log.add(ChatLog.Who.TUC, text).also { if (memory != null) it.memory = memory }; if (spoken) voice.say(text) }
+        fun sure(question: String, yes: () -> Unit) {
+            val then: (Boolean) -> Unit = { if (it) yes() else tell("OK, I keep it.") }
+            if (spoken) voice.say(question)
+            TucAccessibilityService.instance?.confirm(question, then) ?: log.ask("⚠ $question", then)
+        }
+        if (i is MemoryIntent.Speak) {
+            i.loud?.let { s.loudVoice = it }
+            i.pace?.let { s.voicePace = it }
+            tell(if (i.loud == true) "OK, I will speak louder from now on." else if (i.loud == false) "OK, I will speak at the normal loudness." else if (i.pace!! < 1f) "OK, I will speak more slowly from now on." else if (i.pace!! > 1f) "OK, I will speak faster from now on." else "OK, I will speak at the normal speed.")
+            return
+        }
+        if (!m.on && i is MemoryIntent.Remember) { tell("My memory is off. Turn it on here.", ""); return }
+        val facts = m.all.facts
+        when (i) {
+            is MemoryIntent.Remember -> when (val r = m.keep(i.fact)) {
+                is Memory.Kept.Added -> tell("I will remember that: ${Memory.back(r.fact.text)}." + (r.instead?.let { " No longer: ${Memory.back(it.text)}." }.orEmpty()), "")
+                is Memory.Kept.Known -> tell("I know that already: ${Memory.back(r.fact.text)}.", "")
+                Memory.Kept.Secret -> tell("I never keep passwords, codes or card numbers. Please keep them in a password manager.")
+                Memory.Kept.Full -> tell("My memory is full. Forget something first.", "")
+                Memory.Kept.Nothing -> tell("What should I remember?")
+            }
+            MemoryIntent.Tell -> if (facts.isEmpty()) tell("I remember nothing about you yet. Tell me, for example: \"tandaan mo na si Ana ang kapatid ko\".", "") else {
+                val latest = facts.reversed().map { Memory.back(it.text) }
+                log.add(ChatLog.Who.TUC, app.phrase("This is what I remember about you:") + "\n" + latest.take(TOLD).joinToString("\n") { "- $it" } + if (latest.size > TOLD) "\n…" else "").memory = ""
+                if (spoken) { voice.say("This is what I remember about you:"); latest.take(SPOKEN).forEach { voice.say("$it.", add = true) } }
+            }
+            is MemoryIntent.Forget -> m.all.about(i.what).let { them ->
+                fun gone() { m.forget(them); tell("Forgotten: ${them.joinToString("; ") { Memory.back(it.text) }}.") }
+                if (them.isEmpty()) tell("I remember nothing about \"${i.what}\".", "") else if (them.size == 1) gone()
+                else sure("Forget all ${them.size} of these: ${them.joinToString("; ") { Memory.back(it.text) }}?") { gone() }
+            }
+            MemoryIntent.ForgetLast -> m.latest?.let { m.forget(listOf(it)); tell("Forgotten: ${Memory.back(it.text)}.") } ?: tell("What should I forget? Name it, or take it out here.", "")
+            MemoryIntent.ForgetAll -> if (facts.isEmpty()) tell("I remember nothing about you.") else sure("Forget everything I remember about you?") { m.clear(); tell("OK, I remember nothing about you any more.") }
+            is MemoryIntent.Speak -> Unit
+        }
+    }
+
+    /** What the AI found worth keeping in what was said in passing. Under [answer] when there is one; else on a line of its own. */
+    private fun kept(fact: String, answer: ChatLog.Msg?) {
+        if (fact.isBlank() || !app.memories.on) return
+        val r = app.memories.keep(fact) as? Memory.Kept.Added ?: return
+        if (answer != null) answer.memory = r.fact.text else log.add(ChatLog.Who.SYSTEM, "✓ Remembered: ${r.fact.text}")
+    }
 
     // ---- TUC's own parts, and names that were not clear ------------------------------------------------
 
@@ -701,6 +765,9 @@ class Jarvis(private val app: TucApp) {
     fun speak(text: String) = voice.say(text)
 
     companion object {
+        /** Of his memory: how many things are listed in the chat, and how many said aloud. */
+        const val TOLD = 30
+        const val SPOKEN = 8
         /** The name ear reads 100 ms at a time; after this it has let go of the microphone. */
         private const val MIC_FREE_MS = 180L
         /** Hints and notes TUC adds under an answer: for the eye, not the ear. */

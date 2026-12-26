@@ -238,6 +238,57 @@ class HudPreviewTest {
         } finally { ctx.tuc.web = com.tuc6.core.web.UrlFetch(); ctx.tuc.chat.clear() }
     }
 
+    /** What he remembers: in the chat, and on its own page. */
+    @Test fun hisMemory() {
+        val app = ctx.tuc; val log = app.chat
+        try {
+            app.settings.brain = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
+            app.settings.spokeTagalog = true; log.clear(); app.memories.clear()
+            fun said(s: String) { log.add(ChatLog.Who.USER, s); app.jarvis.memo(com.tuc6.core.memory.MemoryIntent.parse(s)!!, false) }
+            said("Tandaan mo na si Ana ang kapatid ko")
+            log.add(ChatLog.Who.USER, "Allergic ako sa hipon. Ano ang masarap na ulam mamaya?")
+            log.add(ChatLog.Who.TUC, "Subukan po ninyo ang **sinigang na bangus** o adobong manok, parehong walang hipon.").memory = "Allergic ako sa hipon"
+            for (f in listOf("Allergic ako sa hipon", "Nakatira ako sa Cebu", "Maikli lang dapat ang sagot mo")) app.memories.keep(f)
+            said("Ano ang naaalala mo tungkol sa akin?")
+            save(activityShot(), "app-memory-chat.png")
+            save(activityShot(com.tuc6.app.memory.MemoryActivity::class.java), "app-memory.png")
+        } finally { log.clear(); app.memories.clear(); app.settings.spokeTagalog = null }
+    }
+
+    /** An answer out of twenty websites with fifteen pictures. */
+    @Test fun wideAnswer() {
+        val home = home(); val site = website(); val text = article()
+        ctx.tuc.web = object : com.tuc6.core.web.Fetch {
+            override fun get(url: String) = throw java.io.IOException()
+            override fun bytes(url: String): ByteArray {
+                val n = Regex("(\\d+)\\.jpg").find(url)!!.groupValues[1].toInt()
+                val from = listOf(home, site, text)[n % 3]
+                return com.tuc6.app.util.Images.jpeg(Bitmap.createBitmap(from, 0, 100 + 90 * n, w, 800))
+            }
+        }
+        val log = ctx.tuc.chat
+        try {
+            ctx.tuc.settings.brain = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
+            log.clear()
+            log.add(ChatLog.Who.USER, "mag-research ka ng solar panel, 20 website at 15 picture")
+            val m = log.add(ChatLog.Who.TUC, "Halimbawa lang ito para sa larawan: ganito ang sagot mula sa maraming website [1, 7].\n- May numero ang bawat sinabi, para makita kung saan galing [3].\n[[pic ${(1..15).joinToString(", ")}]]")
+            m.extras = com.tuc6.core.web.Extras(
+                (1..15).map { com.tuc6.core.web.Pic("https://img.example/$it.jpg", page = "https://site$it.example/p", title = "Example $it", w = w, h = 800) },
+                (1..20).map { com.tuc6.core.web.Source("Example page $it", "https://site$it.example/p") },
+            )
+            fun loaded() = repeat(20) { Thread.sleep(60); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+            save(activityShot { loaded() }, "app-wide.png")
+            val a = Robolectric.buildActivity(ChatActivity::class.java).setup().get()
+            loaded()
+            fun View.all(): List<View> = listOf(this) + if (this is android.view.ViewGroup) (0 until childCount).flatMap { getChildAt(it).all() } else emptyList()
+            a.window.decorView.all().filterIsInstance<android.widget.TextView>().first { it.text.toString().equals("20 websites", ignoreCase = true) }.performClick()
+            loaded()
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); render(a.window.decorView, Canvas(b), w, h)
+            a.window.decorView.all().filterIsInstance<android.widget.ScrollView>().first().let { it.scrollTo(0, it.getChildAt(0).height - it.height) }
+            render(a.window.decorView, Canvas(b), w, h); save(b, "app-wide-sites.png"); a.finish()
+        } finally { ctx.tuc.web = com.tuc6.core.web.UrlFetch(); log.clear() }
+    }
+
     /** Led through it on the website itself: the arrow on the one next thing, the strip where the arrow is not. */
     @Test fun ledThroughAWebsite() {
         val shot = website()

@@ -560,8 +560,8 @@ class CameraActivity : AppCompatActivity() {
         /** What this answer has pointed at so far: those arrows stay together. */
         private val points = mutableSetOf<String>()
 
-        override val tools = LiveTools.camera()
-        override fun system() = LiveTools.system(canDo = false, tuc.answerLanguage, tuc.settings.wakeName)
+        override val tools = LiveTools.camera(tuc.memories.on)
+        override fun system() = LiveTools.system(canDo = false, tuc.answerLanguage, tuc.settings.wakeName, tuc.memories.told)
         override suspend fun look(): LiveTalk.Picture? {
             // Only the picture: finding things in it is for when Gemini points.
             val bmp = scene.latest ?: return null
@@ -588,6 +588,7 @@ class CameraActivity : AppCompatActivity() {
             LiveTools.POINT -> runBlocking { point(call.args["name"].orEmpty().trim(), call.args["description"].orEmpty().trim(), call.args["shape"].orEmpty()) }
             LiveTools.READ -> runBlocking { read() }
             LiveTools.CLEAR -> { runOnUiThread { points.clear(); clearMarks() }; LiveResult("The arrows are gone.", quiet = true) }
+            LiveTools.REMEMBER -> tuc.memories.live(call.args["fact"].orEmpty().trim(), words)
             LiveTools.END -> { liveButton.postDelayed({ if (live != null) toggleLive() }, 1500); LiveResult("It ends now.", quiet = true) }
             else -> LiveResult("There is no such tool.")
         }

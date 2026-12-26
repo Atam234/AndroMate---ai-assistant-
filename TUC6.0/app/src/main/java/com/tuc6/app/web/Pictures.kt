@@ -29,7 +29,8 @@ class Pictures(private val ctx: Context) {
     /** The picture as wide as [width] at most, or its small copy when the page does not give the whole one; null when neither comes. Off the main thread. */
     fun get(p: Pic, width: Int): Bitmap? {
         cached(p, width)?.let { return it }
-        for (u in listOf(p.url, p.thumb)) {
+        // For a small tile the small copy will do, and it is on the phone already.
+        for (u in if (width <= TILE) listOf(p.thumb, p.url) else listOf(p.url, p.thumb)) {
             val b = if (u.isBlank()) null else runCatching { decode(bytes(u), width) }.getOrNull()
             if (b != null && b.width >= 48 && b.height >= 48) { shown.put(p.url + "@" + width, b); return b }
         }
@@ -69,7 +70,7 @@ class Pictures(private val ctx: Context) {
      */
     fun sheet(pics: List<Pic>, waitMs: Long = 4_000): Pair<List<Pic>, TucBrain.Sheet?> {
         if (pics.isEmpty()) return emptyList<Pic>() to null
-        val crew = Executors.newFixedThreadPool(6) { r -> Thread(r, "tuc-pictures").apply { isDaemon = true } }
+        val crew = Executors.newFixedThreadPool(8) { r -> Thread(r, "tuc-pictures").apply { isDaemon = true } }
         val got = try {
             // The small copy is enough to judge by, and comes from one quick place.
             crew.invokeAll(pics.map { p -> Callable { p to listOf(p.thumb, p.url).filter { it.isNotBlank() }.firstNotNullOfOrNull { u -> runCatching { decode(bytes(u), CELL_W) }.getOrNull() } } }, waitMs, TimeUnit.MILLISECONDS)
@@ -77,16 +78,19 @@ class Pictures(private val ctx: Context) {
         } finally { crew.shutdownNow() }
         val good = got.mapNotNull { (p, b) -> if (b == null || b.width < 90 || b.height < 60 || b.width > b.height * 5 || b.height > b.width * 4) null else p.copy(w = if (p.w > 0) p.w else b.width, h = if (p.h > 0) p.h else b.height) to b }
         if (good.isEmpty()) return emptyList<Pic>() to null
-        val cols = if (good.size < 3) good.size else 3
+        // Twenty-four at full size would be a sheet too big to send quickly: smaller, but each can still be told apart.
+        val many = good.size > 12
+        val cols = if (good.size < 3) good.size else if (many) 4 else 3
+        val cellW = if (many) CELL_W * 4 / 5 else CELL_W; val cellH = if (many) CELL_H * 4 / 5 else CELL_H
         val rows = (good.size + cols - 1) / cols
-        val page = Bitmap.createBitmap(cols * (CELL_W + GAP) + GAP, rows * (CELL_H + BAND + GAP) + GAP, Bitmap.Config.ARGB_8888)
+        val page = Bitmap.createBitmap(cols * (cellW + GAP) + GAP, rows * (cellH + BAND + GAP) + GAP, Bitmap.Config.ARGB_8888)
         val c = Canvas(page).apply { drawColor(Color.WHITE) }
         val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = BAND * 0.82f; isFakeBoldText = true }
         val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
         good.forEachIndexed { i, (_, b) ->
-            val x = GAP + i % cols * (CELL_W + GAP); val y = GAP + i / cols * (CELL_H + BAND + GAP)
+            val x = GAP + i % cols * (cellW + GAP); val y = GAP + i / cols * (cellH + BAND + GAP)
             c.drawText("${i + 1}", x.toFloat(), y + BAND * 0.8f, ink)
-            val k = minOf(CELL_W / b.width.toFloat(), CELL_H / b.height.toFloat())
+            val k = minOf(cellW / b.width.toFloat(), cellH / b.height.toFloat())
             val w = (b.width * k).toInt(); val h = (b.height * k).toInt()
             c.drawBitmap(b, null, Rect(x, y + BAND, x + w, y + BAND + h), smooth)
         }
@@ -94,12 +98,18 @@ class Pictures(private val ctx: Context) {
         return good.map { it.first } to TucBrain.Sheet(jpeg, page.width, page.height).also { page.recycle() }
     }
 
-    private companion object {
-        const val CELL_W = 340
-        const val CELL_H = 260
-        const val BAND = 30
-        const val GAP = 10
-        const val MOST_BYTES = 40_000_000L
-        const val MOST_PIXELS = 6_000_000L
+    /** Fetches the small copies of [pics] ahead of time, for [sheet] and the page. */
+    fun warm(pics: List<Pic>) { for (p in pics) ahead.execute { p.thumb.ifBlank { p.url }.takeIf { it.isNotBlank() }?.let { u -> runCatching { bytes(u) } } } }
+    private val ahead by lazy { Executors.newFixedThreadPool(8) { r -> Thread(r, "tuc-ahead").apply { isDaemon = true } } }
+
+    companion object {
+        /** A picture among many, this wide at most. */
+        const val TILE = 300
+        private const val CELL_W = 340
+        private const val CELL_H = 260
+        private const val BAND = 30
+        private const val GAP = 10
+        private const val MOST_BYTES = 40_000_000L
+        private const val MOST_PIXELS = 6_000_000L
     }
 }

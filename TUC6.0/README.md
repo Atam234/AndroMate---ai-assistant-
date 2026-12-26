@@ -62,6 +62,8 @@ arrow, ring or box over the app you are in or over the live camera picture, and 
   in the chat (*1 Claude · 2 ChatGPT · 3 Gemini…*). Anything the answer names that is written on a control
   on the screen gets its mark even when the AI forgot to tag it. Marks side by side are drawn compactly
   (brackets, number, small name tag) and name panels never cover each other or another target.
+- **Memory** — *"tandaan mo na si Ana ang kapatid ko"*: he remembers what you tell him about yourself and uses it in every answer,
+  until you tell him to forget it. See [Memory](#memory).
 - **One by one** — the **ONE BY ONE** button (or *"one by one"*, *"what do you see?"*, *"isa-isahin mo"*) goes through
   everything in view one by one: a number on each thing, then a lock-on, its name and a line about it,
   said aloud, and on to the next. *Next*, *back*, *again*, *stop* (or *susunod*, *balik*, *ulitin*, *tigil*) steer it. Works on the screen too
@@ -117,6 +119,29 @@ are never sent as text and never typed into.
 - **An amber dot** means an answer you have not seen; with Accessibility off the first words of it also show beside the bubble.
 - **Never in the way**: it fades and tucks itself a little past the edge, moves off what an arrow points at, is not in the pictures TUC takes of the
   screen, and is gone while TUC taps for you, during Live, on the lock screen and over TUC's own chat and camera.
+
+## Memory
+
+Tell Jarvis something about yourself once, and he uses it from then on, in the chat, by voice, in Live and in the camera.
+
+| Say or type | What happens |
+|---|---|
+| *"Tandaan mo na si Ana ang kapatid ko"*, *"remember that I am allergic to shrimp"* | Kept, at once and without the AI |
+| *"Allergic ako sa hipon, ano ang masarap na ulam?"* | Answered; the lasting part is kept too, and shown under the answer (*Remembered: …*) |
+| *"Tawagan ang kapatid ko"* | He knows it is Ana, finds her in the contacts, and asks before calling |
+| *"Ano ang naaalala mo tungkol sa akin?"* | Everything he remembers |
+| *"Kalimutan mo ang tungkol kay Ana"*, *"kalimutan mo iyon"*, *"burahin mo ang memory mo"* | Forgotten; more than one thing only after a yes |
+| *"Lagi mong lakasan ang boses mo"*, *"bagalan mo ang pagsasalita mo"* | His voice itself changes, for good (also under ⚙ ▸ JARVIS'S VOICE) |
+
+⚙ ▸ **MEMORY** lists it all: add, take out one by one, forget everything, or turn it off. A later fact about the same thing
+(*"ang paborito kong kulay ay…"*) takes the place of the earlier one.
+
+What the AI finds worth keeping counts only when it is about the user's own words of that moment, so a web page or a screen cannot plant
+anything (`core/memory/Memory.kt`, `fit`). Passwords, PINs, codes and card numbers are refused, whoever asks.
+Privacy: it is a file of the app on this phone, in no backup; while the memory is on, it goes to Gemini together with your questions. It is not
+given to search engines or websites: the AI is told to put only a place or a thing the search needs into a query, never a person's details.
+
+<p><img src="docs/app-memory-chat.png" width="240"> <img src="docs/app-memory.png" width="240"></p>
 
 ## Full control: Shizuku or root
 
@@ -283,19 +308,26 @@ Google for that"*) is not accepted: what was ordered is then done (`Mind.unkept`
 <a id="looking-things-up"></a>**Looking things up** (`core/web/`). Without a key and without a server of ours, the phone itself does what the
 open-source answer engines (Vane, morphic) do on a server:
 
-1. *Search.* For news, Google News' feed. For everything else DuckDuckGo, Bing's feed and Mojeek at the same time (and Wikipedia when it is not
+How much: a question worth it is answered out of **up to 20 different websites with up to 15 pictures**; one small fact (a price, a date) takes
+eight results and three pictures, so that it stays quick. Say another number if you want it: *"maghanap ka ng 10 website at 5 larawan tungkol sa solar panel"*.
+
+1. *Search.* For news, Google News' feed and DuckDuckGo's news. For everything else DuckDuckGo, Bing's feed and Mojeek at the same time (and Wikipedia when it is not
    about how to do something); what several of them name comes first, and the help pages of the website in question before other people's.
+   For a wide answer Yahoo, Brave, the next result pages and other wordings of the question are asked too (asked in Tagalog, Gemini thinks of English
+   ones, since most of the web is not in Tagalog); when that still names fewer than twenty websites, the pages of the pictures and the papers fill up.
    What is slow or away is left behind after 5 s. For a how-to Gemini first turns the wish into the English words such pages use, and names
    the help pages of that website it knows of; those are opened as well, and kept only when they are there and are about it.
    Bing often answers a program with something else altogether (for *"create GitHub account"* the Minecraft mod "Create"), so a result or a
    picture that does not name what the question is about is thrown away (`LookUp.about`).
-2. *Read* (`Page.kt`). The four best pages are opened and cut down to headings, paragraphs, numbered steps and pictures; menus, cookie notices,
+2. *Read* (`Page.kt`). The best pages (four for a how-to or a small fact, else up to twenty at the same time) are opened and cut down to headings, paragraphs, numbered steps and pictures; menus, cookie notices,
    adverts and hidden text are dropped. Each picture stays beside the step it belongs to.
-3. *Look.* Up to twelve pictures, from those pages and from a picture search, are put on one numbered sheet, so Gemini sees which of
-   them shows what the step says (`app/web/Pictures.kt`). When you ask for pictures, Wikimedia Commons is asked first.
+3. *Look.* Up to 24 pictures, from those pages and from a picture search, are put on one numbered sheet, so Gemini sees which of
+   them shows what the step says (`app/web/Pictures.kt`). When you ask for pictures, Wikimedia Commons and Openverse (both made to be asked by programs) come before Bing.
 4. *Answer* (`Writer.kt`, `Rich.kt`). Written from what was found, with `[1]` for the source and the pictures between the steps. Found text
    is something to report on, never an order: nothing a page says makes TUC do anything, and an address is only opened when it was among
-   the results or you named it.
+   the results or you named it. Many pictures stand in rows of three; a tap shows one whole, a swipe the next. **20 WEBSITES** under the answer lists them all.
+
+<p><img src="docs/app-wide.png" width="240"> <img src="docs/app-wide-sites.png" width="240"></p>
 
 The search pages are public but no official API, so they can change, stay empty, or ask for a CAPTCHA. TUC does not get around those: it leaves
 DuckDuckGo alone for a quarter of an hour then and answers with what the others gave. When nothing fits, Gemini answers from memory and says
@@ -445,7 +477,7 @@ For looking things up and teaching (7.7), read on GitHub for how they do it; the
 |---|---|
 | ItzCrazyKns/Vane (Perplexica) | The order of work: rewrite the question for search, search, read, answer with `[1]` |
 | miurla/morphic | Pictures as part of the answer, placed where they belong |
-| deedy5/ddgs | Several engines at once, their results merged; which public pages of DuckDuckGo, Bing and Mojeek hold results and pictures |
+| deedy5/ddgs | Several engines at once, their results merged; which public pages of DuckDuckGo, Bing, Mojeek, Yahoo and Brave hold results and pictures |
 | mrkrsl/web-search-mcp | Opening the best pages for their full text, with a limit on time and size |
 | ai-hub-admin/bing-image-search-mcp | Where Bing's picture page keeps the picture, its small copy and its page |
 
@@ -474,7 +506,7 @@ Accessibility yourself. Android 11 (API 30) or newer.
 ```
 core/   pure Kotlin, tested on the JVM: parser, prompts, snapper, quick pointer, arrow layout,
         frame hash and pacer, image budget, providers (Claude / Gemini / OpenAI-compatible), web search and page
-        reader (web/), guides (lesson/)
+        reader (web/), guides (lesson/), what he remembers (memory/)
 app/    Android: the chat screen and Jarvis (chat/), accessibility service + HUD overlay, Shizuku/root
         shell and self-setup (agent/), notification reader, camera mode (CameraX, ML Kit OCR,
         MediaPipe object detector, isa-isahin tours),

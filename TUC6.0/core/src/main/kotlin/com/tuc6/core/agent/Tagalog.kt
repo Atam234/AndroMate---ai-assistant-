@@ -110,6 +110,20 @@ object Tagalog {
         "To lead you on the screen, TUC must be on in Accessibility." to "Para magabayan kayo sa screen, kailangang naka-on ang TUC sa Accessibility.",
         "To lead you I need my brain first: sign in with Google in ⚙ Settings." to "Para magabayan kayo, kailangan ko muna ng utak: mag-sign in gamit ang Google sa ⚙ Settings.",
         // the web
+        "Writing…" to "Isinusulat ang sagot…", "Writing it from {x} websites…" to "Isinusulat ang sagot mula sa {x} website…", "Reading {x} websites: {x}…" to "Binabasa ang {x} website: {x}…",
+        "Websites read: {x} of {x}…" to "Nabasa ko na ang {x} sa {x} website…",
+        // his memory
+        "I will remember that: {x}." to "Tatandaan ko po: {x}.", "No longer: {x}." to "Hindi na: {x}.", "I know that already: {x}." to "Alam ko na po iyan: {x}.",
+        "My memory is off." to "Naka-off ang memory ko.", "Turn it on here." to "I-on ito rito.", "My memory is full." to "Puno na ang memory ko.", "Forget something first." to "Magbura muna ng iba.",
+        "I never keep passwords, codes or card numbers." to "Hindi ko po itinatago ang mga password, code o numero ng card.", "Please keep them in a password manager." to "Sa password manager po ilagay ang mga iyon.",
+        "What should I remember?" to "Ano po ang tatandaan ko?", "This is what I remember about you:" to "Ito po ang natatandaan ko tungkol sa iyo:",
+        "I remember nothing about you yet." to "Wala pa akong natatandaan tungkol sa iyo.", "Tell me, for example: \"{x}\"." to "Sabihin mo sa akin, halimbawa: \"{x}\".",
+        "Forgotten: {x}." to "Kinalimutan ko na: {x}.", "I remember nothing about \"{x}\"." to "Wala akong natatandaan tungkol sa \"{x}\".", "I remember nothing about you." to "Wala akong natatandaan tungkol sa iyo.",
+        "Forget all {x} of these: {x}?" to "Kakalimutan ko ba ang {x} na ito: {x}?", "Forget everything I remember about you?" to "Kakalimutan ko ba lahat ng natatandaan ko tungkol sa iyo?",
+        "OK, I remember nothing about you any more." to "Sige po, wala na akong natatandaan tungkol sa iyo.", "OK, I keep it." to "Sige po, hindi ko buburahin.",
+        "What should I forget?" to "Ano po ang kakalimutan ko?", "Name it, or take it out here." to "Sabihin kung alin, o alisin ito rito.",
+        "OK, I will speak louder from now on." to "Sige po, lalakasan ko na ang boses ko mula ngayon.", "OK, I will speak at the normal loudness." to "Sige po, normal na ang lakas ng boses ko.",
+        "OK, I will speak more slowly from now on." to "Sige po, babagalan ko na ang pagsasalita ko.", "OK, I will speak faster from now on." to "Sige po, bibilisan ko na ang pagsasalita ko.", "OK, I will speak at the normal speed." to "Sige po, normal na ang bilis ng pagsasalita ko.",
         "Searching the web…" to "Naghahanap sa web…", "Reading {x}…" to "Binabasa ang {x}…", "Looking at {x} pictures…" to "Tinitingnan ang {x} larawan…", "This is what I found:" to "Ito ang nahanap ko:", "I found nothing on that just now." to "Wala akong nahanap tungkol diyan ngayon.", "I found no fitting picture just now." to "Wala akong nahanap na tugmang larawan ngayon.", "Open it in Google to see more." to "Buksan ito sa Google para makakita pa ng iba.", "Check the internet, or open it in Google." to "Tingnan ang internet, o buksan ito sa Google.",
         // when the AI cannot answer
         "Gemini's free quota is used up on every model TUC can use." to "Ubos na ang libreng limit ng Gemini sa lahat ng model na kaya ng TUC.", "Wait a minute and try again." to "Maghintay ng isang minuto at subukan ulit.",

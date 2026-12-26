@@ -26,10 +26,8 @@ import com.tuc6.core.snap.Snapper
 import com.tuc6.core.tour.Inventory
 import com.tuc6.core.tour.TourItem
 import com.tuc6.core.web.Found
-import com.tuc6.core.web.Hit
 import com.tuc6.core.web.LookUp
 import com.tuc6.core.web.Pic
-import com.tuc6.core.web.Web
 import com.tuc6.core.web.Writer
 
 /** What TUC says and where it points. */
@@ -55,7 +53,12 @@ class TucBrain(
     private val talker: LlmClient = brain,
     /** Listens to what was said; must be a model that takes sound (Gemini). */
     private val ears: LlmClient = talker,
+    /** What is remembered about this person ([com.tuc6.core.memory.Memory.told]); null: he is not to remember anything. */
+    private val memory: String? = null,
 ) {
+    /** What is known of them, after what the AI is told anyway. */
+    private val known = if (memory.isNullOrBlank()) "" else "\n\n" + memory
+
     private val maxMarks = 4
     /** Someone is waiting: a model that says nothing for this long gets company. */
     private val HURRY_MS = 2_500L
@@ -98,7 +101,7 @@ class TucBrain(
      * makes no sense. [onText] gets the words so far while an answer is being written.
      */
     fun reply(said: String, now: Now, apps: List<String>, about: String = "", how: Sound.How = Sound.How.VOICE, onText: (String) -> Unit = {}): Mind.Reply? {
-        val req = VisionRequest(Mind.system(language, apps, about, how == Sound.How.WHISPER), Mind.turn(said, now), null, 0, 0, thinking(said), patienceMs = if (Depth.hard(said)) 0 else HURRY_MS)
+        val req = VisionRequest(Mind.system(language, apps, about, how == Sound.How.WHISPER, memory), Mind.turn(said, now), null, 0, 0, thinking(said), patienceMs = if (Depth.hard(said)) 0 else HURRY_MS)
         // A hard question goes to the better model, which may think for a moment; it still writes as it goes.
         return Mind.read((if (Depth.hard(said)) brain else talker).stream(req) { soFar -> Mind.words(soFar)?.let(onText) }, said)
     }
@@ -111,7 +114,7 @@ class TucBrain(
      * written, long before the reply is; [onText] the reply's words so far.
      */
     fun replyTo(wav: ByteArray, guess: String, now: Now, about: String = "", how: Sound.How = Sound.How.VOICE, onHeard: (String) -> Unit = {}, onText: (String) -> Unit = {}): Pair<String, Mind.Reply?> {
-        val req = VisionRequest(Mind.system(language, emptyList(), about, how == Sound.How.WHISPER) + Mind.byEar(guess), Mind.turn("(in the recording)", now), null, 0, 0, Thinking.MINIMAL, wav, HURRY_MS)
+        val req = VisionRequest(Mind.system(language, emptyList(), about, how == Sound.How.WHISPER, memory) + Mind.byEar(guess), Mind.turn("(in the recording)", now), null, 0, 0, Thinking.MINIMAL, wav, HURRY_MS)
         fun lineIn(t: String) = t.lineSequence().firstOrNull { it.trim().startsWith("HEARD:", ignoreCase = true) }
         fun words(line: String) = said(line.substringAfter(':')).replace(Regex("\\s+"), " ")
         var told = false
@@ -134,9 +137,12 @@ class TucBrain(
         return heard to if (heard.isBlank()) null else line?.let { Mind.read(all.substringAfter(it), heard) }
     }
 
-    /** The answer to [asked] out of what the web had ([Web.find]). */
-    fun report(asked: String, l: LookUp, hits: List<Hit>, onText: (String) -> Unit = {}): String =
-        talker.stream(VisionRequest(Web.system(language), Web.results(asked, l, hits), null, 0, 0, Thinking.MINIMAL)) { onText(it.trim()) }.trim()
+    /** The same question in other words, so that a search finds websites the first words do not: most of the web is not in Tagalog. */
+    fun wordings(query: String): List<String> {
+        val ask = "Someone in the Philippines wants to look this up on the web: \"${query.take(200)}\"\nReply with only JSON: {\"queries\":[\"...\",\"...\",\"...\"]}, three different search engine queries for exactly this, two in English and one in Tagalog, at most 8 words each, keeping every name in it."
+        val o = AgentParser.firstObject(talker.ask(VisionRequest("", ask, null, 0, 0, Thinking.MINIMAL, patienceMs = HURRY_MS))) ?: return emptyList()
+        return (o["queries"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim() }.filter { it.isNotEmpty() }.take(3)
+    }
 
     /**
      * What to type into a search engine to learn how [goal] is done, and on which website it is, if
@@ -154,7 +160,7 @@ class TucBrain(
 
     /** The answer out of all that was [found], with pictures from the [sheet] ([pics], as numbered on it) where they belong. */
     fun write(asked: String, l: LookUp, found: Found, pics: List<Pic>, sheet: Sheet?, apps: List<String> = emptyList(), onText: (String) -> Unit = {}): String {
-        val req = VisionRequest(Writer.system(l, language, pics.size, apps), Writer.user(asked, l, found, pics), sheet?.jpeg, sheet?.width ?: 0, sheet?.height ?: 0, if (l.how.isNotBlank()) Thinking.LOW else Thinking.MINIMAL)
+        val req = VisionRequest(Writer.system(l, language, pics.size, apps) + known, Writer.user(asked, l, found, pics), sheet?.jpeg, sheet?.width ?: 0, sheet?.height ?: 0, if (l.how.isNotBlank()) Thinking.LOW else Thinking.MINIMAL)
         // Steps have to be right: the better model writes them.
         return (if (l.how.isNotBlank()) brain else talker).stream(req) { onText(it.trim()) }.trim()
     }
@@ -198,7 +204,7 @@ class TucBrain(
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
         val many = Mentions.wantsMany(question)
         val reply = brain.ask(
-            VisionRequest(Prompts.system(frame.source, space, language, many), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, thinking(question)),
+            VisionRequest(Prompts.system(frame.source, space, language, many) + known, Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, thinking(question)),
         )
         val limit = if (many) Mentions.MAX_MANY else maxMarks
         val marks = dedupe(GroundingParser.parse(reply, space).take(limit).mapNotNull { place(it, frame) })
@@ -230,7 +236,7 @@ class TucBrain(
         val read by lazy { Frame(frame.source, frame.width, frame.height, null, words()) }
         fun marks(reply: String) = dedupe(GroundingParser.parse(reply, space).take(limit).mapNotNull { m -> snapper.place(m, if (m.target is MarkTarget.Place) frame else read) })
         var shown = 0
-        val req = VisionRequest(Prompts.camera(space, language, many), Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, thinking(question))
+        val req = VisionRequest(Prompts.camera(space, language, many) + known, Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, thinking(question))
         val reply = brain.stream(req) { soFar ->
             val whole = soFar.replace(OPEN_TAG, "")
             if (whole.count { it == ']' } > shown) { shown = whole.count { it == ']' }; marks(whole).takeIf { it.isNotEmpty() }?.let(onMarks) }
@@ -262,7 +268,7 @@ class TucBrain(
      */
     fun chat(question: String, history: List<Pair<String, String>> = emptyList(), about: String = "", onText: (String) -> Unit = {}): String {
         fun clean(t: String) = GroundingParser.speakable(t).ifBlank { t.trim() }
-        val req = VisionRequest(Prompts.chat(language, about), Prompts.chatTurns(question, history), null, 0, 0, thinking(question))
+        val req = VisionRequest(Prompts.chat(language, about) + known, Prompts.chatTurns(question, history), null, 0, 0, thinking(question))
         // A hard question goes to the better model, which may think for a moment; it still writes as it goes.
         return clean((if (Depth.hard(question)) brain else talker).stream(req) { onText(clean(it)) })
     }

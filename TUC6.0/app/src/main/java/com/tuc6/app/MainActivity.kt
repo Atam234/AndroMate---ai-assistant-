@@ -102,6 +102,9 @@ class MainActivity : AppCompatActivity() {
     private val ticker = object : Runnable { override fun run() { refreshStates(); window.decorView.postDelayed(this, 700) } }
     private lateinit var shizukuButton: HudButton
     private lateinit var headState: TextView
+    private lateinit var memoryState: TextView
+    private lateinit var loudBox: CheckBox
+    private val paceButtons = mutableListOf<Pair<Float, HudButton>>()
     private lateinit var headButton: HudButton
     private lateinit var powerState: TextView
     private lateinit var powerResult: TextView
@@ -200,6 +203,10 @@ class MainActivity : AppCompatActivity() {
         batteryButton.glyph = if (free) Glyph.CHECK else Glyph.BATTERY
         batteryButton.setTextColor(if (free) Hud.TEXT_DIM else Hud.AMBER)
         val head = tuc.head
+        val known = tuc.memories.all.facts.size
+        memoryState.text = if (!s.memoryOn) "○ Off" else if (known == 0) "● On. Nothing yet." else "● On. He remembers $known thing${if (known == 1) "" else "s"}."
+        if (loudBox.isChecked != s.loudVoice) loudBox.isChecked = s.loudVoice
+        for ((pace, b) in paceButtons) { val on = s.voicePace == pace; b.setTextColor(if (on) Hud.CYAN else Hud.TEXT_DIM); b.glyph = if (on) Glyph.DOT else Glyph.RING }
         headState.text = when {
             !head.on -> "○ OFF"
             head.lacks -> "⚠ ON, but Android does not let it float yet: allow \"Display over other apps\" for TUC6.0."
@@ -376,6 +383,12 @@ class MainActivity : AppCompatActivity() {
             c.addView(note("Or just say: \"bubble on\", \"alisin ang bubble\"."))
         })
 
+        col.addView(card("MEMORY: WHAT HE KNOWS ABOUT YOU", Glyph.MEMORY) { c ->
+            c.addView(note("Jarvis remembers what you tell him about yourself and uses it in every answer. Say: \"tandaan mo na si Ana ang kapatid ko\", \"ano ang naaalala mo tungkol sa akin?\", \"kalimutan mo si Ana\"."))
+            memoryState = note("").also { c.addView(it) }
+            c.addView(hudButton("See, add or forget", Glyph.MEMORY) { startActivity(com.tuc6.app.memory.MemoryActivity.intent(this)) })
+        })
+
         // Step 3: use it.
         col.addView(card("3 ▸ TRY IT", Glyph.PLAY) { c ->
             c.addView(note("The chat is the app itself. From any other app: say \"Jarvis\", or swipe down Quick Settings and add the \"Jarvis\" tile to open the chat in one tap."))
@@ -388,6 +401,11 @@ class MainActivity : AppCompatActivity() {
             voiceState = note("").also { c.addView(it) }
             voiceList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also { c.addView(it) }
             voiceGet = hudButton("Get the Filipino voice ▸", Glyph.SOUND, accent = Hud.AMBER) { getVoice() }.also { c.addView(it) }
+            loudBox = HudKit.check(CheckBox(this)).apply {
+                text = "Always speak loudly (also when the volume is low)"; isChecked = s.loudVoice; setTextColor(Hud.TEXT)
+                setOnCheckedChangeListener { _, on -> s.loudVoice = on }
+            }.also { c.addView(it) }
+            c.addView(choices(paceButtons, listOf(0.8f to "Slower", 1f to "Normal", 1.25f to "Faster")) { s.voicePace = it; voice.say(VOICE_SAMPLE) })
             c.addView(hudButton("More voices, speed and pitch ▸", Glyph.GEAR, solid = false) {
                 runCatching { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }.onFailure { toast("Open the phone's Settings and search for \"text-to-speech\".") }
             })

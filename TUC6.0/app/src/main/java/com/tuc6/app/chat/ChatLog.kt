@@ -32,6 +32,9 @@ class ChatLog(private val ctx: Context) {
         /** Pictures, sources, and where the thing explained is done. */
         var extras: Extras = Extras()
             set(v) { field = v; changed(this) }
+        /** What was remembered with it, shown under it; "" only opens the memory. */
+        var memory: String? = null
+            set(v) { field = v; changed(this) }
         /** What it says, without the signs for pictures and sources. */
         val plain: String get() = if (who == Who.TUC) Rich.plain(text) else text
         /** Tapping the message points at its marks again (an index into the service's answers). */
@@ -216,7 +219,7 @@ class ChatLog(private val ctx: Context) {
 
     private fun save() {
         val arr = JSONArray()
-        for (m in messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("w", m.who.name).put("t", m.text).put("at", m.time).put("l", m.link).apply { if (!m.extras.empty) put("x", m.extras.encode()) })
+        for (m in messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("w", m.who.name).put("t", m.text).put("at", m.time).put("l", m.link).apply { m.memory?.let { put("m", it) }; if (!m.extras.empty) put("x", m.extras.encode()) })
         Thread { runCatching { file.writeText(arr.toString()) } }.start()
     }
 
@@ -225,7 +228,7 @@ class ChatLog(private val ctx: Context) {
         synchronized(list) {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at")).also { it.link = o.optString("l"); if (o.has("x")) it.extras = Extras.decode(o.getString("x")) }
+                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at")).also { it.link = o.optString("l"); if (o.has("m")) it.memory = o.getString("m"); if (o.has("x")) it.extras = Extras.decode(o.getString("x")) }
             }
         }
     }

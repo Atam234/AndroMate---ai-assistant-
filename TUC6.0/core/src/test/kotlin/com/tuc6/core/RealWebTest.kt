@@ -18,7 +18,10 @@ class RealWebTest {
         LookUp("how to create a GitHub account", how = "gumawa ng GitHub account", site = "github.com", pages = listOf("https://docs.github.com/en/get-started/start-your-journey/creating-an-account-on-github")),
         LookUp("how to reset forgotten Google account password", how = "palitan ang nakalimutang password sa Google", site = "google.com", pages = listOf("https://support.google.com/accounts/answer/41078", "https://support.google.com/accounts/answer/7682439")),
         LookUp("Mayon Volcano", pictures = true),
-        LookUp("what is the tallest mountain in the Philippines"),
+        LookUp("what is the tallest mountain in the Philippines", quick = true),
+        LookUp("solar panel price Philippines"),
+        LookUp("pinakamagandang beach sa Pilipinas", more = listOf("best beaches in the Philippines", "most beautiful beach Philippines travel guide", "magandang beach Pilipinas")),
+        LookUp("artificial intelligence", news = true),
     )
 
     @Test fun whatTheWebGives() {
@@ -29,7 +32,7 @@ class RealWebTest {
             val stages = mutableListOf<String>()
             val t = System.nanoTime()
             val f = Study(UrlFetch()).find(l) { stages += it }
-            out.append("\n######## ${l.query}: ${(System.nanoTime() - t) / 1_000_000} ms, ${f.hits.size} hits, ${f.pages.size} pages, ${f.pics.size} pictures; $stages\n")
+            out.append("\n######## ${l.query}: ${(System.nanoTime() - t) / 1_000_000} ms, ${f.hits.size} hits, ${f.pages.size} pages, ${f.pics.size} pictures, ${f.hits.map { com.tuc6.core.web.Address.site(com.tuc6.core.web.Address.host(it.link)) }.distinct().size} websites; $stages\n")
             f.hits.forEach { out.append("hit  ${it.link}  |  ${it.title}\n") }
             f.pics.forEach { out.append("pic  ${it.url}\n     thumb ${it.thumb}\n     ${it.title} | near: ${it.near.take(90)} | ${it.w}x${it.h} | ${it.page}\n") }
             out.append(Writer.user("test", l, f, f.pics)).append('\n')

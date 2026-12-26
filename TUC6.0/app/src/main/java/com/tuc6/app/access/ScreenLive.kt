@@ -66,8 +66,8 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
     /** Puts the talk's strip back, unless an order at work (or its question) has it. */
     fun bar() { if (!svc.busy) svc.agentBar.live(head, words) }
 
-    override val tools: List<LiveTool> = LiveTools.screen()
-    override fun system() = LiveTools.system(canDo = true, svc.tuc.answerLanguage, name)
+    override val tools: List<LiveTool> = LiveTools.screen(svc.tuc.memories.on)
+    override fun system() = LiveTools.system(canDo = true, svc.tuc.answerLanguage, name, svc.tuc.memories.told)
 
     override suspend fun look(): LiveTalk.Picture? {
         if (chat.isOpen || svc.busy) return null // the chat is no screen to talk about, and an order needs the screen for itself
@@ -156,6 +156,7 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
         LiveTools.STOP -> stopNow()
         LiveTools.SCROLL -> scroll(call.args, words)
         LiveTools.DO -> perform(call.args["order"].orEmpty().trim(), words)
+        LiveTools.REMEMBER -> svc.tuc.memories.live(call.args["fact"].orEmpty().trim(), words)
         LiveTools.END -> { svc.later(1500) { if (svc.living) svc.toggleLive() }; LiveResult("It ends now.", quiet = true) }
         else -> LiveResult("There is no such tool.")
     }

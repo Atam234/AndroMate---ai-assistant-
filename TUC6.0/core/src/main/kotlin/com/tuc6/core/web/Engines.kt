@@ -13,22 +13,36 @@ import java.net.URLEncoder
 
 /**
  * Search engines that answer a phone without a key: how each is asked and how its answer is read,
- * learned from ddgs (DuckDuckGo, Bing, Mojeek) and bing-image-search-mcp. Any of them may be away or
+ * learned from ddgs (DuckDuckGo, Bing, Mojeek, Yahoo, Brave) and bing-image-search-mcp. Any of them may be away or
  * have changed its page; [Study] asks several at once and lives without the rest.
  */
 object Engines {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    fun duckUrl(q: String) = "https://html.duckduckgo.com/html/?kl=wt-wt&q=" + enc(q)
+    /** [from]: the results after so many (the second page: 10). */
+    fun duckUrl(q: String, from: Int = 0) = "https://html.duckduckgo.com/html/?kl=wt-wt&q=" + enc(q) + if (from > 0) "&s=$from&dc=${from + 1}" else ""
+    /** Always ten, whatever count is asked for: more come only from asking in other words. */
     fun bingUrl(q: String) = "https://www.bing.com/search?format=rss&count=10&q=" + enc(q)
-    fun mojeekUrl(q: String) = "https://www.mojeek.com/search?q=" + enc(q)
+    fun mojeekUrl(q: String, from: Int = 0) = "https://www.mojeek.com/search?q=" + enc(q) + if (from > 0) "&s=${from + 1}" else ""
+    fun yahooUrl(q: String) = "https://search.yahoo.com/search?p=" + enc(q)
+    fun braveUrl(q: String) = "https://search.brave.com/search?source=web&q=" + enc(q)
     /** Pictures fit for everyone (strict). */
     fun bingPicturesUrl(q: String) = "https://www.bing.com/images/async?async=1&first=1&count=35&adlt=strict&q=" + enc(q)
     fun duckTokenUrl(q: String) = "https://duckduckgo.com/?iax=images&ia=images&q=" + enc(q)
+    fun duckNewsUrl(q: String, token: String) = "https://duckduckgo.com/news.js?l=wt-wt&o=json&noamp=1&p=1&q=" + enc(q) + "&vqd=" + enc(token)
     fun duckPicturesUrl(q: String, token: String) = "https://duckduckgo.com/i.js?o=json&l=wt-wt&p=1&q=" + enc(q) + "&vqd=" + enc(token)
 
     /** Wikimedia's own picture collection, asked in the way meant for programs. */
-    fun commonsUrl(q: String) = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=960&gsrsearch=" + enc("$q filetype:bitmap")
+    fun commonsUrl(q: String) = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=30&prop=imageinfo&iiprop=url%7Csize%7Cmime&iiurlwidth=960&gsrsearch=" + enc("$q filetype:bitmap")
+
+    /** Openverse: pictures under a free licence out of many collections, also meant for programs. */
+    fun openverseUrl(q: String) = "https://api.openverse.org/v1/images/?page_size=20&mature=false&q=" + enc(q)
+
+    fun openverse(json: String): List<Pic> = ((JsonTools.json.parseToJsonElement(json) as? JsonObject)?.get("results") as? JsonArray).orEmpty().mapNotNull { r ->
+        val o = r as? JsonObject ?: return@mapNotNull null
+        fun n(k: String) = (o[k] as? JsonPrimitive)?.intOrNull ?: 0
+        pic(str(o, "url"), str(o, "thumbnail"), str(o, "foreign_landing_url"), str(o, "title"), n("width"), n("height"))
+    }
 
     fun commons(json: String): List<Pic> {
         val pages = ((JsonTools.json.parseToJsonElement(json) as? JsonObject)?.get("query") as? JsonObject)?.get("pages") as? JsonObject ?: return emptyList()
@@ -62,6 +76,20 @@ object Engines {
         Hit(a.text().trim(), Address.host(at), li.selectFirst("p.s")?.text().orEmpty().take(400), link = at)
     }
 
+    /** Yahoo's links go through its own ".../RU=(the address)/RK=...". */
+    fun yahoo(html: String): List<Hit> = Jsoup.parse(html).select("div[class*=relsrch]").mapNotNull { r ->
+        val a = r.selectFirst("div[class*=Title] a[href]") ?: return@mapNotNull null
+        val at = Address.safe(Regex("/RU=([^/]+)/").find(a.attr("href"))?.groupValues?.get(1)?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() } ?: a.attr("href")) ?: return@mapNotNull null
+        val title = (r.selectFirst("div[class*=Title] h3") ?: a).text().trim()
+        Hit(title, Address.host(at), r.selectFirst("div[class*=Text]")?.text().orEmpty().take(400), link = at).takeIf { title.isNotEmpty() && Address.site(it.source) !in setOf("yahoo.com", "bing.com") }
+    }
+
+    fun brave(html: String): List<Hit> = Jsoup.parse(html).select("div[data-type=web]").mapNotNull { r ->
+        val a = r.select("a[href]").firstOrNull { it.selectFirst("div[class*=title]") != null } ?: return@mapNotNull null
+        val at = Address.safe(a.attr("href")) ?: return@mapNotNull null
+        Hit(a.select("div[class*=title]").last()!!.text().trim(), Address.host(at), r.selectFirst("div[class*=snippet] div[class*=content]")?.text().orEmpty().take(400), link = at)
+    }
+
     /** Every result of Bing's pictures carries its facts as JSON in the attribute "m". */
     fun bingPictures(html: String): List<Pic> = Jsoup.parse(html).select("a.iusc[m]").mapNotNull { a ->
         val m = runCatching { JsonTools.json.parseToJsonElement(a.attr("m")) as? JsonObject }.getOrNull() ?: return@mapNotNull null
@@ -76,6 +104,16 @@ object Engines {
         val o = r as? JsonObject ?: return@mapNotNull null
         fun n(k: String) = (o[k] as? JsonPrimitive)?.intOrNull ?: 0
         pic(str(o, "image"), str(o, "thumbnail"), str(o, "url"), str(o, "title"), n("width"), n("height"))
+    }
+
+    /** The news, most of it with the picture its paper gave it. */
+    fun duckNews(json: String): List<Pair<Hit, Pic?>> = ((JsonTools.json.parseToJsonElement(json) as? JsonObject)?.get("results") as? JsonArray).orEmpty().mapNotNull { r ->
+        val o = r as? JsonObject ?: return@mapNotNull null
+        val at = Address.safe(str(o, "url")) ?: return@mapNotNull null
+        fun words(k: String) = Jsoup.parse(str(o, k)).text().trim()
+        val title = words("title").ifBlank { return@mapNotNull null }
+        val time = (o["date"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()?.let(java.time.Instant::ofEpochSecond)
+        Hit(title, words("source").ifBlank { Address.host(at) }, words("excerpt").take(400), time, at) to pic(str(o, "image"), str(o, "image"), at, title, 0, 0)
     }
 
     private fun str(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()

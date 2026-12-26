@@ -1,6 +1,8 @@
 package com.tuc6.core.agent
 
 import com.tuc6.core.hear.Hearing
+import com.tuc6.core.memory.Memory
+import com.tuc6.core.memory.MemoryIntent
 import com.tuc6.core.web.LookUp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -52,13 +54,17 @@ object Mind {
         data class Learn(val what: LookUp) : Wish()
         /** Lead them through it on the screen in front; [goal] may be "". */
         data class Lead(val goal: String) : Wish()
+        /** Something for his memory of them. */
+        data class Memo(val what: MemoryIntent) : Wish()
         data object Stop : Wish()
     }
 
     /** What came back: something to do, or words. */
     sealed class Reply {
-        data class Act(val wish: Wish) : Reply()
-        data class Say(val text: String) : Reply()
+        /** What they told about themselves in passing, and is worth remembering; "" for nothing. */
+        abstract val keep: String
+        data class Act(val wish: Wish, override val keep: String = "") : Reply()
+        data class Say(val text: String, override val keep: String = "") : Reply()
     }
 
     /** What the phone does by itself, as told to the model. Each line's examples are understood by [QuickCommand] (a test sees to it). */
@@ -73,8 +79,8 @@ object Mind {
         "call Ana", "text Ana: I am on my way", "whatsapp Ana: I am on my way", "play lofi music on youtube", "google weather in Manila", "navigate to SM North", "restart phone", "shutdown",
     )
 
-    /** Who Jarvis is and the two ways to reply. [language]: what to answer in; [about]: the phone now. */
-    fun system(language: String, apps: List<String>, about: String = "", whispered: Boolean = false): String = buildString {
+    /** Who Jarvis is and the two ways to reply. [language]: what to answer in; [about]: the phone now; [memory]: what he knows of them, null when he is not to remember. */
+    fun system(language: String, apps: List<String>, about: String = "", whispered: Boolean = false, memory: String? = null): String = buildString {
         append("You are Jarvis (the app is called TUC6.0), the assistant that runs this person's Android phone. Each time they speak, reply in exactly ONE of two ways.\n\n")
         append("1. WORDS, when they talk with you or ask something you know: the answer itself, in $language. Correct, clear and friendly; a sentence or two for a simple question, as much as it takes for a hard one. ")
         append("You do not see their screen here, so never make up what is on it.\n\n")
@@ -82,7 +88,8 @@ object Mind {
         append("{\"kind\":\"do\",\"orders\":[\"scroll up\"]}   the phone does this by itself. One or more of these orders, in English, in the order they should happen, written exactly like these: ")
         append(CAN.joinToString("; ")).append(". Keep names, messages and searches in the user's own words.\n")
         append("{\"kind\":\"look_up\",\"query\":\"...\",\"news\":false}   something to be found out on the internet: they say research, search, look up or hanapin (outside an app), or it is about news, prices, results, people or anything that may have changed lately. ")
-        append("The query is what you would type into Google; news: true for the news. Add \"pictures\":true when they want to see pictures of it.\n")
+        append("The query is what you would type into Google; news: true for the news. Add \"pictures\":true when they want to see pictures of it; \"quick\":true when one small fact is all they want (a price, a date, a score, the weather); ")
+        append("else \"more\":[\"...\",\"...\"] with the same question in two or three other wordings, English ones among them; and \"sites\":20 or \"shots\":15 when they say how many websites or pictures.\n")
         append("{\"kind\":\"how_to\",\"goal\":\"...\",\"query\":\"...\",\"site\":\"...\"}   they want to learn how something is done on a website, in an app, online or on the phone (turuan mo ako, paano mag-, how do I, ano ang gagawin para), and not to have it done for them. ")
         append("goal: what they want to get done, complete, in their words; query: what to type into a search engine to find good instructions, in English, with the name of the website or app; site: the website's address when you are sure of it, else leave it out.\n")
         append("{\"kind\":\"guide\",\"goal\":\"...\"}   they want to be led through the screen in front of them, or ask what to do on it now (ano ang gagawin ko dito, gabayan mo ako, what next).\n")
@@ -90,7 +97,9 @@ object Mind {
         append("{\"kind\":\"show\",\"thing\":\"...\"}   they want to be shown where something is on the screen, not to have it tapped.\n")
         append("{\"kind\":\"see\"}   a question about what is on the screen now.\n")
         append("{\"kind\":\"read\",\"whole\":true}   read the screen aloud; whole: the entire page.\n")
-        append("{\"kind\":\"stop\"}   end what is being done now.\n\n")
+        append("{\"kind\":\"stop\"}   end what is being done now.\n")
+        if (memory != null) append("{\"kind\":\"remember\",\"fact\":\"...\"}   they ask you to remember something: that, as one full sentence in their own words. {\"kind\":\"forget\",\"what\":\"...\"}   they want something you remember forgotten. {\"kind\":\"memory\"}   they ask what you remember about them.\n")
+        append('\n')
         append("Words do nothing on the phone; only the JSON does. So never write that you will do, open or search something, and never tell them what to say or type to get it done: give the JSON.\n\n")
         append("How to understand them:\n")
         append("- They speak Tagalog, Taglish or English. pataas, paitaas, taas, akyat = up; pababa, ibaba, baba = down; kaliwa = left; kanan = right; konti = a little; tuloy-tuloy = keep going; tigil, hinto, tama na, wag na = stop. \"Scroll up\" shows what is higher on the page.\n")
@@ -103,6 +112,9 @@ object Mind {
         append("- Prefer do over work whenever its orders are enough. Opening an app and then doing something inside it is work.\n")
         append("- Never add anything they did not ask for. Being asked where something is, is never a wish to have it opened.\n")
         append("- When it is truly unclear what they want, ask one short question, in words.\n")
+        if (memory != null) append("\nYour memory of them: when they tell you, in passing, something about themselves that will still be true and useful next month (their name, who somebody is to them, where they live or work, what they like, own or cannot eat, how they want you to answer), add one last line after your reply, also after JSON: [[remember: that one thing, as a full sentence in their own words]]. ")
+            .append("Most of the time there is nothing to add. Never for a question, an order, a mood or a plan of today, something you know already, or a password, code, card or ID number.\n")
+        if (!memory.isNullOrBlank()) append(memory).append('\n')
         if (apps.isNotEmpty()) append("\nApps on this phone: ").append(apps.take(MAX_APPS).joinToString(", ") { it.replace(Regex("[\\n\\r,]+"), " ").take(28) }).append('\n')
         if (about.isNotBlank()) append("\nThis phone now: ").append(about).append('\n')
     }
@@ -128,18 +140,19 @@ object Mind {
 
     /** The words in what has arrived so far, for showing while they are being written; null while it is, or may become, something to do. */
     fun words(soFar: String): String? {
-        val t = soFar.trimStart()
+        val t = Memory.bare(soFar).trimStart()
         if (t.isEmpty() || t[0] == '{' || t[0] == '`' || t[0] == '[') return null
         return t.substringBefore("{\"").substringBefore("```").trim().ifEmpty { null }
     }
 
     /** The whole reply, held against what was [said]; null when it makes no sense. */
     fun read(reply: String, said: String): Reply? {
-        val t = reply.trim()
-        if (t.isEmpty()) return null
-        if ("\"kind\"" in t) parse(t, said)?.let { return if (it is Wish.Ask) Reply.Say(it.question) else Reply.Act(check(it, said)) }
+        val keep = Memory.fit(Memory.tagged(reply), said)
+        val t = Memory.bare(reply).trim()
+        if (t.isEmpty()) return if (keep.isEmpty()) null else Reply.Act(Wish.Memo(MemoryIntent.Remember(keep)))
+        if ("\"kind\"" in t) parse(t, said)?.let { return if (it is Wish.Ask) Reply.Say(it.question, keep) else Reply.Act(check(it, said), if (it is Wish.Memo) "" else keep) }
         val text = words(t) ?: return null
-        return unkept(said, text)?.let { Reply.Act(check(it, said)) } ?: Reply.Say(text)
+        return unkept(said, text)?.let { Reply.Act(check(it, said), keep) } ?: Reply.Say(text, keep)
     }
 
     /**
@@ -183,10 +196,21 @@ object Mind {
             "see" -> Wish.See(said)
             "read" -> Wish.Read((o["whole"] as? JsonPrimitive)?.booleanOrNull ?: false)
             "talk" -> Wish.Talk(said)
-            "look_up", "lookup", "search" -> LookUp(str("query").ifBlank { LookUp.of(said)?.query.orEmpty() }, (o["news"] as? JsonPrimitive)?.booleanOrNull ?: false, pictures = (o["pictures"] as? JsonPrimitive)?.booleanOrNull ?: false).takeIf { it.query.isNotBlank() || it.news }?.let { Wish.Find(it) }
+            "look_up", "lookup", "search" -> {
+                val own = LookUp.of(said)
+                fun on(k: String) = (o[k] as? JsonPrimitive)?.booleanOrNull ?: false
+                // How many they want is what they said, if they said it.
+                fun many(k: String, said: Int?) = said?.takeIf { it > 0 } ?: (o[k] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.coerceIn(0, 100) ?: 0
+                val more = (o["more"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }.take(3)
+                LookUp(str("query").ifBlank { own?.query.orEmpty() }, on("news"), pictures = on("pictures"), quick = on("quick") && !on("news") && own == null, more = more, sites = many("sites", own?.sites), shots = many("shots", own?.shots))
+                    .takeIf { it.query.isNotBlank() || it.news }?.let { Wish.Find(it) }
+            }
             "how_to", "howto", "teach" -> str("goal").ifBlank { said }.let { g -> Wish.Learn(LookUp(str("query").ifBlank { g }, how = g, site = str("site").takeIf { com.tuc6.core.web.Address.said(it) != null }.orEmpty())) }
             "guide", "lead" -> Wish.Lead(str("goal"))
             "stop" -> Wish.Stop
+            "remember" -> Memory.fit(str("fact"), said).takeIf { it.isNotEmpty() }?.let { Wish.Memo(MemoryIntent.Remember(it)) }
+            "forget" -> str("what").let { Wish.Memo(if (it.isBlank()) MemoryIntent.ForgetLast else MemoryIntent.Forget(it)) }
+            "memory" -> Wish.Memo(MemoryIntent.Tell)
             "ask" -> str("say").takeIf { it.isNotBlank() }?.let { Wish.Ask(it) }
             else -> null
         }
