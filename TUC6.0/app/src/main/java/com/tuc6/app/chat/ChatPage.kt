@@ -46,6 +46,9 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
     /** How many of the latest messages are on the page; older ones come with "Earlier messages". */
     private var page = step
 
+    /** The conversation that is on the page. */
+    private var of = 0L
+
     fun onChat(m: ChatLog.Msg?) {
         if (m == null) { render(); return }
         val v = views[m.id]
@@ -70,6 +73,7 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
     fun again() { shown = -1; render() }
 
     fun render() {
+        if (of != log.chat.id) { of = log.chat.id; page = step; shown = -1; unfolded.clear() }
         val all = log.messages
         val msgs = all.takeLast(page)
         if (all.size == shown && msgs.all { views.containsKey(it.id) }) { msgs.forEach { m -> views[m.id]?.let { bind(it, m) } }; return }
@@ -92,6 +96,7 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
                 lp.gravity = Gravity.END; lp.marginStart = dp(48)
                 box.background = ButtonDrawable(ctx, Hud.CYAN, solid = true)
                 box.setPadding(dp(14), dp(10), dp(14), dp(10))
+                box.addView(Hud.label(HudTextView(ctx), mono = true, sizeSp = 10f, color = Hud.CYAN).apply { text = "CAMERA"; tag = "camera"; setPadding(0, 0, 0, dp(2)); visibility = View.GONE })
             }
             ChatLog.Who.TUC -> {
                 lp.gravity = Gravity.START; lp.marginEnd = dp(28)
@@ -199,6 +204,7 @@ class ChatPage(private val ctx: Context, private val small: Boolean = false, pri
     private fun bind(v: View, m: ChatLog.Msg) {
         val box = v as LinearLayout
         fill(box.findViewWithTag("body"), m)
+        box.findViewWithTag<View>("camera")?.visibility = if (m.camera) View.VISIBLE else View.GONE
         fillMore(box.findViewWithTag("more"), m)
         // Pictures need the room; a line of words does not.
         val wide = if (!m.extras.empty) -1 else -2

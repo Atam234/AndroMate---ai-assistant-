@@ -66,6 +66,7 @@ data class LookUp(
         /** Words of every other instruction: a page that shares only these with the question is about something else. */
         private val COMMON = setOf("create", "make", "new", "account", "accounts", "website", "site", "page", "online", "app", "apps", "screenshot", "sign", "signup", "login", "log", "register", "registration", "free", "guide", "tutorial", "best", "get", "set", "setup", "open", "start", "add", "change", "find", "help", "easy", "official", "web", "internet", "picture", "pictures", "photo", "photos", "image", "images", "gumawa", "mag", "pag", "sa", "na", "ng", "gawin")
         private val SMALL = setOf("a", "an", "to", "of", "in", "on", "at", "is", "do", "i", "my", "ng", "sa", "na", "it", "ito", "iyan", "iyon", "yan", "yun", "who", "when", "why", "where", "which", "sino", "saan", "bakit", "kailan", "alin", "the", "and", "for", "with", "how", "what", "from", "your", "you", "can", "does", "did", "are", "was", "that", "this", "into", "using", "use", "phone", "android", "mobile", "ang", "mga", "paano", "ako", "ano", "para", "kung", "step", "steps")
+        private val POINTS = setOf("doon", "dun", "diyan", "dyan", "dito", "rito", "iyan", "yan", "iyon", "yun", "yon", "ito", "to", "niyan", "nyan", "nito", "niyon", "noon", "pa", "iba", "ibang", "isa", "pang", "that", "this", "it", "those", "these", "them", "there", "more", "else", "other")
         private const val SEEN = "(?:pictures?|pics?|photos?|images?|larawan|litrato|imahe)"
         private val LOOKS = listOf(
             Regex("^(?:ipakita|pakita|pakipakita|ipakita mo|pakita mo|show|show me|hanap|hanapin|hanapan|maghanap|magpakita|kumuha|ikuha|kuhanan|find|find me|get|get me|search|search for|bigyan|give me|gusto ko ng|gusto kong makita ang|i want to see|let me see)\\b(?: mo| ka| pa| nga| naman| po| ako| sa akin| sakin| me| us| ng| ang| a| the| some| mga)*\\s+$SEEN (?:ng|ni|nina|of|sa|nila|para sa)(?: mga| the| a| an| isang)* (.+)$"),
@@ -129,6 +130,8 @@ data class LookUp(
             q = FILLER.replace(q, " ").replace(Regex("(?<=\\s|^)(?:mag|i|pag)?-(?=\\s|$)"), " ").replace(Regex("\\b(?:mag|pag)\\b"), " ").replace(Regex("\\s+"), " ").trim(' ', '-', '.')
             repeat(2) { q = EDGE.replace(q, "").trim(' ', '-', '.') }
             if (q.isEmpty() && !news) return null
+            // "Mag-research ka pa tungkol doon": what "doon" is stands in what was said before, and the AI knows that.
+            if (!news && q.split(' ').all { it in POINTS }) return null
             return LookUp(asWritten(q, said), news).counted()
         }
 

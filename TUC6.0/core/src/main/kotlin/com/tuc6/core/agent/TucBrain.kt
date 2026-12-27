@@ -27,6 +27,9 @@ import com.tuc6.core.tour.Inventory
 import com.tuc6.core.tour.TourItem
 import com.tuc6.core.web.Aim
 import com.tuc6.core.web.Card
+import com.tuc6.core.talk.NoteTaker
+import com.tuc6.core.talk.Past
+import com.tuc6.core.talk.Turn
 import com.tuc6.core.web.Draw
 import com.tuc6.core.web.Found
 import com.tuc6.core.web.LookUp
@@ -151,9 +154,8 @@ class TucBrain(
      * What to type into a search engine to learn how [goal] is done, and on which website it is, if
      * that is certain. Words said in Tagalog find little; the instructions are mostly in English.
      */
-    fun searchFor(goal: String, history: List<Pair<String, String>> = emptyList()): LookUp {
-        val before = history.takeLast(2).joinToString("") { (q, a) -> "User: ${q.take(200)}\nJarvis: ${a.take(300)}\n" }
-        val ask = (if (before.isBlank()) "" else "Said before:\n$before\n") + "Someone wants to learn this: \"${goal.take(300)}\"\n" +
+    fun searchFor(goal: String, past: Past = Past.NONE): LookUp {
+        val ask = past.told("Jarvis") + "Someone wants to learn this: \"${goal.take(300)}\"\n" +
             "Reply with only JSON: {\"goal\":\"what they want to get done, complete, in their own language\",\"query\":\"what to type into a search engine to find good step-by-step instructions, in English, with the name of the website or app if there is one, at most 9 words\",\"screen\":true when it is done on a website, in an app or on the phone, false when it is done by hand or elsewhere,\"site\":\"the address of the website it is done on, only when certain, else empty\",\"pages\":[\"full address of a page on that website's own help or sign-up pages that explains it; at most 3, only ones you know, else none\"]}"
         val o = AgentParser.firstObject(talker.ask(VisionRequest("", ask, null, 0, 0, Thinking.MINIMAL, patienceMs = HURRY_MS))) ?: return LookUp(goal, how = goal, real = Teach.real(goal))
         fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
@@ -163,9 +165,9 @@ class TucBrain(
     }
 
     /** The answer out of all that was [found], with pictures from the [sheet] ([pics], as numbered on it) where they belong. */
-    fun write(asked: String, l: LookUp, found: Found, pics: List<Pic>, sheet: Sheet?, apps: List<String> = emptyList(), onText: (String) -> Unit = {}): String {
+    fun write(asked: String, l: LookUp, found: Found, pics: List<Pic>, sheet: Sheet?, apps: List<String> = emptyList(), past: Past = Past.NONE, onText: (String) -> Unit = {}): String {
         val lesson = l.how.isNotBlank() || l.explain
-        val req = VisionRequest(Writer.system(l, language, pics.size, apps) + known, Writer.user(asked, l, found, pics), sheet?.jpeg, sheet?.width ?: 0, sheet?.height ?: 0, if (lesson) Thinking.LOW else Thinking.MINIMAL, maxTokens = 12_000)
+        val req = VisionRequest(Writer.system(l, language, pics.size, apps) + known, Writer.user(asked, l, found, pics, past = past), sheet?.jpeg, sheet?.width ?: 0, sheet?.height ?: 0, if (lesson) Thinking.LOW else Thinking.MINIMAL, maxTokens = 12_000)
         // Steps have to be right: the better model writes them.
         return (if (lesson) brain else talker).stream(req) { onText(it.trim()) }.trim()
     }
@@ -219,12 +221,12 @@ class TucBrain(
         return Inventory.merge(Inventory.parse(reply, space, frame), frame, max)
     }
 
-    /** [history]: earlier (question, answer) turns of the same chat, so follow-ups like "and then?" work. */
-    fun ask(question: String, frame: Frame, history: List<Pair<String, String>> = emptyList()): Answer {
+    /** [past]: the conversation so far, so follow-ups like "and then?" work. */
+    fun ask(question: String, frame: Frame, past: Past = Past.NONE): Answer {
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
         val many = Mentions.wantsMany(question)
         val reply = brain.ask(
-            VisionRequest(Prompts.system(frame.source, space, language, many) + known, Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, thinking(question)),
+            VisionRequest(Prompts.system(frame.source, space, language, many) + known, Prompts.user(question, frame, space, past), frame.jpeg, frame.width, frame.height, thinking(question)),
         )
         val limit = if (many) Mentions.MAX_MANY else maxMarks
         val marks = dedupe(GroundingParser.parse(reply, space).take(limit).mapNotNull { place(it, frame) })
@@ -247,7 +249,7 @@ class TucBrain(
      * the model names a thing by the words on it.
      */
     fun look(
-        question: String, frame: Frame, history: List<Pair<String, String>> = emptyList(), words: () -> List<UiElement> = { emptyList() },
+        question: String, frame: Frame, past: Past = Past.NONE, words: () -> List<UiElement> = { emptyList() },
         onMarks: (List<PlacedMark>) -> Unit = {}, onText: (String) -> Unit = {},
     ): Answer {
         val space = Wire.coordSpace(brain.config, frame.width, frame.height)
@@ -256,7 +258,7 @@ class TucBrain(
         val read by lazy { Frame(frame.source, frame.width, frame.height, null, words()) }
         fun marks(reply: String) = dedupe(GroundingParser.parse(reply, space).take(limit).mapNotNull { m -> snapper.place(m, if (m.target is MarkTarget.Place) frame else read) })
         var shown = 0
-        val req = VisionRequest(Prompts.camera(space, language, many) + known, Prompts.user(question, frame, space, history), frame.jpeg, frame.width, frame.height, thinking(question))
+        val req = VisionRequest(Prompts.camera(space, language, many) + known, Prompts.user(question, frame, space, past), frame.jpeg, frame.width, frame.height, thinking(question))
         val reply = brain.stream(req) { soFar ->
             val whole = soFar.replace(OPEN_TAG, "")
             if (whole.count { it == ']' } > shown) { shown = whole.count { it == ']' }; marks(whole).takeIf { it.isNotEmpty() }?.let(onMarks) }
@@ -286,12 +288,19 @@ class TucBrain(
      * [about] tells the model what this phone and TUC can do, so it can say how to ask for it.
      * [onText] gets the answer so far while it is being written, on a background thread.
      */
-    fun chat(question: String, history: List<Pair<String, String>> = emptyList(), about: String = "", onText: (String) -> Unit = {}): String {
+    fun chat(question: String, past: Past = Past.NONE, about: String = "", onText: (String) -> Unit = {}): String {
         fun clean(t: String) = GroundingParser.speakable(t).ifBlank { t.trim() }
-        val req = VisionRequest(Prompts.chat(language, about) + known, Prompts.chatTurns(question, history), null, 0, 0, thinking(question))
+        val req = VisionRequest(Prompts.chat(language, about) + known, Prompts.chatTurns(question, past), null, 0, 0, thinking(question))
         // A hard question goes to the better model, which may think for a moment; it still writes as it goes.
         return clean((if (Depth.hard(question)) brain else talker).stream(req) { onText(clean(it)) })
     }
+
+    /**
+     * The older part of a conversation, folded into its notes: [notes] so far and the [turns] that leave
+     * the window now. Done by the quick model while nobody waits; null when what came back is no use.
+     */
+    fun notes(notes: String, turns: List<Turn>): NoteTaker.Taken? =
+        NoteTaker.read(talker.ask(VisionRequest("", NoteTaker.ask(notes, turns), null, 0, 0, Thinking.MINIMAL, maxTokens = 2_500)), notes, turns)
 
     private fun thinking(question: String) = if (Depth.hard(question)) Thinking.LOW else Thinking.MINIMAL
 

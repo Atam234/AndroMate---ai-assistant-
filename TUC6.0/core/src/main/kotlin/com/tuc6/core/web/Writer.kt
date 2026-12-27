@@ -1,5 +1,7 @@
 package com.tuc6.core.web
 
+import com.tuc6.core.talk.Past
+
 /**
  * What the AI is told when it writes an answer out of what was found: sources by number after what
  * they say, pictures by number under the words that explain them, with what to point at on each
@@ -78,7 +80,8 @@ object Writer {
     }
 
     /** What was found, by number, with as much of each page as there is room for. */
-    fun user(asked: String, l: LookUp, found: Found, pics: List<Pic>, now: java.time.Instant = java.time.Instant.now()) = buildString {
+    fun user(asked: String, l: LookUp, found: Found, pics: List<Pic>, now: java.time.Instant = java.time.Instant.now(), past: Past = Past.NONE) = buildString {
+        if (!past.empty) append("Your conversation with them before this, only to understand what they mean and what they know already:\n<before>\n").append(past.told().trim()).append("\n</before>\n\n")
         append("They said: ").append(asked.take(500)).append('\n')
         if (l.how.isNotBlank()) append("What they want to do: ").append(l.how.take(300)).append('\n')
         append("Looked up: ").append(l.query.ifBlank { "today's headlines in the Philippines" }).append("\n")

@@ -4,6 +4,8 @@ import com.tuc6.core.hear.Hearing
 import com.tuc6.core.memory.Memory
 import com.tuc6.core.memory.MemoryIntent
 import com.tuc6.core.web.LookUp
+import com.tuc6.core.talk.Past
+import com.tuc6.core.talk.Squeeze
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -16,8 +18,8 @@ data class Now(
     val doing: String = "",
     /** The app in front. */
     val app: String = "",
-    /** The last exchanges, oldest first: what the user said, what TUC answered. */
-    val turns: List<Pair<String, String>> = emptyList(),
+    /** The conversation so far ([com.tuc6.core.talk.Window]). */
+    val past: Past = Past.NONE,
     /** An order that stopped on a question to the user, and that question. */
     val asked: String = "",
 )
@@ -111,6 +113,7 @@ object Mind {
         append("- A correction (\"hindi, pataas\", \"no, the other one\", \"mali\") changes the last order: give the corrected order in full. \"Ulit\", \"isa pa\", \"more\" repeat it. \"Gawin mo na\", \"sige\" and \"oo\" after you spoke of doing something mean: do it now.\n")
         append("- A complaint is a wish: \"ang dilim\" wants more brightness, \"ang ingay\" less volume, \"ang init ng phone\" the apps closed.\n")
         append("- Prefer do over work whenever its orders are enough. Opening an app and then doing something inside it is work.\n")
+        append("- What you two said earlier (\"ano ang pinag-usapan natin\", \"yung sinabi mo kanina\") stands in the conversation given to you: answer from it, in words, and never look it up on the web.\n")
         append("- Never add anything they did not ask for. Being asked where something is, is never a wish to have it opened.\n")
         append("- When it is truly unclear what they want, ask one short question, in words.\n")
         if (memory != null) append("\nYour memory of them: when they tell you, in passing, something about themselves that will still be true and useful next month (their name, who somebody is to them, where they live or work, what they like, own or cannot eat, how they want you to answer), add one last line after your reply, also after JSON: [[remember: that one thing, as a full sentence in their own words]]. ")
@@ -122,15 +125,11 @@ object Mind {
 
     /** What is said now, and what goes before it. */
     fun turn(said: String, now: Now): String = buildString {
-        if (now.turns.isNotEmpty()) {
-            append("Said before (oldest first):\n")
-            for ((q, a) in now.turns.takeLast(6)) append("User: ").append(clip(q, 500)).append("\nYou: ").append(clip(a, 700)).append('\n')
-            append('\n')
-        }
+        append(now.past.told())
         append("Now").append(if (now.doing.isBlank()) ": you are doing nothing." else ": you are ${now.doing}.").append('\n')
         if (now.asked.isNotBlank()) append("You are waiting for an answer to: ").append(clip(now.asked, 300)).append(". If this is that answer, give the whole order again with it filled in, as work.\n")
         if (now.app.isNotBlank()) append("App in front: ").append(now.app).append('\n')
-        append("\nThe user says now: ").append(clip(said, 2000))
+        append("\nThe user says now: ").append(Squeeze.cut(said.trim(), LONGEST))
     }
 
     /** What follows [system] when the words come as a recording: they are written down first, then replied to. [guess]: a first write-up of it. */
@@ -259,5 +258,8 @@ object Mind {
 
     private const val MAX_ORDERS = 5
     private const val MAX_APPS = 70
+    /** The most of what is said at once, in tokens: a long text may be pasted in to be worked on. */
+    private const val LONGEST = 8_000
+
     private fun clip(s: String, n: Int) = s.replace(Regex("\\s+"), " ").trim().let { if (it.length <= n) it else it.take(n) + "…" }
 }

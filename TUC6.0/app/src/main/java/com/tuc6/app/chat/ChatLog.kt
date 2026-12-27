@@ -7,24 +7,31 @@ import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import com.tuc6.app.tuc
+import com.tuc6.core.talk.Across
+import com.tuc6.core.talk.Notes
+import com.tuc6.core.talk.Past
+import com.tuc6.core.talk.TalkIntent
+import com.tuc6.core.talk.When
+import com.tuc6.core.talk.Window
 import com.tuc6.core.web.Extras
 import com.tuc6.core.web.Rich
-import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * The one conversation with Jarvis, whoever adds to it: the chat screen in the app, the wake word
- * in any other app, the agent's progress. Kept on the phone (the last 300 messages) so it is still
- * there when the app opens again. Every change is told to the listeners on the main thread.
+ * The conversation with Jarvis that is open now, whoever adds to it: the chat screen in the app, the
+ * wake word in any other app, the camera, the agent's progress. It is one of many, all kept on the
+ * phone ([Chats]). Every change is told to the listeners on the main thread.
  */
 class ChatLog(private val ctx: Context) {
     enum class Who { USER, TUC, SYSTEM }
     enum class State { IDLE, LISTENING, THINKING, ACTING, LIVE }
 
-    inner class Msg internal constructor(val id: Long, val who: Who, text: String, val time: Long) {
+    /** [home]: the conversation it stands in, open or not. An answer still on its way goes there. */
+    inner class Msg internal constructor(internal val home: Chat, val id: Long, val who: Who, text: String, val time: Long, kept: Boolean = false) {
+        private var settled = false
         /** TUC's own sentences appear in the language you speak ([TucApp.phrase]); the AI's already are. */
-        var text: String = if (who == Who.TUC) ctx.tuc.phrase(text) else text
+        var text: String = if (who == Who.TUC && !kept) ctx.tuc.phrase(text) else text
             set(v) { field = if (who == Who.TUC) ctx.tuc.phrase(v) else v; changed(this) }
         /** A page with more about it, opened by a button under the message. */
         var link: String = ""
@@ -35,8 +42,27 @@ class ChatLog(private val ctx: Context) {
         /** What was remembered with it, shown under it; "" only opens the memory. */
         var memory: String? = null
             set(v) { field = v; changed(this) }
+        /** Asked of the camera, about what stood before it. */
+        var camera = false
+            set(v) { field = v; changed(this) }
         /** What it says, without the signs for pictures and sources. */
         val plain: String get() = if (who == Who.TUC) Rich.plain(text) else text
+        /** What of it the AI is told later on: no hints for the eye, and what the phone did marked as done, so that it is not taken for a way to answer. */
+        internal val told: String get() = saying?.takeIf { it.first === text && it.second == (replay != null) }?.third ?: when {
+            text.startsWith("⟳") -> ""
+            who == Who.USER -> (if (camera) "(asked of the camera) " else "") + text
+            else -> {
+                val t = NOT_SAID.replace(plain, "").trim()
+                val from = extras.sources.map { it.host }.filter { it.isNotBlank() }.distinct()
+                when {
+                    t.startsWith("⚡ ") || t.startsWith("✓ ") -> "[done on the phone: ${t.drop(2)}]"
+                    replay != null || "\n↗ " in text -> "[pointed at it on the screen] $t"
+                    from.isNotEmpty() -> "$t\n[from ${from.take(5).joinToString(", ")}${if (from.size > 5) " and ${from.size - 5} more" else ""}${if (extras.pics.isNotEmpty()) "; with ${extras.pics.size} pictures" else ""}]"
+                    else -> t
+                }
+            }
+        }.also { saying = Triple(text, replay != null, it) }
+        private var saying: Triple<String, Boolean, String>? = null
         /** Tapping the message points at its marks again (an index into the service's answers). */
         var replay: Int? = null
             internal set
@@ -55,22 +81,33 @@ class ChatLog(private val ctx: Context) {
         fun append(s: String) { text += s }
         /** Show it anew (its buttons changed). */
         fun touch() = changed(this)
+        /** From now on what changes in it is shown and kept. */
+        internal fun settle() = apply { settled = true }
+        internal val ready get() = settled
     }
 
     interface Listener {
-        /** [m] changed or was added; null: everything changed (cleared). */
+        /** [m] changed or was added; null: everything changed (another conversation is open). */
         fun onChat(m: Msg?)
         /** Only [state], [status], [live], [heard] or [level] changed. */
         fun onState()
     }
 
-    private val list = mutableListOf<Msg>()
     private val listeners = CopyOnWriteArrayList<Listener>()
     private val main = Handler(Looper.getMainLooper())
-    private val file = File(ctx.filesDir, "chat.json")
-    private var nextId = 1L
+    private val store = Chats(ctx)
+    private val keeper by lazy { NoteKeeper(ctx.tuc) { c -> keep(c) } }
+    private var lastId = 0L
+    /** Grows from one message to the next, in whichever conversation. */
+    private fun nextId(): Long { lastId = maxOf(lastId + 1, System.currentTimeMillis()); return lastId }
 
-    val messages: List<Msg> get() = synchronized(list) { list.toList() }
+    /** The conversation that is open. */
+    @Volatile var chat: Chat
+        private set
+    /** Conversations that were open a moment ago: what still goes on in them goes on. */
+    private val lately = LinkedHashMap<Long, Chat>()
+
+    val messages: List<Msg> get() = chat.messages
 
     var state = State.IDLE
         set(v) {
@@ -93,37 +130,41 @@ class ChatLog(private val ctx: Context) {
     var live = false
         private set
 
-    init { load() }
+    init {
+        chat = store.start(::read, ::write) ?: Chat(nextId())
+        lately[chat.id] = chat
+        if (!chat.empty) keeper.measure(chat)
+    }
 
     fun listen(l: Listener) { listeners += l }
     fun unlisten(l: Listener) { listeners -= l }
 
     fun add(who: Who, text: String): Msg {
-        val m = Msg(nextId++, who, text, System.currentTimeMillis())
-        synchronized(list) { list += m; while (list.size > MAX) list.removeAt(0) }
+        val m = Msg(chat, nextId(), who, text, System.currentTimeMillis()).settle()
+        synchronized(chat.list) { chat.list += m; while (chat.list.size > MAX) chat.list.removeAt(0) }
         tell(m)
         return m
     }
 
-    fun has(m: Msg) = synchronized(list) { m in list }
+    fun has(m: Msg) = synchronized(m.home.list) { m in m.home.list }
 
     /** Takes [m] out again (it turned out that there was nothing to say). */
-    fun remove(m: Msg) { synchronized(list) { list.remove(m) }; tell(null) }
+    fun remove(m: Msg) { synchronized(m.home.list) { m.home.list.remove(m) }; if (m.home === chat) tell(null) else keep(m.home) }
 
-    fun setReplay(m: Msg, index: Int) { m.replay = index; tell(m) }
+    fun setReplay(m: Msg, index: Int) { m.replay = index; changed(m) }
 
     /** A question with yes/no buttons; [onAnswer] runs once, on the main thread. */
-    fun ask(text: String, onAnswer: (Boolean) -> Unit): Msg = add(Who.TUC, text).also { it.question = onAnswer; tell(it) }
+    fun ask(text: String, onAnswer: (Boolean) -> Unit): Msg = add(Who.TUC, text).also { it.question = onAnswer; changed(it) }
 
     fun answer(m: Msg, yes: Boolean) {
         val cb = m.question ?: return
         m.question = null; m.answered = yes
-        tell(m)
+        changed(m)
         cb(yes)
     }
 
     /** Asks which of [options] is meant; [onPick] runs once, on the main thread, with null for none of them. */
-    fun choose(text: String, options: List<String>, onPick: (String?) -> Unit): Msg = add(Who.TUC, text).also { it.choices = options; it.pick = onPick; tell(it) }
+    fun choose(text: String, options: List<String>, onPick: (String?) -> Unit): Msg = add(Who.TUC, text).also { it.choices = options; it.pick = onPick; changed(it) }
 
     /** The question of [choose] that still waits: only while it is the last thing that was said. */
     val choice: Msg? get() = messages.lastOrNull { it.who != Who.SYSTEM }?.takeIf { it.pick != null }
@@ -131,27 +172,77 @@ class ChatLog(private val ctx: Context) {
     fun pick(m: Msg, option: String?) {
         val cb = m.pick ?: return
         m.pick = null; m.picked = option.orEmpty()
-        tell(m)
+        changed(m)
         cb(option)
     }
 
     fun setStatus(s: String) { status = s; tellState() }
     fun setLive(on: Boolean) { live = on; tellState() }
 
-    fun clear() {
-        synchronized(list) { list.clear() }
-        tell(null)
+    // ---- one of many ------------------------------------------------------------------------------------
+
+    /** All conversations that are kept, the latest first. */
+    val chats: List<Chats.Entry> get() = store.entries
+
+    /**
+     * A new conversation; the one before stays in the history. [notes]: what it knows from the start,
+     * of the conversation called [from].
+     */
+    fun fresh(notes: String = "", from: String = "") {
+        if (chat.empty && notes.isBlank()) return
+        flush()
+        show(Chat(nextId()).also { it.notes = Notes(notes, 0) })
+        if (from.isNotBlank()) add(Who.SYSTEM, "GOES ON FROM ▸ $from")
     }
 
-    /** The last turns (question → answer) for a follow-up like "e yung isa pa?". */
-    fun history(max: Int = 6): List<Pair<String, String>> {
-        val out = mutableListOf<Pair<String, String>>()
-        val all = messages
-        for (i in all.indices) if (all[i].who == Who.USER) {
-            val a = all.drop(i + 1).firstOrNull { it.who != Who.SYSTEM } ?: continue
-            if (a.who == Who.TUC && !a.text.startsWith("⟳")) out += all[i].text to a.plain
+    /** Opens the conversation [id] again; false when it is gone. */
+    fun open(id: Long): Boolean {
+        if (id == chat.id) return true
+        val c = lately[id] ?: store.load(id, ::read) ?: return false
+        flush()
+        show(c)
+        return true
+    }
+
+    private fun show(c: Chat) {
+        chat = c
+        lately.remove(c.id); lately[c.id] = c
+        // Those whose answer is still being written, or whose question waits, are not let go.
+        lately.values.filter { o -> o !== c && o.messages.none { it.text.startsWith("⟳") || it.question != null } }.dropLast(3).forEach { lately.remove(it.id) }
+        store.open(c.id)
+        keeper.measure(c)
+        listeners.forEach { it.onChat(null); it.onState() }
+    }
+
+    fun delete(id: Long) = forget(setOf(id))
+    fun deleteAll() = forget(store.entries.map { it.id }.toSet() + chat.id)
+    /** Deletes the conversation that is open. */
+    fun clear() = forget(setOf(chat.id))
+
+    private fun forget(ids: Set<Long>) {
+        for (i in ids) lately.remove(i)?.let { c -> synchronized(dirty) { dirty -= c }; synchronized(c.list) { c.list.clear() } }
+        store.delete(ids)
+        if (chat.id in ids) show(Chat(nextId()))
+    }
+
+    /** What was said in the others ([Across]); not on the main thread. */
+    fun others(span: LongRange? = null, except: Long = chat.id): List<Across.Talk> = store.talks(span, except, ::read)
+
+    /** The conversation up to now. Taken on the main thread, before what is asked now is added. */
+    fun soFar() = SoFar(chat, messages, chat.notes)
+
+    inner class SoFar internal constructor(private val chat: Chat, private val said: List<Msg>, private val notes: Notes) {
+        /**
+         * What of it goes to the AI with [asked], in at most [room] tokens. When they ask what was said
+         * before ("ano ang pinag-usapan natin kahapon?"), the other conversations are looked through as
+         * well, on the phone. Not on the main thread.
+         */
+        fun past(asked: String, room: Int = Window.CHAT): Past {
+            val back = TalkIntent.asksBack(asked)
+            val span = if (back) When.of(asked, System.currentTimeMillis()) else null
+            val others = if (back) Across.about(others(span, chat.id), asked, span, room / 4) else null
+            return Window.past(Chat.turns(said), notes, asked, room, others, span)
         }
-        return out.takeLast(max)
     }
 
     // ---- where it is shown ---------------------------------------------------------------------------
@@ -204,37 +295,69 @@ class ChatLog(private val ctx: Context) {
 
     // ---- on the phone ------------------------------------------------------------------------------
 
-    private val saver = Runnable { save() }
+    private val dirty = LinkedHashSet<Chat>()
+    private val saver = Runnable { flush(); keeper.look(chat) }
 
     private fun tell(m: Msg?) {
         if (Looper.myLooper() == Looper.getMainLooper()) listeners.forEach { it.onChat(m) } else main.post { listeners.forEach { it.onChat(m) } }
-        main.removeCallbacks(saver); main.postDelayed(saver, 1500)
+        keep(chat)
     }
 
     private fun tellState() {
         if (Looper.myLooper() == Looper.getMainLooper()) listeners.forEach { it.onState() } else main.post { listeners.forEach { it.onState() } }
     }
 
-    private fun changed(m: Msg) = tell(m)
+    private fun changed(m: Msg) { if (!m.ready) return; if (m.home === chat) tell(m) else keep(m.home) }
 
-    private fun save() {
-        val arr = JSONArray()
-        for (m in messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("w", m.who.name).put("t", m.text).put("at", m.time).put("l", m.link).apply { m.memory?.let { put("m", it) }; if (!m.extras.empty) put("x", m.extras.encode()) })
-        Thread { runCatching { file.writeText(arr.toString()) } }.start()
+    /** To be written down, a moment after the last change. */
+    private fun keep(c: Chat) {
+        synchronized(dirty) { dirty += c }
+        main.removeCallbacks(saver); main.postDelayed(saver, 1500)
     }
 
-    private fun load() {
-        val arr = runCatching { JSONArray(file.readText()) }.getOrNull() ?: return
-        synchronized(list) {
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                list += Msg(nextId++, runCatching { Who.valueOf(o.getString("w")) }.getOrDefault(Who.SYSTEM), o.getString("t"), o.optLong("at")).also { it.link = o.optString("l"); if (o.has("m")) it.memory = o.getString("m"); if (o.has("x")) it.extras = Extras.decode(o.getString("x")).settled() }
-            }
+    /** Writes down now what is not yet. */
+    fun flush() {
+        main.removeCallbacks(saver)
+        val all = synchronized(dirty) { dirty.toList().also { dirty.clear() } }
+        for (c in all) store.save(c, ::write)
+    }
+
+    /** The notes of [c] were written anew. */
+    internal fun renew(c: Chat) { keep(c); keeper.measure(c) }
+
+    /** The window of [c] is fuller, or emptier, than before. */
+    internal fun refill(c: Chat) { if (c === chat) tellState() }
+
+    /** For tests: all of it is on the phone. */
+    internal fun settle() { flush(); store.settle() }
+
+    private fun write(c: Chat): JSONObject {
+        val arr = JSONArray()
+        for (m in c.messages) if (!m.text.startsWith("⟳")) arr.put(JSONObject().put("i", m.id).put("w", m.who.name).put("t", m.text).put("at", m.time).put("l", m.link).apply { m.memory?.let { put("m", it) }; if (m.camera) put("c", true); if (!m.extras.empty) put("x", m.extras.encode()) })
+        return JSONObject().put("title", c.title).put("notes", c.notes.text).put("upTo", c.notes.upTo).put("msgs", arr)
+    }
+
+    private fun read(id: Long, o: JSONObject): Chat {
+        val c = Chat(id)
+        c.title = o.optString("title"); c.notes = Notes(o.optString("notes"), o.optLong("upTo"))
+        val arr = o.getJSONArray("msgs")
+        var last = 0L
+        for (i in 0 until arr.length()) {
+            val m = arr.getJSONObject(i)
+            // An older TUC did not number them.
+            last = maxOf(last + 1, m.optLong("i", m.optLong("at")))
+            c.list += Msg(c, last, runCatching { Who.valueOf(m.getString("w")) }.getOrDefault(Who.SYSTEM), m.getString("t"), m.optLong("at"), kept = true).also {
+                it.link = m.optString("l"); if (m.has("m")) it.memory = m.getString("m"); it.camera = m.optBoolean("c"); if (m.has("x")) it.extras = Extras.decode(m.getString("x")).settled()
+            }.settle()
         }
+        return c
     }
 
     companion object {
-        private const val MAX = 300
+        /** Messages of one conversation that are kept; what the AI knows of older ones is in its notes. */
+        private const val MAX = 1_000
+        /** Hints and notes TUC adds under an answer: for the eye, not the ear and not the AI. */
+        internal val NOT_SAID = Regex("(?m)^(↗ .*|\\((?:Say|Sabihin ang) \".*|READING ▸.*)$")
         /** How long the chat screen, and the panel, take to be gone from the screen. */
         private const val SCREEN_MS = 650L
         private const val PANEL_MS = 200L

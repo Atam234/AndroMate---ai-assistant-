@@ -144,13 +144,13 @@ class SmartEars(private val ctx: Context) {
                     asked = true
                     onPartial("understanding you…")
                     val jarvis = ctx.tuc.jarvis
-                    val now = jarvis.now(); val about = jarvis.about()
+                    val now = jarvis.now(); val about = jarvis.about(); val soFar = ctx.tuc.chat.soFar()
                     val reply = Coming()
                     Thread {
                         val r = runCatching {
                             val wav = Wav.of(Lift.all(pcm, room))
                             if (jarvis.wordsOnly) ctx.tuc.brain().hear(wav, how, doing) to null
-                            else ctx.tuc.brain().replyTo(wav, guess, now, about, how, onHeard = { said -> main.post { heard(said, "the sound itself", reply, first = otherwise) } }, onText = reply::more)
+                            else ctx.tuc.brain().replyTo(wav, guess, now.copy(past = soFar.past(guess, com.tuc6.core.talk.Window.EAR)), about, how, onHeard = { said -> main.post { heard(said, "the sound itself", reply, first = otherwise) } }, onText = reply::more)
                         }
                         reply.end(r.map { it.second })
                         main.post {

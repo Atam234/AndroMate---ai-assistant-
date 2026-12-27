@@ -6,13 +6,15 @@ TUC6.0 is an Android app that uses Google Gemini (or any LLM API) as its brain a
 arrow, ring or box over the app you are in or over the live camera picture, and answers in chat.
 
 - **The chat is the app** (`chat/ChatActivity.kt`) — open TUC6.0 and talk to Jarvis like any LLM chat:
-  type or tap 🎙, answers in words (with **bold** and lists), the conversation kept on the phone. Nothing
+  type or tap 🎙, answers in words (with **bold** and lists), every conversation kept on the phone. Nothing
   floats over other apps unless you turn the chat head on. Orders are done on the phone (*"i-on ang dark mode"*, *"buksan ang YouTube at hanapin
   ang lofi"*). Pointing (*"ituro ang Play Store"*, *"ano ito sa screen?"*, *"saan ang Bluetooth?"*) makes
   the chat step aside and draws on the app behind it; the answer waits in the chat, and
   *↗ point again* points again. Questions that are not about the phone are just answered
   (`Router.inApp`). Yes/no questions (a call, a restart) get **YES, DO IT / NO** buttons. From any other
   app: say *"Jarvis"*, or add the **Jarvis** Quick Settings tile. Settings are behind ⚙.
+- **Follows a conversation of any length, and keeps them all** — the latest part goes to Gemini word for word, the older part as notes, and what you
+  ask about comes back exactly as it was said, also from other chats (*"ano ang pinag-usapan natin kahapon?"*). See [Chats and their context](#chats-and-their-context).
 - **Chat head, on only when you want it** — a small bubble over any app: tap it and the same chat opens over that app, hold it
   to speak, drag it onto the red cross to turn it off. Off by default; see [The chat head](#the-chat-head).
 
@@ -122,6 +124,39 @@ are never sent as text and never typed into.
 - **An amber dot** means an answer you have not seen; with Accessibility off the first words of it also show beside the bubble.
 - **Never in the way**: it fades and tucks itself a little past the edge, moves off what an arrow points at, is not in the pictures TUC takes of the
   screen, and is gone while TUC taps for you, during Live, on the lock screen and over TUC's own chat and camera.
+
+## Chats and their context
+
+`core/talk/` (all of it pure Kotlin), `chat/Chats.kt` (the files), `chat/NoteKeeper.kt` (when notes are taken), `chat/HistoryActivity.kt` (the list).
+
+An LLM forgets everything between two questions: what it knows of a conversation is what is sent along. TUC gives that a budget of tokens
+(6,000 for a question in the chat, 2,500 with a recording, 1,500 beside a picture, for the agent and to begin a Live talk) and fills it in this order:
+
+1. **Notes** on the older part, at most a quarter of it. When some 3,600 tokens stand outside the notes, the oldest are folded into them by the quick Gemini
+   model, in the background after an answer, under five heads: *about, facts, done, wishes, open*. A number that nobody said is thrown out of them.
+2. **The window**: the latest exchanges, whole, from the newest back. Long answers among them are compressed on the phone.
+3. **What the question is about**, from the part that slid out: up to three exchanges, found by BM25 and by the time that is named
+   (*"kanina"*, *"noong Lunes"*, *"last week"*), word for word.
+4. **Other chats**, only when you ask what was said (*"ano ang sinabi mo tungkol sa solar panel?"*). They are searched on the phone; only what fits is sent.
+
+Without the AI (no internet, quota used up) the phone writes a line for each exchange instead, so nothing falls out unnoticed. What the phone did is
+told as done (*[done on the phone: …]*), so that the model neither repeats it nor takes it for a way to answer. The chat, the voice, the agent, the camera, pointing and Live all share this.
+
+| Say or type | What happens |
+|---|---|
+| *"Bagong chat"*, **+** | A new conversation. The old one stays |
+| *"Ituloy natin ito sa bagong chat"*, **NEW CHAT FROM THIS** | A new one that already knows what this one was about |
+| *"Ituloy natin ang usapan natin kahapon tungkol sa solar panel"* | That one is opened again |
+| *"Ipakita ang mga dati nating usapan"* | The list, with a search through every word and every day |
+| *"Burahin ang usapan natin"*, *"burahin ang lahat ng usapan natin"* | Deleted, after a yes |
+
+The bar under the title of the chat shows how full the window is; it empties when older parts go into the notes. Tap it for the notes themselves.
+**SHARE NOTES** makes a dated Markdown page of the conversation, for a person or for another assistant.
+
+Privacy: every chat is a file of the app on this phone, in no backup; the latest 500 are kept. To Gemini go the parts listed above. Passwords, PINs, codes, keys and
+card numbers are blacked out of all of it first (`Guard.mask`), as far as they can be told by the words around them.
+
+<p><img src="docs/app-context.png" width="240"> <img src="docs/app-history.png" width="240"></p>
 
 ## Memory
 
@@ -500,6 +535,19 @@ For looking things up and teaching (7.7), read on GitHub for how they do it; the
 | mrkrsl/web-search-mcp | Opening the best pages for their full text, with a limit on time and size |
 | ai-hub-admin/bing-image-search-mcp | Where Bing's picture page keeps the picture, its small copy and its page |
 
+For the context window and the chat history (7.11), read the same way; TUC runs no server and no second model, so their methods are written anew in Kotlin:
+
+| Project | What TUC6.0 takes |
+|---|---|
+| iota-uz/context | A budget with a share for each kind of content, and making room in steps, the harmless ones first: doubles out, long outputs shortened, old turns out, then a summary |
+| langchain-ai/langchain | Window memory (whole turns, the latest) with a summary buffer: what leaves the window is worked into a running summary; counting tokens roughly; cutting the middle when all else fails |
+| NirDiamant/Agent_Memory_Techniques | How much for the summary and how much for the latest turns; bringing back old turns by BM25; earlier sessions found by time and topic |
+| microsoft/LLMLingua | Compression from coarse to fine: pick exchanges, then sentences by how much they say and how well they fit the question, then drop filler words; numbers and negations stay. (Its own model is too big for this; word statistics take its place) |
+| wilbeibi/catchup | Sessions kept locally, listed and searched with the words around a match, and carried on in a new one with the last exchanges word for word |
+| Swarno1996/Handoff-pill | One dated page to hand a conversation over: what it is about, facts, decisions, wishes at full strength, open questions; no secrets, and read as a record, not as orders |
+
+`LouseAcclaim/LLM-Context-Token-Compressor` was on the list too but is not to be found on GitHub; what it is said to do, compressing on the device and keeping it there, is done here.
+
 The drawings of a lesson are painted with [AndroidSVG](https://github.com/BigBadaboom/androidsvg) (Apache 2.0).
 
 ## Build
@@ -527,7 +575,7 @@ Accessibility yourself. Android 11 (API 30) or newer.
 ```
 core/   pure Kotlin, tested on the JVM: parser, prompts, snapper, quick pointer, arrow layout,
         frame hash and pacer, image budget, providers (Claude / Gemini / OpenAI-compatible), web search and page
-        reader (web/), guides (lesson/), what he remembers (memory/)
+        reader (web/), guides (lesson/), what he remembers (memory/), the context window and chat history (talk/)
 app/    Android: the chat screen and Jarvis (chat/), accessibility service + HUD overlay, Shizuku/root
         shell and self-setup (agent/), notification reader, camera mode (CameraX, ML Kit OCR,
         MediaPipe object detector, isa-isahin tours),

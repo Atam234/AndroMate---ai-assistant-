@@ -1,5 +1,6 @@
 package com.tuc6.core.agent
 
+import com.tuc6.core.talk.Past
 import com.tuc6.core.grounding.CoordSpace
 import com.tuc6.core.grounding.Prompts
 import com.tuc6.core.llm.LlmClient
@@ -44,7 +45,7 @@ class AgentLoop(
     private val maxSteps: Int = 20,
 ) {
     /** [earlier]: what was said before this order (user, TUC), for "yung isa pa" and "ulit". */
-    fun run(goal: String, earlier: List<Pair<String, String>> = emptyList(), cancelled: () -> Boolean = { false }): AgentResult {
+    fun run(goal: String, earlier: Past = Past.NONE, cancelled: () -> Boolean = { false }): AgentResult {
         val log = mutableListOf<String>()
         var errors = 0
         var blocks = 0
@@ -205,11 +206,8 @@ object AgentPrompt {
         "- Finish with done as soon as the goal is reached.",
     ).joinToString("\n")
 
-    fun user(goal: String, frame: Frame, space: CoordSpace, log: List<String>, n: Int, max: Int, abilities: String, earlier: List<Pair<String, String>> = emptyList()): String = buildString {
-        if (earlier.isNotEmpty()) {
-            append("Said before this order, only to understand words like \"that one\" or \"again\" (it is over; do not do it again):\n")
-            for ((q, a) in earlier.takeLast(3)) append("User: ").append(q.take(200)).append("\nYou: ").append(a.take(200)).append('\n')
-        }
+    fun user(goal: String, frame: Frame, space: CoordSpace, log: List<String>, n: Int, max: Int, abilities: String, earlier: Past = Past.NONE): String = buildString {
+        if (!earlier.empty) append("The conversation before this order, only to understand words like \"that one\", \"again\" or \"what you wrote\" (it is over; do none of it again):\n<before>\n").append(earlier.told().trim()).append("\n</before>\n")
         append("Goal: ").append(goal).append('\n')
         append("Step $n of at most $max. ").append(abilities).append('\n')
         if (frame.appPackage.isNotBlank()) append("App in front: ").append(frame.appPackage).append('\n')

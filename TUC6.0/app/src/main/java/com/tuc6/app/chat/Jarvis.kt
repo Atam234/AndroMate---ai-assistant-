@@ -19,6 +19,11 @@ import com.tuc6.app.voice.Voice
 import com.tuc6.app.wake.Chime
 import com.tuc6.app.wake.WakeEar
 import com.tuc6.app.wake.WakeService
+import com.tuc6.core.talk.Across
+import com.tuc6.core.talk.Handoff
+import com.tuc6.core.talk.Notes
+import com.tuc6.core.talk.TalkIntent
+import com.tuc6.core.talk.Window
 import com.tuc6.core.agent.AgentEvent
 import com.tuc6.core.agent.AgentLoop
 import com.tuc6.core.agent.AgentResult
@@ -115,7 +120,7 @@ class Jarvis(private val app: TucApp) {
         if (readMsg === m) { reader.stop(); return }
         hold(); reader.stop()
         TucAccessibilityService.instance?.hush()
-        val r = Reading(PageText.fromText(m.plain.replace(NOT_SAID, ""), NOWHERE))
+        val r = Reading(PageText.fromText(m.plain.replace(ChatLog.NOT_SAID, ""), NOWHERE))
         if (r.size == 0) return
         readMsg = m
         reader.start(r)
@@ -247,20 +252,23 @@ class Jarvis(private val app: TucApp) {
             return
         }
         MemoryIntent.parse(said)?.let { log.add(ChatLog.Who.USER, said); memo(it, spoken); return }
+        if (TalkIntent.parse(said)?.let { chats(it, said, spoken) } == true) return
+        // "Hanapin mo ang pinag-usapan natin": that stands in the chats, on no website.
+        val back = TalkIntent.asksBack(said)
         ReadIntent.parse(said)?.let {
             if (it.what == ReadIntent.What.ANSWER) { readAnswer(said); return }
             log.add(ChatLog.Who.USER, said)
             reply("To read other apps aloud, TUC must be on in Accessibility. To read something in front of you, open the camera here and tap \"Read\".", spoken)
             return
         }
-        Teach.of(said)?.let { t ->
+        Teach.of(said)?.takeUnless { back }?.let { t ->
             val p = if (t.here) t.goal.takeIf { it.isNotBlank() }?.let { Plan(it) } ?: lastPlan ?: Plan("") else null
             if (p == null) learn(said, LookUp(t.goal, how = t.goal, real = Teach.real(t.goal)), spoken, addUser = true) else { log.add(ChatLog.Who.USER, said); guide(p, spoken) }
             return
         }
-        LookUp.of(said)?.let { thought = lookUp(said, it, spoken); return }
+        LookUp.of(said)?.takeUnless { back }?.let { thought = lookUp(said, it, spoken); return }
         QuickCommand.parse(said, app.scroller.motion ?: lastMotion)?.let { quick(it, said, spoken); return }
-        val mode = Router.inApp(said) { onPhone(it) }
+        val mode = if (back) Router.Mode.CHAT else Router.inApp(said) { onPhone(it) }
         if (!app.settings.brainReady || mode == Router.Mode.POINT || mode == Router.Mode.TEACH) { log.add(ChatLog.Who.USER, said); follow(said, spoken, mode); return }
         thought?.cancel()
         val now = now()
@@ -294,13 +302,14 @@ class Jarvis(private val app: TucApp) {
     @Volatile var wordsOnly = false
 
     /** What is going on, so that few words are enough. */
-    fun now(): Now = TucAccessibilityService.instance?.now() ?: Now(doing(), turns = log.history(6))
+    fun now(): Now = TucAccessibilityService.instance?.now() ?: Now(doing())
 
     /**
      * Asks the AI once: words are shown, and spoken, as they are written; anything to be done goes
      * to [act] (null: the reply made no sense). What the user said is in the chat already.
      */
     fun think(said: String, now: Now, spoken: Boolean, act: (Mind.Wish?) -> Unit): Job {
+        val soFar = log.soFar()
         val before = log.state
         val answer = log.add(ChatLog.Who.TUC, "⟳ …")
         if (before != ChatLog.State.ACTING) log.state = ChatLog.State.THINKING
@@ -316,10 +325,10 @@ class Jarvis(private val app: TucApp) {
             try {
                 // Not waited for when stopped: the reply may still be on its way, and is then dropped.
                 val r = scope.async(Dispatchers.IO) {
-                    val show = { soFar: String -> scope.launch { if (wanted && log.has(answer)) { written = true; answer.text = soFar; speak(soFar, done = false) } }; Unit }
+                    val show = { t: String -> scope.launch { if (wanted && log.has(answer)) { written = true; answer.text = t; speak(t, done = false) } }; Unit }
                     // What was thought while hearing it counts; when that broke off, the words are asked about.
                     val early = ready?.let { runCatching { it.follow(show) } }
-                    if (early != null && early.isSuccess) early else runCatching { app.brain().reply(said, now, Names.now().apps, about(), how, show) }
+                    if (early != null && early.isSuccess) early else runCatching { app.brain().reply(said, now.copy(past = soFar.past(said)), Names.now().apps, about(), how, show) }
                 }.await()
                 wanted = false
                 ensureActive()
@@ -347,7 +356,7 @@ class Jarvis(private val app: TucApp) {
      * [quiet]: not aloud, whatever the settings say. [onDone] gets the finished answer.
      */
     fun lookUp(said: String, what: LookUp, spoken: Boolean, addUser: Boolean = true, quiet: Boolean = false, onDone: (ChatLog.Msg) -> Unit = {}): Job {
-        val history = log.history(3)
+        val before = log.soFar()
         if (addUser) log.add(ChatLog.Who.USER, said)
         val answer = log.add(ChatLog.Who.TUC, "⟳ Searching the web…")
         log.state = ChatLog.State.THINKING
@@ -366,7 +375,7 @@ class Jarvis(private val app: TucApp) {
                 fun stage(s: String) { scope.launch { if (wanted && log.has(answer) && answer.text.startsWith("⟳")) answer.text = "⟳ $s" } }
                 val brain = app.settings.brainReady
                 // A page in Tagalog on it is rare: the search goes in the words such pages use.
-                val l = if (how && brain && what.query == what.how) withTimeoutOrNull(5_000) { scope.async(Dispatchers.IO) { runCatching { app.brain().searchFor(what.how, history) }.getOrNull() }.await() } ?: what else what
+                val l = if (how && brain && what.query == what.how) withTimeoutOrNull(5_000) { scope.async(Dispatchers.IO) { runCatching { app.brain().searchFor(what.how, before.past(said, Window.LOOK)) }.getOrNull() }.await() } ?: what else what
                 // Asked in Tagalog, most of the web is only found in other words: Gemini thinks of them while the search is on its way.
                 val words = if (brain && l.more.isEmpty() && !how && !l.quick && !l.news && Spoken.filipino(l.query) == true) ({ app.brain().wordings(l.query) }) else null
                 val found = scope.async(Dispatchers.IO) { Study(app.web, wordings = words).find(l, onPics = { if (brain) app.pictures.warm(it) }) { stage(it) } }.await()
@@ -394,7 +403,7 @@ class Jarvis(private val app: TucApp) {
                 val r = scope.async(Dispatchers.IO) {
                     runCatching {
                         val show = { soFar: String -> scope.launch { if (wanted && log.has(answer)) { if (answer.extras !== extras) answer.extras = extras; answer.text = soFar; speak(soFar, done = false) } }; if (teach) lessons.foresee(l, soFar, pics.size) }
-                        app.brain().write(said, l, found, pics, sheet, apps, show)
+                        app.brain().write(said, l, found, pics, sheet, apps, before.past(said, Window.LOOK), show)
                     }
                 }.await()
                 wanted = false
@@ -483,7 +492,7 @@ class Jarvis(private val app: TucApp) {
 
     /** The chat as any LLM chat: no screen, no marks. Also used by the service for questions typed in the app. */
     fun chat(question: String, spoken: Boolean, addUser: Boolean = true) {
-        val history = log.history()
+        val before = log.soFar()
         if (addUser) log.add(ChatLog.Who.USER, question)
         val reply = log.add(ChatLog.Who.TUC, "⟳ …")
         log.state = ChatLog.State.THINKING
@@ -494,7 +503,7 @@ class Jarvis(private val app: TucApp) {
         fun speak(soFar: String, done: Boolean) = aloud?.next(soFar, done)?.forEach { if (mine == talk) { voice.say(it, add = !first); first = false } }
         scope.launch {
             val r = withContext(Dispatchers.IO) {
-                runCatching { app.brain().chat(question, history, about()) { soFar -> scope.launch { reply.text = soFar; speak(soFar, done = false) } } }
+                runCatching { app.brain().chat(question, before.past(question), about()) { soFar -> scope.launch { reply.text = soFar; speak(soFar, done = false) } } }
             }
             log.state = ChatLog.State.IDLE
             r.onSuccess { reply.text = it.ifBlank { "(No answer.)" }; speak(it, done = true) }
@@ -565,6 +574,48 @@ class Jarvis(private val app: TucApp) {
             MemoryIntent.ForgetLast -> m.latest?.let { m.forget(listOf(it)); tell("Forgotten: ${Memory.back(it.text)}.") } ?: tell("What should I forget? Name it, or take it out here.", "")
             MemoryIntent.ForgetAll -> if (facts.isEmpty()) tell("I remember nothing about you.") else sure("Forget everything I remember about you?") { m.clear(); tell("OK, I remember nothing about you any more.") }
             is MemoryIntent.Speak -> Unit
+        }
+    }
+
+    // ---- the conversations themselves ------------------------------------------------------------------
+
+    /** "Bagong chat", "ituloy natin ang usapan natin kahapon", "burahin ang usapan natin". False: it is about something else. */
+    internal fun chats(i: TalkIntent, said: String, spoken: Boolean): Boolean {
+        fun tell(text: String) { log.add(ChatLog.Who.TUC, text); if (spoken) voice.say(text) }
+        when (i) {
+            is TalkIntent.New -> if (i.carry && !log.chat.empty) { carryOn(); if (spoken) voice.say("OK, a new chat. I still know what we talked about.") } else { log.fresh(); if (spoken) voice.say("OK, a new chat.") }
+            is TalkIntent.Show -> { app.startActivity(HistoryActivity.intent(app, i.about)); if (spoken) voice.say("Here are our chats.") }
+            is TalkIntent.Resume -> {
+                log.add(ChatLog.Who.USER, said)
+                scope.launch {
+                    val found = withContext(Dispatchers.IO) { log.others(i.span).let { all -> if (i.about.isBlank()) all.maxByOrNull { it.at } else Across.rank(all, i.about).firstOrNull() } }
+                    if (found == null || !log.open(found.id)) { tell(if (i.about.isNotBlank()) "I found no earlier chat about \"${i.about}\"." else if (i.span != null) "I found no chat from that time." else "There is no earlier chat yet."); return@launch }
+                    if (!log.isOpen) bringChat()
+                    if (spoken) voice.say("Here it is: ${found.title}. Let us go on.")
+                }
+            }
+            is TalkIntent.Delete -> {
+                // "Delete this chat" over another app is about that app's.
+                if (!i.ours && !log.isOpen) return false
+                val question = if (i.all) "Delete all our chats from this phone?" else "Delete this chat from this phone?"
+                val then: (Boolean) -> Unit = { yes -> if (yes) { if (i.all) log.deleteAll() else log.clear(); if (spoken) voice.say("Deleted.") } else tell("OK, I keep it.") }
+                log.add(ChatLog.Who.USER, said)
+                if (spoken) voice.say(question)
+                TucAccessibilityService.instance?.confirm(question, then) ?: log.ask("⚠ $question", then)
+            }
+        }
+        return true
+    }
+
+    /** A new conversation that knows what [from] was about: notes of the phone's own at once, and the AI's as soon as they are written. */
+    fun carryOn(from: Chat = log.chat) {
+        val title = from.name
+        val turns = from.turns
+        log.fresh(Handoff.carry(title, Handoff.rough(from.notes, turns), turns), title)
+        val next = log.chat
+        scope.launch {
+            val taken = withContext(Dispatchers.IO) { NoteKeeper.whole(app, from) }
+            if (next.notes.upTo == 0L && taken.text.isNotBlank()) { next.notes = Notes(Handoff.carry(title, taken.text, turns), 0); log.chat.takeIf { it === next }?.let { log.renew(it) } }
         }
     }
 
@@ -701,7 +752,7 @@ class Jarvis(private val app: TucApp) {
     // ---- the agent through Shizuku or root -------------------------------------------------------------
 
     private fun agent(goal: String, spoken: Boolean) {
-        val earlier = log.history(3)
+        val earlier = log.soFar()
         agentCancel?.set(true)
         app.scroller.stop()
         val cancel = AtomicBoolean(false).also { agentCancel = it }
@@ -715,7 +766,7 @@ class Jarvis(private val app: TucApp) {
             val phone = ShellPhone(app, ask = { _, reason -> confirm(reason, cancel) }, progress = { e -> scope.launch { progress(e, cancel) } })
             val r = withContext(Dispatchers.IO) {
                 Thread.sleep(700) // the chat steps aside first: the agent must see the app behind it
-                runCatching { AgentLoop(app.client(), phone, app.answerLanguage, app.settings.agentMaxSteps).run(goal, earlier) { cancel.get() } }
+                runCatching { AgentLoop(app.client(), phone, app.answerLanguage, app.settings.agentMaxSteps).run(goal, earlier.past(goal, Window.LOOK)) { cancel.get() } }
                     .getOrElse { AgentResult(false, LlmErrors.friendly(it, app.settings.brain.model), 0) }
             }
             if (agentCancel !== cancel) return@launch // stopped or replaced: already reported
@@ -804,8 +855,6 @@ class Jarvis(private val app: TucApp) {
         const val SPOKEN = 8
         /** The name ear reads 100 ms at a time; after this it has let go of the microphone. */
         private const val MIC_FREE_MS = 180L
-        /** Hints and notes TUC adds under an answer: for the eye, not the ear. */
-        private val NOT_SAID = Regex("(?m)^(↗ .*|\\((?:Say|Sabihin ang) \".*|READING ▸.*)$")
         private val FIRST_STEP = Regex("(?m)^\\s*1[.)] ")
         private val NOWHERE = Rect(0f, 0f, 0f, 0f)
         private val NONE = Regex("(?:none|neither|none of them|none of these|wala|wala diyan|wala dyan|wala sa kanila|wala po|hindi iyan|hindi yan|hindi iyon)(?: po)?")

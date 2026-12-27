@@ -36,6 +36,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.tuc6.app.chat.ChatLog
+import com.tuc6.core.talk.Window
 import com.tuc6.app.live.LiveTalk
 import com.tuc6.app.overlay.Glyph
 import com.tuc6.app.overlay.Hud
@@ -130,7 +131,6 @@ class CameraActivity : AppCompatActivity() {
     /** The tour's things in camera-image pixels, in the order of the marks. */
     private var tourItems: List<TourItem> = emptyList()
     /** The last few questions and answers here, so "e yung isa pa?" is understood. */
-    private var talk: List<Pair<String, String>> = emptyList()
     private var still: ImageCapture? = null
     private lateinit var reader: Reader
     private var asking: Job? = null
@@ -314,6 +314,7 @@ class CameraActivity : AppCompatActivity() {
     private suspend fun search(q: String, closer: Boolean, spoken: Boolean) = coroutineScope {
         caption("TUC ▸ SEARCHING", "\"$q\"")
         marks.scan(emptyList(), mapping())
+        val soFar = tuc.chat.soFar()
         val shot = scene.shot() ?: run { marks.stopScan(); caption("TUC ▸ CAMERA", "No picture from the camera yet."); return@coroutineScope }
         var eyes: Deferred<Frame>? = null
         try {
@@ -329,7 +330,7 @@ class CameraActivity : AppCompatActivity() {
                 show(quick, shot)
                 told("TUC ▸ ${quick.first().label.uppercase()}", "Here it is. Not it? Say or type \"look closer\".")
                 val sure = quick.all { m -> seen.elements.firstOrNull { it.id == m.elementId }?.let { it.kind != UiElement.Kind.OBJECT || it.confidence >= SURE_OBJECT } != false }
-                if (sure && brain.enough(q, quick)) { if (spoken || tuc.settings.speak) voice.say(tuc.phrase("Here it is.")); return@coroutineScope }
+                if (sure && brain.enough(q, quick)) { noted(q, "Here it is."); if (spoken || tuc.settings.speak) voice.say(tuc.phrase("Here it is.")); return@coroutineScope }
             }
             val aloud = if (spoken || tuc.settings.speak) Sentences() else null
             var first = true
@@ -337,7 +338,7 @@ class CameraActivity : AppCompatActivity() {
             var said = false
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val a = brain.look(q, frame, talk, words = { runBlocking { withTimeoutOrNull(1_500) { looking.await() } }?.elements.orEmpty() },
+                    val a = brain.look(q, frame, soFar.past(q, Window.LOOK), words = { runBlocking { withTimeoutOrNull(1_500) { looking.await() } }?.elements.orEmpty() },
                         onMarks = { m -> if (isActive) show(m, shot) },
                         onText = { t -> runOnUiThread { if (isActive && !said) { told("TUC ▸ ${tuc.settings.wakeName.uppercase()}", t); speak(t, false) } } })
                     // Words only, and not a word about it being elsewhere: find the thing it was asked about anyway.
@@ -353,7 +354,7 @@ class CameraActivity : AppCompatActivity() {
                 val legend = com.tuc6.core.snap.Mentions.legend(a.marks)
                 told("TUC ▸ ${if (a.marks.isEmpty()) if (found) "TARGET" else "ANSWER" else "${a.marks.size} TARGET"}", text + if (legend.isNotEmpty()) "\n$legend" else "")
                 if (a.speech.isBlank()) { if (aloud != null) voice.say(text) } else speak(text, true)
-                talk = (talk + (q to text)).takeLast(3)
+                noted(q, text)
                 if (!found && brain.notThere(a)) watch(subject ?: q, shot, text, spoken)
             }.onFailure { e ->
                 if (quick == null) told("TUC ▸ ERROR", LlmErrors.friendly(e, tuc.settings.brain.model)) else told("TUC ▸ ${quick.first().label.uppercase()}", "Here it is.")
@@ -554,6 +555,9 @@ class CameraActivity : AppCompatActivity() {
         liveButton.text = "Live"; liveButton.glyph = Glyph.LIVE
     }
 
+    /** What was asked here and answered goes into the conversation, so that it can be spoken of later. */
+    private fun noted(q: String, answer: String) { tuc.chat.add(ChatLog.Who.USER, q).camera = true; tuc.chat.add(ChatLog.Who.TUC, answer) }
+
     /** The live talk about what the camera sees: Gemini talks, points and reads. */
     private inner class LiveView : LiveTalk.View {
         private var head = ""
@@ -561,7 +565,7 @@ class CameraActivity : AppCompatActivity() {
         private val points = mutableSetOf<String>()
 
         override val tools = LiveTools.camera(tuc.memories.on)
-        override fun system() = LiveTools.system(canDo = false, tuc.answerLanguage, tuc.settings.wakeName, tuc.memories.told)
+        override fun system() = LiveTools.system(canDo = false, tuc.answerLanguage, tuc.settings.wakeName, tuc.memories.told, past = tuc.chat.soFar().past("", Window.LOOK))
         override suspend fun look(): LiveTalk.Picture? {
             // Only the picture: finding things in it is for when Gemini points.
             val bmp = scene.latest ?: return null
@@ -580,8 +584,17 @@ class CameraActivity : AppCompatActivity() {
             val words = caption.text.toString().takeIf { it.startsWith("LIVE ▸") }?.substringAfter('\n', "").orEmpty()
             caption.text = "$head\n" + words.ifBlank { tuc.phrase("Just talk. Point the camera and ask.") }
         }
-        override fun heard(text: String, first: Boolean) { tuc.heard(text); if (first) points.clear(); caption.text = "$head\nYOU ▸ ${text.takeLast(160)}" }
-        override fun said(text: String, first: Boolean) { caption.text = "$head\n${text.takeLast(220)}" }
+        private var heardMsg: ChatLog.Msg? = null
+        private var saidMsg: ChatLog.Msg? = null
+        override fun heard(text: String, first: Boolean) {
+            tuc.heard(text); if (first) points.clear()
+            (heardMsg.takeUnless { first } ?: tuc.chat.add(ChatLog.Who.USER, "").also { it.camera = true; heardMsg = it }).text = text
+            caption.text = "$head\nYOU ▸ ${text.takeLast(160)}"
+        }
+        override fun said(text: String, first: Boolean) {
+            (saidMsg.takeUnless { first } ?: tuc.chat.add(ChatLog.Who.TUC, "").also { saidMsg = it }).text = text
+            caption.text = "$head\n${text.takeLast(220)}"
+        }
         override fun ended(why: String) { stopLive(); caption.text = "LIVE ▸ ENDED\n$why" }
 
         override fun does(call: LiveMessage.Call, words: () -> String): LiveResult = when (call.name) {

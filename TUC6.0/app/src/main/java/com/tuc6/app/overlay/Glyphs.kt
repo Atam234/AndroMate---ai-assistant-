@@ -17,7 +17,7 @@ import kotlin.math.sin
 /** TUC's own line icons, drawn in light like the rest of the HUD (no emoji, no icon font). */
 enum class Glyph {
     MIC, SEND, GEAR, PLUS, CAMERA, TARGET, LIST, TEACH, LIVE, STOP, CHECK, CROSS, WARN, BOLT, SPIN, POINT,
-    BACK, NEXT, PLAY, PAUSE, SOUND, MUTE, POWER, DOT, RING, BLOCK, KEY, BELL, BATTERY, PERSON, SHIELD, READ, LOAD, BUBBLE, WIDEN, SHRINK, MEMORY,
+    BACK, NEXT, PLAY, PAUSE, SOUND, MUTE, POWER, DOT, RING, BLOCK, KEY, BELL, BATTERY, PERSON, SHIELD, READ, LOAD, BUBBLE, WIDEN, SHRINK, MEMORY, HISTORY, SHARE,
 }
 
 /**
@@ -139,6 +139,15 @@ object Glyphs {
             Glyph.WIDEN -> for (k in listOf(-1f, 1f)) { // to the whole screen
                 seg(st, 0.1f * k, 0.1f * k, 0.34f * k, 0.34f * k)
                 st.moveTo(0.34f * k, 0.08f * k); st.lineTo(0.34f * k, 0.34f * k); st.lineTo(0.08f * k, 0.34f * k)
+            }
+            Glyph.HISTORY -> { // a clock that turns back
+                st.addArc(RectF(-0.36f, -0.36f, 0.36f, 0.36f), -150f, 300f)
+                seg(st, -0.4f, -0.4f, -0.37f, -0.15f); seg(st, -0.37f, -0.15f, -0.13f, -0.19f)
+                seg(st, 0f, -0.18f, 0f, 0.02f); seg(st, 0f, 0.02f, 0.14f, 0.1f)
+            }
+            Glyph.SHARE -> {
+                seg(st, -0.17f, -0.06f, 0.17f, -0.23f); seg(st, -0.17f, 0.06f, 0.17f, 0.23f)
+                st.addCircle(-0.27f, 0f, 0.11f, Path.Direction.CW); st.addCircle(0.27f, -0.28f, 0.11f, Path.Direction.CW); st.addCircle(0.27f, 0.28f, 0.11f, Path.Direction.CW)
             }
             Glyph.MEMORY -> { // a chip with its pins
                 st.addRoundRect(RectF(-0.27f, -0.27f, 0.27f, 0.27f), 0.06f, 0.06f, Path.Direction.CW)

@@ -133,7 +133,7 @@ class TeachingTest {
         assertTrue("$texts", texts.any { it.startsWith("Madali lang") && "[[" !in it } && texts.any { it.startsWith("2. Pindutin ang Sign up") } && texts.any { it.startsWith("3. Sundan") })
         assertTrue("$texts", texts.any { it.equals("1 docs.github.com", true) } && texts.any { it.equals("Guide me on github.com", true) })
         // It is all there after a restart too.
-        waitFor("saving") { java.io.File(ctx.filesDir, "chat.json").let { it.isFile && "signup.png" in it.readText() } }
+        waitFor("saving") { java.io.File(ctx.filesDir, "chats/${ctx.tuc.chat.chat.id}.json").let { it.isFile && "signup.png" in it.readText() } }
         val again = ChatLog(ctx).messages.last()
         assertEquals(m.extras, again.extras)
         a.finish()

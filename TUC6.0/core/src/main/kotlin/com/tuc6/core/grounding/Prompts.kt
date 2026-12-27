@@ -1,5 +1,6 @@
 package com.tuc6.core.grounding
 
+import com.tuc6.core.talk.Past
 import com.tuc6.core.hear.Sound
 import com.tuc6.core.model.Frame
 import com.tuc6.core.model.FrameSource
@@ -15,7 +16,6 @@ import com.tuc6.core.snap.Mentions
 object Prompts {
     const val MAX_ELEMENTS = 120
     private const val NAME_CLIP = 60
-    private const val MAX_TURNS = 4
 
     /** Control kinds whose names are UI labels; other text stays on the phone (Nus fastpoint). */
     private val SENT_ROLES = setOf("Button", "ImageButton", "TextView", "CheckBox", "Switch", "RadioButton", "EditText", "Tab", "MenuItem", "Spinner", "ImageView", "ToggleButton", "View")
@@ -137,21 +137,14 @@ object Prompts {
         if (about.isNotBlank()) append("\n\nThis phone now: ").append(about)
     }
 
-    /** [history] is the chat so far, oldest first: (user, TUC) pairs. Only the last few go along. */
-    fun chatTurns(question: String, history: List<Pair<String, String>>): String = buildString {
-        for ((q, a) in history.takeLast(6)) append("User: ").append(q.take(600)).append("\nYou: ").append(a.take(900)).append("\n\n")
-        append("User: ").append(question)
-    }
+    /** The question, and before it the conversation so far. */
+    fun chatTurns(question: String, past: Past): String = past.told() + "User: " + question
 
-    fun user(question: String, frame: Frame, coords: CoordSpace, history: List<Pair<String, String>> = emptyList()): String {
+    fun user(question: String, frame: Frame, coords: CoordSpace, past: Past = Past.NONE): String {
         val list = elementList(frame, coords)
         val app = if (frame.appPackage.isNotBlank()) "App in front: ${frame.appPackage}\n" else ""
         return buildString {
-            if (history.isNotEmpty()) {
-                append("Earlier in this chat (the screen may have changed since):\n")
-                history.takeLast(MAX_TURNS).forEach { (q, a) -> append("User: ").append(clip(q, 300)).append("\nTUC: ").append(clip(a, 400)).append('\n') }
-                append('\n')
-            }
+            if (!past.empty) append("(The screen may have changed since this was said.)\n").append(past.told("TUC"))
             append(app)
             if (list.isNotEmpty()) append(list).append("\n\n")
             append("Question: ").append(question)

@@ -389,6 +389,11 @@ class MainActivity : AppCompatActivity() {
             c.addView(hudButton("See, add or forget", Glyph.MEMORY) { startActivity(com.tuc6.app.memory.MemoryActivity.intent(this)) })
         })
 
+        col.addView(card("CHATS: EVERYTHING YOU TALKED ABOUT", Glyph.HISTORY) { c ->
+            c.addView(note("Every chat is kept, and he follows a long one to its end. Say: \"bagong chat\", \"ano ang pinag-usapan natin kahapon?\", \"ituloy natin ang usapan natin tungkol sa solar panel\"."))
+            c.addView(hudButton("See all chats", Glyph.HISTORY) { startActivity(com.tuc6.app.chat.HistoryActivity.intent(this)) })
+        })
+
         // Step 3: use it.
         col.addView(card("3 ▸ TRY IT", Glyph.PLAY) { c ->
             c.addView(note("The chat is the app itself. From any other app: say \"Jarvis\", or swipe down Quick Settings and add the \"Jarvis\" tile to open the chat in one tap."))

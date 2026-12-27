@@ -19,6 +19,7 @@ import com.tuc6.app.agent.AccessGuard
 import com.tuc6.app.agent.Privileged
 import com.tuc6.app.agent.WhyOff
 import com.tuc6.app.camera.CameraActivity
+import com.tuc6.app.overlay.ContextGauge
 import com.tuc6.app.overlay.Glyph
 import com.tuc6.app.brain.GeminiSetup
 import com.tuc6.app.brain.GoogleLink
@@ -40,6 +41,10 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
     private val composer by lazy { Composer(this) { mic() } }
     private lateinit var stateLine: TextView
     private lateinit var powerLine: TextView
+    private lateinit var contextLine: View
+    private lateinit var chatTitle: TextView
+    private lateinit var gauge: ContextGauge
+    private lateinit var gaugeText: TextView
     private lateinit var stopChip: TextView
     private lateinit var earChip: HudButton
     private lateinit var headChip: HudButton
@@ -110,7 +115,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
     }
 
     override fun onPause() {
-        log.detach(this); log.unlisten(this)
+        log.detach(this); log.unlisten(this); log.flush()
         window.decorView.removeCallbacks(ticker)
         tuc.jarvis.applyWake()
         super.onPause()
@@ -140,6 +145,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(Hud.label(HudTextView(context), mono = true, sizeSp = 22f, color = Hud.CYAN).apply { text = "JARVIS" }, LinearLayout.LayoutParams(-2, -2))
         top.addView(Hud.label(HudTextView(context), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "  TUC6.0" }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(icon(Glyph.HISTORY, "All chats") { history() })
         top.addView(icon(Glyph.PLUS, "New chat") { newChat() })
         top.addView(icon(Glyph.GEAR, "Settings") { startActivity(Intent(this@ChatActivity, MainActivity::class.java)) })
         addView(top)
@@ -147,7 +153,28 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
         powerLine = Hud.label(HudTextView(context), mono = true, sizeSp = 10.5f, color = Hud.TEXT_DIM).apply {
             setOnClickListener { startActivity(Intent(this@ChatActivity, MainActivity::class.java)) }
         }.also { addView(it) }
+        contextLine = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(30); visibility = View.GONE
+            contentDescription = "All chats, and what Jarvis keeps of this one"
+            setOnClickListener { history() }
+            chatTitle = Hud.label(HudTextView(context), sizeSp = 12.5f, color = Hud.TEXT).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }.also { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) }) }
+            gauge = ContextGauge(context).also { addView(it) }
+            gaugeText = Hud.label(HudTextView(context), mono = true, sizeSp = 10.5f, color = Hud.TEXT_DIM).also { addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8); marginEnd = dp(6) }) }
+        }.also { addView(it) }
     }
+
+    /** What this chat is called, and how much of it he still has word for word. */
+    private fun refreshContext() {
+        val c = log.chat
+        contextLine.visibility = if (c.empty) View.GONE else View.VISIBLE
+        if (c.empty) return
+        if (named != c.id to c.title || chatTitle.text.isBlank()) { chatTitle.text = c.name; named = c.id to c.title }
+        gauge.fill = c.fill
+        gaugeText.text = "CONTEXT ${ContextGauge.percent(c.fill)}"
+    }
+    private var named: Pair<Long, String>? = null
+
+    private fun history() { startActivity(HistoryActivity.intent(this)) }
 
     private fun tools() = HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
@@ -287,11 +314,12 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
         refreshPower()
     }
 
-    private fun newChat() { log.clear(); composer.input.setText("") }
+    private fun newChat() { log.fresh(); composer.input.setText("") }
 
     private fun refreshState() {
         if (!::stateLine.isInitialized) return
         stateLine.text = Composer.stateLine(log)
+        refreshContext()
         stateLine.setTextColor(if (log.state == ChatLog.State.IDLE) Hud.CYAN else Hud.AMBER)
         composer.refresh()
         stopChip.visibility = if (log.state == ChatLog.State.ACTING || tuc.jarvis.working || tuc.jarvis.talking) View.VISIBLE else View.GONE

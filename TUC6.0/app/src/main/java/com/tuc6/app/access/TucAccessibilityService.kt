@@ -23,6 +23,8 @@ import com.tuc6.app.tuc
 import com.tuc6.app.util.Images
 import com.tuc6.app.tour.TourPlayer
 import com.tuc6.app.vision.OnDeviceEyes
+import com.tuc6.core.talk.TalkIntent
+import com.tuc6.core.talk.Window
 import com.tuc6.core.llm.LlmErrors
 import com.tuc6.core.tour.Tour
 import com.tuc6.core.tour.TourIntent
@@ -119,8 +121,6 @@ class TucAccessibilityService : AccessibilityService() {
     private val eyes by lazy { OnDeviceEyes() }
     private var job: Job? = null
     private var last: Captured? = null
-    /** The chat so far, for follow-up questions. */
-    private val history = mutableListOf<Pair<String, String>>()
     /** Every answer's marks, so tapping it in the chat points again. */
     private val answers = mutableListOf<Pair<List<PlacedMark>, Float>>()
     /** The last question asked about the screen, for "look closer". */
@@ -224,6 +224,9 @@ class TucAccessibilityService : AccessibilityService() {
             if (QuickCommand.parse(said, motionNow).let { it == null || !aside(it) }) reader.stop()
         }
         com.tuc6.core.memory.MemoryIntent.parse(said)?.let { chat.add(ChatLog.Who.USER, said); tuc.jarvis.memo(it, aloud(spoken)); showAnswer(); return }
+        if (TalkIntent.parse(said)?.let { tuc.jarvis.chats(it, said, aloud(spoken)) } == true) return
+        // "Hanapin mo ang pinag-usapan natin": that stands in the chats, on no website and no screen.
+        val back = TalkIntent.asksBack(said)
         if (ArrowIntent.clears(said) && marks.current.isNotEmpty()) { chat.add(ChatLog.Who.USER, said); marks.clear(); chat.add(ChatLog.Who.TUC, "Arrows cleared."); return }
         ReadIntent.parse(said)?.let { if (it.what == ReadIntent.What.ANSWER) tuc.jarvis.readAnswer(said) else readScreen(said, it.whole); return }
         if (player.running) TourIntent.command(said)?.let { chat.add(ChatLog.Who.USER, said); player.command(it); return }
@@ -236,11 +239,11 @@ class TucAccessibilityService : AccessibilityService() {
         }
         if (com.tuc6.core.agent.TucBrain.wantsCloserLook(said)) lastQuestion?.let { ask(it, spoken, closer = true); return }
         val pending = pendingGoal
-        if (pending == null) Teach.of(said)?.let { teach(it, said, spoken); return }
-        if (pending == null) LookUp.of(said)?.let { chat.add(ChatLog.Who.USER, said); findOut(said, it, spoken); return }
+        if (pending == null && !back) Teach.of(said)?.let { teach(it, said, spoken); return }
+        if (pending == null && !back) LookUp.of(said)?.let { chat.add(ChatLog.Who.USER, said); findOut(said, it, spoken); return }
         // Scroll, flashlight, volume, alarm, "tawagan si Mama", "buksan ang YouTube": done at once, no AI.
         QuickCommand.parse(said, motionNow)?.let { if (pending == null || aside(it) || it is QuickCommand.Scroll || it is QuickCommand.Global) { quick(it, said, spoken); return } }
-        val mode = if (inApp) Router.inApp(said, ::onPhone) else Router.route(said)
+        val mode = if (back) Router.Mode.CHAT else if (inApp) Router.inApp(said, ::onPhone) else Router.route(said)
         // What can only be about the screen goes straight to looking; everything else is thought about once.
         val looks = mode == Router.Mode.POINT && (inApp || Router.looks(said))
         if (tuc.settings.brainReady && !looks) think(said, spoken, mode)
@@ -310,7 +313,7 @@ class TucAccessibilityService : AccessibilityService() {
 
     /** What is going on, for understanding few words. */
     internal fun now() = Now(
-        doing(), ScreenEyes.frontApp(this).takeIf { it != packageName }.orEmpty(), chat.history(6),
+        doing(), ScreenEyes.frontApp(this).takeIf { it != packageName }.orEmpty(),
         asked = pendingGoal?.let { g -> "$g → ${chat.messages.lastOrNull { it.who == ChatLog.Who.TUC && it.text.startsWith("?") }?.text?.removePrefix("?")?.trim().orEmpty().substringBefore("\n")}" }.orEmpty(),
     )
 
@@ -437,6 +440,7 @@ class TucAccessibilityService : AccessibilityService() {
         clearTheWay()
         marks.clear() // the arrows of the last question
         lastQuestion = question
+        val soFar = chat.soFar()
         if (addUser) chat.add(ChatLog.Who.USER, question)
         val reply = chat.add(ChatLog.Who.TUC, "⟳ Looking at the screen…").also { workMsg = it }
         val fromPanel = chat.isOpen && !chat.inApp
@@ -459,7 +463,7 @@ class TucAccessibilityService : AccessibilityService() {
                 if (quickMarks != null && brain.enough(question, quickMarks)) { found(reply, question, quickMarks, cap.k, spoken); return@launch }
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val ans = brain.ask(question, cap.frame, history.toList())
+                        val ans = brain.ask(question, cap.frame, soFar.past(question, Window.LOOK))
                         // Some models answer in words only. When the question names a thing, find it anyway,
                         // but only keep an arrow that landed on a real button or word (no guessing).
                         val subject = com.tuc6.core.snap.FastPointer.subject(question)
@@ -474,7 +478,6 @@ class TucAccessibilityService : AccessibilityService() {
                     var text = a.speech.ifBlank { if (a.marks.isNotEmpty()) "Here it is." else "I found no answer here." }
                     if (a.marks.isEmpty()) appNotOnScreen(question)?.let { text = "$text\n\n$it is not on this screen. Say \"open $it\" if you want me to open it." }
                     if (a.marks.isNotEmpty()) show(a.marks, cap)
-                    history += question to text
                     // Several marks are numbered on the screen: the chat says which number is which.
                     val legend = com.tuc6.core.snap.Mentions.legend(a.marks)
                     val more = if (a.marks.size >= 3) "\n(Say \"one by one\" and I point at each in turn.)" else ""
@@ -500,7 +503,6 @@ class TucAccessibilityService : AccessibilityService() {
     /** The phone found it by name, and its marks are already on the screen: say so. */
     private fun found(reply: ChatLog.Msg, question: String, list: List<PlacedMark>, k: Float, spoken: Boolean) {
         val text = if (list.size == 1) "Here is ${list.first().label}." else "I found ${list.size} places: ${list.joinToString(", ") { it.label }.take(120)}."
-        history += question to text
         reply.text = "$text\n\n↗ tap to point again. Not it? Say \"look closer\"."
         answers += list to k
         chat.setReplay(reply, answers.lastIndex)
@@ -842,7 +844,7 @@ class TucAccessibilityService : AccessibilityService() {
 
     /** [answer]: the user's reply to the question the agent stopped on. */
     fun runAgent(goal: String, spoken: Boolean, answer: String? = null, addUser: Boolean = true) {
-        val earlier = chat.history(3)
+        val earlier = chat.soFar()
         clearTheWay()
         reader.stop(silent = true)
         pendingGoal = null
@@ -861,7 +863,7 @@ class TucAccessibilityService : AccessibilityService() {
         val hands = AgentHands(cancel, spoken)
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { AgentLoop(tuc.client(), hands, tuc.answerLanguage, tuc.settings.agentMaxSteps).run(fullGoal, earlier) { cancel.get() } }
+                runCatching { AgentLoop(tuc.client(), hands, tuc.answerLanguage, tuc.settings.agentMaxSteps).run(fullGoal, earlier.past(fullGoal, Window.LOOK)) { cancel.get() } }
                     .getOrElse { AgentResult(false, LlmErrors.friendly(it, tuc.settings.brain.model), 0) }
             }
             if (agentCancel !== cancel) return@launch // stopped or replaced: already reported
@@ -879,7 +881,6 @@ class TucAccessibilityService : AccessibilityService() {
         chat.state = if (live != null) ChatLog.State.LIVE else ChatLog.State.IDLE
         val icon = when { r.ok -> "✓"; r.needsUser -> "?"; else -> "⚠" }
         reply.text = "$icon ${r.message}" + if (r.needsUser) "\n\n(Answer here and I carry on.)" else ""
-        history += goal to r.message
         if (r.needsUser) { pendingGoal = goal; if (live == null) chat.open() } // in Live, Gemini asks it aloud
         if (live?.orderEnded((if (r.ok) "Done: " else if (r.needsUser) "It needs an answer from the user: " else "It stopped: ") + r.message) == true) return
         status("${tuc.settings.wakeName.uppercase()} ▸ ${if (r.ok) "DONE" else "STOPPED"}", r.message)

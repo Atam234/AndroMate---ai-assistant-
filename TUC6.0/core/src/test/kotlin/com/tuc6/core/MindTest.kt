@@ -53,7 +53,7 @@ class MindTest {
     }
 
     @Test fun thePromptSaysWhatIsGoingOn() {
-        val now = Now("scrolling down without stopping", "com.facebook.katana", listOf("open facebook" to "Opened Facebook."))
+        val now = Now("scrolling down without stopping", "com.facebook.katana", com.tuc6.core.talk.Past.of("open facebook" to "Opened Facebook."))
         val p = Mind.system("Tagalog", listOf("Facebook", "Bad\nName"), "Battery: 40%.") + Mind.turn("yung isa pa", now)
         for (w in listOf("scrolling down without stopping", "com.facebook.katana", "open facebook", "Opened Facebook.", "Bad Name", "yung isa pa", "in Tagalog", "Battery: 40%")) assertTrue(w in p, w)
         assertTrue("whisper" in Mind.system("English", emptyList(), whispered = true))

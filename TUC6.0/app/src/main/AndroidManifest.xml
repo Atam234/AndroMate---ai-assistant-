@@ -69,6 +69,13 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".chat.HistoryActivity"
+            android:exported="false"
+            android:label="TUC6.0 Chats"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
+
+        <activity
             android:name=".memory.MemoryActivity"
             android:exported="false"
             android:label="TUC6.0 Memory"

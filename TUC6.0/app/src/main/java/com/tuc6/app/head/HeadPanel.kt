@@ -145,6 +145,7 @@ class HeadPanel(private val host: Head.Host, private val head: Head) {
             addView(chip("What do I do here?", Glyph.TEACH) { ask("What do I do here?") })
             addView(chip("Read it", Glyph.READ) { ask("read the whole screen") })
             addView(chip("Live", Glyph.LIVE) { live() })
+            addView(chip("New chat", Glyph.PLUS) { log.fresh() })
         })
     }
 

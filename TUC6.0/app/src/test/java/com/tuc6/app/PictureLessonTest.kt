@@ -136,7 +136,7 @@ class PictureLessonTest {
         assertTrue("${shown()}", shown().any { "Ayusin ang kuwelyo" in it })
         dialog.dismiss()
         // All of it is there after a restart.
-        waitFor("saving") { java.io.File(ctx.filesDir, "chat.json").let { it.isFile && "drawn:" in it.readText() } }
+        waitFor("saving") { java.io.File(ctx.filesDir, "chats/${ctx.tuc.chat.chat.id}.json").let { it.isFile && "drawn:" in it.readText() } }
         ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
         assertEquals(m.extras, ChatLog(ctx).messages.last().extras)
         screen.finish()

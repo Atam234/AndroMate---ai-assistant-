@@ -67,7 +67,7 @@ internal class ScreenLive(private val svc: TucAccessibilityService, private val 
     fun bar() { if (!svc.busy) svc.agentBar.live(head, words) }
 
     override val tools: List<LiveTool> = LiveTools.screen(svc.tuc.memories.on)
-    override fun system() = LiveTools.system(canDo = true, svc.tuc.answerLanguage, name, svc.tuc.memories.told)
+    override fun system() = LiveTools.system(canDo = true, svc.tuc.answerLanguage, name, svc.tuc.memories.told, past = chat.soFar().past("", com.tuc6.core.talk.Window.LOOK))
 
     override suspend fun look(): LiveTalk.Picture? {
         if (chat.isOpen || svc.busy) return null // the chat is no screen to talk about, and an order needs the screen for itself

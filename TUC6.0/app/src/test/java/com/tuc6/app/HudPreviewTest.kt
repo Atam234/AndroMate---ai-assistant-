@@ -273,6 +273,30 @@ class HudPreviewTest {
         } finally { ctx.tuc.web = com.tuc6.core.web.UrlFetch(); log.clear() }
     }
 
+    /** A long conversation with its gauge, all chats, and what a search finds in them. */
+    @Test fun chatHistory() {
+        val app = ctx.tuc; val log = app.chat
+        try {
+            app.settings.brain = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
+            fun talk(vararg t: String) { log.fresh(); t.forEachIndexed { i, s -> log.add(if (i % 2 == 0) ChatLog.Who.USER else ChatLog.Who.TUC, s) } }
+            log.deleteAll()
+            talk("Paano magluto ng adobo?", "Igisa ang bawang at sibuyas, ilagay ang manok, toyo at suka, saka pakuluan nang 30 minuto.")
+            talk("Kailan ang flight ko sa Palawan?", "Sabi ninyo kanina, Enero 5, alas-nuwebe ng umaga. Dumating po kayo sa airport nang alas-siyete.")
+            talk("Turuan mo ako gumawa ng GitHub account", "Madali lang po ito. Buksan ang github.com at pindutin ang Sign up.")
+            talk("Gusto kong magpakabit ng solar panel sa bahay", "Sige po! Magkano ang bill ninyo sa kuryente bawat buwan?")
+            for (i in 1..13) { log.add(ChatLog.Who.USER, "Tanong bilang $i tungkol sa solar"); log.add(ChatLog.Who.TUC, "Sagot $i. " + "Depende ito sa laki ng bubong, sa sikat ng araw at sa gamit ninyo sa gabi. ".repeat(9)) }
+            log.add(ChatLog.Who.USER, "Magkano ulit ang isang panel?")
+            log.add(ChatLog.Who.TUC, "Mga **₱7,800** po ang isa. Anim ang kailangan ninyo, kaya mga ₱46,800 lahat.")
+            log.chat.title = "Solar panel para sa bahay"
+            log.chat.notes = com.tuc6.core.talk.Notes("ABOUT:\n- Gusto niyang magpakabit ng solar panel sa bahay niya sa Cebu.\nFACTS:\n- Bill sa kuryente: ₱4,500 bawat buwan\n- 550 watts na panel: ₱7,800 ang isa, 6 ang kailangan\nWISHES:\n- Maikli lang ang sagot\nOPEN:\n- Aling inverter ang bagay?", log.chat.turns[7].id)
+            log.settle(); log.renew(log.chat)
+            val end = System.currentTimeMillis() + 5_000
+            while (log.chat.fill.noted == 0 && System.currentTimeMillis() < end) { Thread.sleep(20); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+            save(activityShot(), "app-context.png")
+            save(activityShot(com.tuc6.app.chat.HistoryActivity::class.java), "app-history.png")
+        } finally { log.deleteAll(); app.settings.spokeTagalog = null }
+    }
+
     /** What he remembers: in the chat, and on its own page. */
     @Test fun hisMemory() {
         val app = ctx.tuc; val log = app.chat
