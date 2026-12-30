@@ -1,5 +1,6 @@
 package com.tuc6.core.wake
 
+import com.tuc6.core.hear.Bands
 import com.tuc6.core.hear.Endpointer
 import com.tuc6.core.hear.NoiseFloor
 import com.tuc6.core.hear.SpeechBand
@@ -28,6 +29,8 @@ class SecondLook(
     val speaking: Boolean get() = quiet < CALM
 
     private val band = SpeechBand()
+    /** Also learns what the room sounds like, band by band, for the order that may follow. */
+    private val bands = Bands(floor)
     private val raw = ShortArray(KEEP)
     private val lifted = FloatArray(KEEP)
     private var smooth = Float.NaN
@@ -47,7 +50,7 @@ class SecondLook(
         left -= n; back += n; had = minOf(KEEP, had + n)
         if (began >= 0) began += n
         var i = 0
-        while (i + STEP <= n) { if (starts(band.loudness(pcm, i, i + STEP))) began = n - i - STEP; i += STEP }
+        while (i + STEP <= n) { if (starts(band.loudness(pcm, i, i + STEP), bands.add(pcm, i, i + STEP, known = speaking) > bands.need)) began = n - i - STEP; i += STEP }
         if (began < WAIT) return null
         val whisper = Whisper.isIn(raw, KEEP - began - Endpointer.RATE / 10, KEEP)
         back = minOf(KEEP, began + BEFORE)
@@ -57,12 +60,12 @@ class SecondLook(
     }
 
     /** True when a voice begins here, after a moment of calm. */
-    private fun starts(db: Float): Boolean {
+    private fun starts(db: Float, soft: Boolean): Boolean {
         if (db <= NoiseFloor.SILENCE_DB) { smooth = Float.NaN; streak = 0; over = 0f; if (quiet < CALM) quiet++; return false } // the microphone is off
         smooth = if (smooth.isNaN()) db else 0.6f * smooth + 0.4f * db
         val room = if (floor.db.isNaN()) smooth else floor.db
         over = smooth - room
-        val voice = over > OVER_DB && smooth > LOWEST_DB
+        val voice = soft || over > OVER_DB && smooth > LOWEST_DB
         floor.add(smooth, STEP_MS)
         streak = if (voice) streak + 1 else 0
         if (streak < NEED) { if (quiet < CALM) quiet++; return false }

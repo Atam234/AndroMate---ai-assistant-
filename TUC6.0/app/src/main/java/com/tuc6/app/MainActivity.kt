@@ -19,7 +19,10 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.tuc6.app.voice.EarFiles
+import com.tuc6.app.voice.EarPack
 import com.tuc6.app.voice.PhoneEar
+import com.tuc6.app.voice.QuickEar
+import com.tuc6.app.voice.QuickEarFiles
 import com.tuc6.app.access.TucAccessibilityService
 import com.tuc6.app.agent.PowerSetup
 import com.tuc6.app.agent.Privileged
@@ -450,11 +453,11 @@ class MainActivity : AppCompatActivity() {
             c.addView(choices(earsButtons, listOf(true to "Gemini (smartest)", false to "The phone")) { s.smartEars = it; com.tuc6.app.voice.SmartEars.forgive() })
             earsState = note("").also { c.addView(it) }
             c.addView(note("Gemini writes your words down while you say them, and knows Tagalog, Taglish and app names by their sound (\"pesbuk\" is Facebook). Only the name with what you say right after it, or after the microphone button, is recorded, and it goes to Google Gemini on your account; with a free key Google may use it to improve its products. While Live is on, everything the microphone hears and what your screen or camera shows goes there too. The phone's recognizer takes over when Gemini cannot listen."))
-            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE PHONE'S OWN EAR"; setPadding(0, dp(10), 0, 0) })
-            c.addView(note("A speech model made for 1,600 languages, Tagalog too (Omnilingual, by Meta, from GitHub). It writes your words down on the phone itself, beside Gemini, and TUC acts on whichever understands you first. It is good at a quiet voice, less so at a whisper: there Gemini stays the better ear. Without internet it hears by itself. With \"The phone\" chosen above, the sound of your voice stays on the phone while this ear listens; only the words go to Gemini when it has to think."))
+            c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "THE PHONE'S OWN EARS"; setPadding(0, dp(10), 0, 0) })
+            c.addView(note("For a soft voice and a whisper. Two speech models listen on the phone itself, beside Gemini: one hears English and app names while you say them (FastConformer, by NVIDIA), one knows Tagalog and 1,600 other languages (Omnilingual, by Meta). When all of them catch only half of it, TUC finds the order that sounds like it. It acts on whoever understands you first. Without internet they hear by themselves. With \"The phone\" chosen above, the sound of your voice stays on the phone; only the words go to Gemini when it has to think."))
             ownEarState = note("").also { c.addView(it) }
             ownEarButton = hudButton("", Glyph.LOAD) { ownEar() }.also { c.addView(it) }
-            ownEarStop = hudButton("Remove it", Glyph.CROSS, solid = false) { EarFiles.remove(this); refreshStates() }.also { c.addView(it) }
+            ownEarStop = hudButton("Remove it", Glyph.CROSS, solid = false) { EarPack.all.forEach { it.remove(this) }; refreshStates() }.also { c.addView(it) }
             c.addView(Hud.label(HudTextView(this), mono = true, sizeSp = 11f, color = Hud.TEXT_DIM).apply { text = "NAMES IT LEARNED FROM YOU"; setPadding(0, dp(10), 0, 0) })
             namesState = note("").also { c.addView(it) }
             namesForget = hudButton("Forget these names", Glyph.CROSS, solid = false) { com.tuc6.app.voice.Names.forgetLearned(this); refreshStates() }.also { c.addView(it) }
@@ -563,28 +566,30 @@ class MainActivity : AppCompatActivity() {
         s.picovoiceKey = picoKey.text.toString()
     }
 
-    /** Fetch the phone's own ear, pause that, or go on. */
-    private fun ownEar() {
-        if (EarFiles.state(this) is EarFiles.State.Coming) EarFiles.pause() else { PhoneEar.forgive(); EarFiles.fetch(this) }
-        refreshStates()
-    }
+    /** Fetch the phone's own ears, pause that, or go on. */
+    private fun ownEar() { EarPack.toggle(this); refreshStates() }
 
     private fun showOwnEar() {
-        val size = "${EarFiles.pack.bytes / 1_000_000} MB"
-        val metered = getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
-        val state = EarFiles.state(this)
-        ownEarState.setTextColor(if (state is EarFiles.State.Failed || PhoneEar.trouble.isNotEmpty()) Hud.AMBER else if (state == EarFiles.State.Ready) Hud.CYAN else Hud.TEXT_DIM)
-        ownEarState.text = when (state) {
-            EarFiles.State.None -> "Not on this phone yet. One download of $size; it then takes ${EarFiles.pack.unpacked / 1_000_000} MB, and needs a phone with 6 GB of memory." + if (metered) " You are on mobile data now: Wi-Fi is better for this." else ""
-            is EarFiles.State.Coming -> "${state.what}: ${(state.done * 100).toInt()}%. You can go on using TUC."
-            is EarFiles.State.Failed -> state.why
-            EarFiles.State.Ready -> if (PhoneEar.trouble.isEmpty()) "✓ On this phone, and listening with Gemini." else "It does not work on this phone (${PhoneEar.trouble})."
+        fun line(what: String, p: EarPack, trouble: String) = "$what: " + when (val st = p.state(this)) {
+            is EarPack.State.Coming -> "${st.what.lowercase()}, ${(st.done * 100).toInt()}%"
+            is EarPack.State.Failed -> st.why
+            EarPack.State.Ready -> if (trouble.isEmpty()) "✓ on this phone and listening" else "does not work on this phone ($trouble)"
+            EarPack.State.None -> if (p.fits(this)) "not here yet (${p.pack.bytes / 1_000_000} MB)" else p.hinders(this)
         }
-        ownEarButton.visibility = if (state == EarFiles.State.Ready) View.GONE else View.VISIBLE
-        val coming = state is EarFiles.State.Coming
-        ownEarButton.text = if (coming) "Pause" else if (EarFiles.begun(this)) "Go on downloading" else "Download it ($size)"
+        val missing = EarPack.missing(this)
+        val coming = EarPack.coming(this)
+        val metered = missing.isNotEmpty() && getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
+        val wrong = EarPack.all.any { it.state(this) is EarPack.State.Failed } || (PhoneEar.trouble + QuickEar.trouble).isNotEmpty()
+        ownEarState.setTextColor(if (wrong) Hud.AMBER else if (EarPack.all.any { it.ready(this) }) Hud.CYAN else Hud.TEXT_DIM)
+        ownEarState.text = listOfNotNull(
+            line("English and app names", QuickEarFiles, QuickEar.trouble), line("Tagalog", EarFiles, PhoneEar.trouble),
+            if (metered && !coming) "You are on mobile data now: Wi-Fi is better for this." else if (coming) "You can go on using TUC." else null,
+        ).joinToString("\n")
+        ownEarButton.visibility = if (missing.isEmpty() && !coming) View.GONE else View.VISIBLE
+        val begun = missing.any { it.begun(this) }
+        ownEarButton.text = if (coming) "Pause" else if (begun) "Go on downloading" else "Download (${EarPack.size(this)})"
         ownEarButton.glyph = if (coming) Glyph.PAUSE else Glyph.LOAD
-        ownEarStop.visibility = if (state == EarFiles.State.Ready || !coming && EarFiles.begun(this)) View.VISIBLE else View.GONE
+        ownEarStop.visibility = if (!coming && EarPack.all.any { it.ready(this) || it.begun(this) }) View.VISIBLE else View.GONE
     }
 
     /** Everything through Shizuku or root, in one go. */

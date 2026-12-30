@@ -13,19 +13,17 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 
 /**
- * The files of the phone's own ear ([PhoneEar]): Omnilingual ASR by Meta (Apache 2.0), as packed by
- * sherpa-onnx on GitHub. Too big for the APK, so it is fetched once, when the user asks for it. A
- * download that breaks off goes on where it stopped; what arrives is used only when it is exactly
- * the file TUC was tested with.
+ * The files of one of the phone's own ears, from GitHub. Too big for the APK, so they are fetched
+ * once, when the user asks for it. A download that breaks off goes on where it stopped; what arrives
+ * is used only when it is exactly the file TUC was tested with. [files]: what is kept of the archive.
+ * [least]: how much memory the phone must have, said as [needs]. [free]: lets go of the files.
  */
-object EarFiles {
+open class EarPack(
+    private val folder: String, private val files: List<String>, var pack: Pack,
+    private val least: Long, private val needs: String, private val free: () -> Unit,
+) {
     /** What to fetch; a test puts a small one here. */
     class Pack(val url: String, val bytes: Long, val sha256: String, val unpacked: Long)
-
-    var pack = Pack(
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12.tar.bz2",
-        292_571_207L, "cdcd0559c7c73efed54209a926e321afc914d046c5fdbf3665f00dc78180e5ed", 365_500_000L,
-    )
 
     sealed class State {
         data object None : State()
@@ -39,9 +37,8 @@ object EarFiles {
     @Volatile private var stop = false
     private var worker: Thread? = null
 
-    private fun dir(ctx: Context) = File(ctx.noBackupFilesDir, "ear")
-    fun model(ctx: Context) = File(dir(ctx), MODEL)
-    fun tokens(ctx: Context) = File(dir(ctx), TOKENS)
+    private fun dir(ctx: Context) = File(ctx.noBackupFilesDir, folder)
+    protected fun file(ctx: Context, name: String) = File(dir(ctx), name)
     /** Written last, so files that were cut off half way never count. */
     private fun mark(ctx: Context) = File(dir(ctx), "complete")
 
@@ -51,10 +48,12 @@ object EarFiles {
     fun begun(ctx: Context) = part(ctx).length() > 0
     private fun part(ctx: Context) = File(dir(ctx), "pack.part")
 
+    /** This phone has the memory for it. */
+    fun fits(ctx: Context): Boolean = ActivityManager.MemoryInfo().also { ctx.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem.let { it <= 0 || it >= least }
+
     /** Why this phone cannot have it, or "". */
     fun hinders(ctx: Context): String {
-        val memory = ActivityManager.MemoryInfo().also { ctx.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
-        if (memory in 1 until LEAST_MEMORY) return "This phone has too little memory for it (it needs 6 GB)."
+        if (!fits(ctx)) return "This phone has too little memory for it (it needs $needs)."
         val free = runCatching { StatFs(ctx.noBackupFilesDir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
         val need = pack.bytes - part(ctx).length() + pack.unpacked + SPARE
         return if (free < need) "It needs ${need / 1_000_000} MB of free space, and there is only ${free / 1_000_000} MB." else ""
@@ -75,7 +74,7 @@ object EarFiles {
             } catch (e: Exception) {
                 State.Failed(if (e is Wrong) e.message!! else "It broke off (${e.message ?: e.javaClass.simpleName}). Tap to go on from there.")
             }
-        }, "tuc-ear-files").apply { isDaemon = true; start() }
+        }, "tuc-$folder").apply { isDaemon = true; start() }
     }
 
     /** Stops the download; what is here already stays for the next time. */
@@ -84,7 +83,7 @@ object EarFiles {
     /** Frees the space. */
     @Synchronized fun remove(ctx: Context) {
         stop = true
-        PhoneEar.release()
+        free()
         mark(ctx).delete(); dir(ctx).deleteRecursively(); now = null
     }
 
@@ -143,9 +142,9 @@ object EarFiles {
         TarArchiveInputStream(BZip2CompressorInputStream(part(ctx).inputStream().buffered(1 shl 16), true)).use { tar ->
             while (!stop) {
                 val e = tar.nextEntry ?: break
-                // Only the two files TUC needs, under TUC's own names: a path in the archive counts for nothing.
+                // Only the files TUC needs, under TUC's own names: a path in the archive counts for nothing.
                 val name = e.name.substringAfterLast('/')
-                if (!e.isFile || name != MODEL && name != TOKENS) continue
+                if (!e.isFile || name !in files) continue
                 File(dir(ctx), name).outputStream().use { o ->
                     val b = ByteArray(1 shl 16)
                     while (!stop) { val n = tar.read(b); if (n < 0) break; o.write(b, 0, n); out += n; now = State.Coming(UNPACKING, (out.toFloat() / pack.unpacked).coerceAtMost(1f)) }
@@ -153,19 +152,60 @@ object EarFiles {
             }
         }
         if (stop) return
-        if (!model(ctx).exists() || !tokens(ctx).exists()) throw Wrong("The file on GitHub is not the one TUC knows.")
+        if (files.any { !file(ctx, it).exists() }) throw Wrong("The file on GitHub is not the one TUC knows.")
         part(ctx).delete()
         mark(ctx).writeText(pack.sha256)
     }
 
-    private const val MODEL = "model.int8.onnx"
-    private const val TOKENS = "tokens.txt"
-    const val DOWNLOADING = "Downloading"
-    const val CHECKING = "Checking"
-    const val UNPACKING = "Unpacking"
-    /** A phone sold with 6 GB reports a little over 5. */
-    private const val LEAST_MEMORY = 5_000_000_000L
-    private const val SPARE = 200_000_000L
-    private const val TRIES = 6
-    private const val PAUSE_MS = 1500L
+    companion object {
+        const val DOWNLOADING = "Downloading"
+        const val CHECKING = "Checking"
+        const val UNPACKING = "Unpacking"
+        private const val SPARE = 200_000_000L
+        private const val TRIES = 6
+        private const val PAUSE_MS = 1500L
+        private const val FROM = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+        internal fun at(name: String) = "$FROM$name.tar.bz2"
+
+        /** Both ears, the small one first. */
+        val all: List<EarPack> get() = listOf(QuickEarFiles, EarFiles)
+        /** What is not here yet and would work on this phone. */
+        fun missing(ctx: Context) = all.filter { !it.ready(ctx) && it.fits(ctx) }
+        fun coming(ctx: Context) = all.any { it.state(ctx) is State.Coming }
+        /** Fetches all that is missing, or stops doing so. */
+        fun toggle(ctx: Context) {
+            if (coming(ctx)) { all.forEach { it.pause() }; return }
+            PhoneEar.forgive(); QuickEar.forgive()
+            missing(ctx).forEach { it.fetch(ctx) }
+        }
+        /** How far all that is being fetched is, 0..1. */
+        fun progress(ctx: Context): Float {
+            val on = all.mapNotNull { p -> (p.state(ctx) as? State.Coming)?.let { p.pack.bytes to it.done } }
+            return if (on.isEmpty()) 0f else (on.sumOf { it.first * it.second.toDouble() } / on.sumOf { it.first }).toFloat()
+        }
+        /** The size of all that is missing, as people read it. */
+        fun size(ctx: Context) = "${missing(ctx).sumOf { it.pack.bytes } / 1_000_000} MB"
+    }
+}
+
+/** [PhoneEar]: Omnilingual ASR by Meta (Apache 2.0), as packed by sherpa-onnx. */
+object EarFiles : EarPack(
+    "ear", listOf("model.int8.onnx", "tokens.txt"),
+    Pack(at("sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12"), 292_571_207L, "cdcd0559c7c73efed54209a926e321afc914d046c5fdbf3665f00dc78180e5ed", 365_500_000L),
+    least = 5_000_000_000L, needs = "6 GB", free = { PhoneEar.release() }, // a phone sold with 6 GB reports a little over 5
+) {
+    fun model(ctx: Context) = file(ctx, "model.int8.onnx")
+    fun tokens(ctx: Context) = file(ctx, "tokens.txt")
+}
+
+/** [QuickEar]: a streaming FastConformer transducer by NVIDIA (CC BY 4.0), as packed by sherpa-onnx. */
+object QuickEarFiles : EarPack(
+    "ear-quick", listOf("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"),
+    Pack(at("sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-480ms-int8"), 105_913_204L, "da93061cbf7b708b6b65976f70b29f519be29df750d8cdcabf98c65645930f13", 137_000_000L),
+    least = 2_500_000_000L, needs = "3 GB", free = { QuickEar.release() },
+) {
+    fun encoder(ctx: Context) = file(ctx, "encoder.int8.onnx")
+    fun decoder(ctx: Context) = file(ctx, "decoder.int8.onnx")
+    fun joiner(ctx: Context) = file(ctx, "joiner.int8.onnx")
+    fun tokens(ctx: Context) = file(ctx, "tokens.txt")
 }

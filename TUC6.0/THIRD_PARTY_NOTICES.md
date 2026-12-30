@@ -29,6 +29,8 @@ text is reproduced, it is named here.
 - **ddgs** (deedy5), **web-search-mcp** (mrkrsl), **Vane** (ItzCrazyKns), **bing-image-search-mcp** (ai-hub-admin) — MIT;
   **morphic** (Yoshiki Miura) — Apache License 2.0. Read for how answer engines work and where public search pages keep
   their results (`core/web`); no code copied.
+- **nemotron-asr.cpp** (m1el) — MIT. Read for how a streaming recognizer keeps its cache and hears in mel bands (`core/hear/Bands.kt`,
+  `voice/QuickEar.kt`); no code copied, and its Nemotron model is not used.
 
 Libraries: AndroidX, CameraX and ML Kit (Google, Apache 2.0 / ML Kit terms), OkHttp (Apache 2.0),
 kotlinx.serialization and kotlinx.coroutines (Apache 2.0), Shizuku API and provider (RikkaApps, MIT),
@@ -39,7 +41,8 @@ holds its release files unchanged, see `app/libs/README.md`), which bundles ONNX
 The keyword spotting model `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (k2-fsa, Apache 2.0;
 trained on GigaSpeech) in `app/src/main/assets/kws/`.
 Omnilingual ASR 300M CTC (Meta, Apache 2.0; converted by k2-fsa for sherpa-onnx) is not part of the app: the phone fetches it from
-sherpa-onnx's GitHub releases when the user asks for it. Apache Commons Compress, IO, Codec and Lang (Apache 2.0) unpack it.
+sherpa-onnx's GitHub releases when the user asks for it. So is the streaming FastConformer transducer, English, 480 ms (NVIDIA NeMo, whose streaming FastConformers are CC BY 4.0;
+converted and made smaller, int8, by k2-fsa for sherpa-onnx). Apache Commons Compress, IO, Codec and Lang (Apache 2.0) unpack it.
 `app/src/main/assets/kws/jarvis.bin` was trained for TUC (`tools/kws-eval/net_train.py`) on speech made with Piper voices (LibriTTS-R and
 VCTK, CC BY 4.0; davefx, CC0; sharvard, CC BY 3.0; claude, Apache 2.0) and on FLEURS (Google, CC BY 4.0). None of
 that sound is in the app; five short made-up clips are in `core/src/test/resources/name`.

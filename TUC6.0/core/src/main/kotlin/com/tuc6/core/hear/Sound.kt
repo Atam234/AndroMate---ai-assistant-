@@ -60,7 +60,7 @@ object Sound {
     /** How it was said. In a whisper b and p, d and t, g and k, j and ch are one and the same sound. */
     enum class How { VOICE, WHISPER }
 
-    private fun alike(x: String, y: String, how: How): Float =
+    internal fun alike(x: String, y: String, how: How): Float =
         if (x.isEmpty() || y.isEmpty()) 0f else (1f - distance(x, y, how) / maxOf(x.length, y.length)).coerceIn(0f, 1f)
 
     /** "ChatGPT" → "Chat jipiti", "GCash" → "ji Cash". */
@@ -85,7 +85,9 @@ object Sound {
     }
 
     private fun drop(c: Char) = if (c in VOWELS) 0.5f else 1f
-    private fun swap(a: Char, b: Char, how: How) = when {
+    private fun swap(a: Char, b: Char, how: How): Float =
+        if (a == b) 0f else if (a.code < SIDE && b.code < SIDE) (if (how == How.WHISPER) WHISPERED else SPOKEN)[a.code * SIDE + b.code] else 1f
+    private fun swapped(a: Char, b: Char, how: How) = when {
         a == b -> 0f
         how == How.WHISPER && setOf(a, b) in TWINS -> 0.05f
         a in VOWELS && b in VOWELS -> 0.35f
@@ -94,4 +96,10 @@ object Sound {
     }
     private val TWINS = listOf("bp", "dt", "gk", "jç").map { it.toSet() }.toSet()
     private val CLOSE = listOf("gj", "çs", "çt", "jd", "bp", "dt", "gk", "mn", "lr", "ks", "yi", "wu", "jç").map { it.toSet() }.toSet()
+
+    /** Worked out once: an order is held against hundreds of names. */
+    private const val SIDE = 256
+    private val SPOKEN = table(How.VOICE)
+    private val WHISPERED = table(How.WHISPER)
+    private fun table(how: How) = FloatArray(SIDE * SIDE) { swapped((it / SIDE).toChar(), (it % SIDE).toChar(), how) }
 }

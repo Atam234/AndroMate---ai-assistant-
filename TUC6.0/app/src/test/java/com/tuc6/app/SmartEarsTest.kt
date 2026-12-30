@@ -18,6 +18,7 @@ import com.tuc6.app.voice.Names
 import com.tuc6.app.voice.SmartEars
 import com.tuc6.app.voice.HowSaid
 import com.tuc6.app.voice.PhoneEar
+import com.tuc6.app.voice.QuickEar
 import com.tuc6.app.voice.Voice
 import com.tuc6.core.hear.Biquad
 import com.tuc6.core.hear.NoiseFloor
@@ -94,7 +95,7 @@ class SmartEarsTest {
         waitFor("app names") { "Facebook" in Names.now().apps }
     }
 
-    @After fun stop() { com.tuc6.app.voice.EarFiles.remove(ctx); PhoneEar.forgive(); server.shutdown(); GeminiSetup.server = GeminiModels.BASE_URL; SmartEars.forgive() }
+    @After fun stop() { com.tuc6.app.voice.EarPack.all.forEach { it.remove(ctx) }; PhoneEar.forgive(); QuickEar.forgive(); server.shutdown(); GeminiSetup.server = GeminiModels.BASE_URL; SmartEars.forgive() }
 
     private fun installed(pkg: String, name: String) {
         val app = ApplicationInfo().apply { packageName = pkg; nonLocalizedLabel = name; enabled = true; flags = ApplicationInfo.FLAG_INSTALLED }
@@ -216,6 +217,77 @@ class SmartEarsTest {
         PhoneEar.forgive(); PhoneEar.release()
         PhoneEar.engines = { object : PhoneEar.Engine { override fun write(x: FloatArray) = says(x); override fun release() {} } }
         assertTrue(PhoneEar.usable(ctx))
+    }
+
+    /** The phone's quick ear is there, and has written [soFar] of the order once it heard [after] samples. */
+    private fun quickEar(after: Int = 8000, soFar: () -> String) {
+        java.io.File(ctx.noBackupFilesDir, "ear-quick").apply { mkdirs(); resolve("complete").writeText("x") }
+        QuickEar.forgive(); QuickEar.release()
+        QuickEar.engines = { object : QuickEar.Engine {
+            override fun begin() = object : QuickEar.Line {
+                private var n = 0
+                override fun hear(x: FloatArray) { n += x.size; fastHeard = maxOf(fastHeard, x.maxOfOrNull { kotlin.math.abs(it) } ?: 0f) }
+                override fun end() { fastEnded++ }
+                override val words get() = if (n >= after) soFar() else ""
+                override fun close() { fastClosed++ }
+            }
+            override fun release() {}
+        } }
+        assertTrue(QuickEar.usable(ctx))
+    }
+    @Volatile private var fastHeard = 0f
+    @Volatile private var fastEnded = 0
+    @Volatile private var fastClosed = 0
+
+    /** Whispered, and each ear caught half of it: TUC finds the order that sounds like it, and does not ask the AI. */
+    @Test fun aWhisperNobodyHeardRightIsKnownByItsSound() {
+        writes("matay na", "matay na")
+        slow = 6
+        ownEar { "matainamaibai" }
+        quickEar { "by" }
+        listen(Tape().also { whispered = it })
+        say(whispered, room(800) + breath(1300) + room(3000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals("$error, seen $shown", listOf("patayin ang Wi-Fi"), heard)
+        assertTrue(SmartEars.last, "known by its sound" in SmartEars.last)
+        assertTrue("$fastHeard", fastHeard > 0.05f) // lifted on its way to the quick ear
+        waitFor("the end of its line") { fastEnded == 1 && fastClosed >= 1 }
+    }
+
+    /** The words show while they are said, and nobody waits for Gemini when an order is known. */
+    @Test fun theQuickEarKnowsAnOrderWhileItIsBeingSaid() {
+        slow = 6
+        quickEar { "open facebook" }
+        val tape = afterTheName()
+        listen(tape)
+        say(tape, sound(1200, voice = 0.02f))
+        waitFor("the order to be seen") { "open Facebook" in shown }
+        say(tape, sound(2000))
+        waitFor("the order") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals("$error", listOf("open Facebook"), heard)
+        assertTrue("$bodies", tape.quietMs <= 700)
+        // Words of another kind are not acted on by its word alone: Gemini hears the sound.
+        heard.clear(); slow = 0; says = "HEARD: kumusta ang panahon"
+        quickEar { "come assistant panel" }
+        listen(afterTheName().also { whispered = it }); say(whispered, sound(1200, voice = 0.02f) + sound(3000))
+        waitFor("the question") { heard.isNotEmpty() || error.isNotEmpty() }
+        assertEquals("$error", listOf("kumusta ang panahon"), heard)
+    }
+
+    /** Something faint in the room that no ear makes a word of is not sent to be guessed at. */
+    @Test fun aFaintSoundWithoutWordsIsNothing() {
+        ownEar { "" }
+        quickEar { "" }
+        // A short hum, just loud enough to be something and too soft to be surely someone.
+        fun faint(ms: Int, loud: Double) = room(1500) + room(ms).mapIndexed { i, r -> (r + sin(2 * PI * 260 * i / 16000) * loud).toInt().toShort() }.toShortArray() + room(6000)
+        val sound = listOf(100, 120, 140, 160).asSequence().flatMap { ms -> (4..40).asSequence().map { faint(ms, it * 0.5) } }.first { x -> Tape().also { say(it, x) }.unsure }
+        val t = Tape().also { whispered = it }
+        listen(t)
+        say(t, sound)
+        waitFor("the end") { heard.isNotEmpty() || error.isNotEmpty() || again > 0 }
+        assertTrue(t.unsure)
+        assertTrue("$heard", heard.isEmpty())
+        assertTrue("$bodies", bodies.isEmpty())
     }
 
     /** What took so long: each whisper was thought about twice. Heard the same by both, it is not sent again. */

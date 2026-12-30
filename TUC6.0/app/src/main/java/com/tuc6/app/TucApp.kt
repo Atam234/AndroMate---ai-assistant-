@@ -44,11 +44,11 @@ class TucApp : Application() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) { super.onConfigurationChanged(newConfig); head.turned() }
 
-    /** Memory runs short: the phone's own ear lets go of its half gigabyte. */
+    /** Memory runs short: the phone's own ears let go of theirs. */
     @Suppress("DEPRECATION") // still told to older phones, and to newer ones in the background
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) com.tuc6.app.voice.PhoneEar.release()
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) { com.tuc6.app.voice.PhoneEar.release(); com.tuc6.app.voice.QuickEar.release() }
     }
 
     fun recordError(e: Throwable) {

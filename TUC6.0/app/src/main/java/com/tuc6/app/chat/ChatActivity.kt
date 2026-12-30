@@ -28,6 +28,7 @@ import com.tuc6.app.overlay.HudButton
 import com.tuc6.app.overlay.HudKit
 import com.tuc6.app.overlay.HudTextView
 import com.tuc6.app.tuc
+import com.tuc6.app.voice.EarPack
 import com.tuc6.app.wake.WakeService
 
 /**
@@ -51,6 +52,10 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
     private lateinit var offPanel: View
     private lateinit var earPanel: View
     private lateinit var earText: TextView
+    private lateinit var softPanel: View
+    private lateinit var softText: TextView
+    private lateinit var softChip: TextView
+    private lateinit var softLater: View
     private lateinit var offText: TextView
     private val ticker = object : Runnable { override fun run() { refreshPower(); window.decorView.postDelayed(this, 1500) } }
     private val link = GoogleLink(this) { st -> onGoogle(st) }
@@ -133,6 +138,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
         root.addView(page.view, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(earPanel())
         root.addView(offPanel())
+        root.addView(softPanel())
         root.addView(tools())
         root.addView(composer)
         return root
@@ -201,6 +207,40 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
     private fun earPanel(): View {
         earText = Hud.label(HudTextView(this), sizeSp = 14f, color = Hud.AMBER)
         return trouble(earText, "Let him hear me", Glyph.MIC) { earOn() }.also { earPanel = it }
+    }
+
+    /** Offers the phone's own ears, which hear a soft voice better, until they are here or not wanted. */
+    private fun softPanel(): View {
+        softText = Hud.label(HudTextView(this), sizeSp = 12.5f, color = Hud.CYAN)
+        softChip = HudKit.chip(this, "Get them", Glyph.LOAD) { EarPack.toggle(this); refreshPower() }
+        softLater = HudKit.chip(this, "Later", null, Hud.TEXT_DIM) { tuc.settings.earsLater = true; refreshPower() }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Hud.PanelDrawable(context)
+            setPadding(dp(14), dp(8), dp(10), dp(8))
+            visibility = View.GONE
+            addView(softText)
+            addView(LinearLayout(context).apply {
+                addView(softChip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6); marginEnd = dp(8) })
+                addView(softLater, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+            })
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), dp(4), dp(10), 0) }
+        }.also { softPanel = it }
+    }
+
+    private fun refreshSoft(shown: Boolean) {
+        val coming = EarPack.coming(this)
+        val missing = EarPack.missing(this)
+        val failed = missing.firstNotNullOfOrNull { it.state(this) as? EarPack.State.Failed }
+        softPanel.visibility = if (shown && (coming || missing.isNotEmpty() && !tuc.settings.earsLater)) View.VISIBLE else View.GONE
+        if (softPanel.visibility == View.GONE) return
+        softText.text = when {
+            coming -> "Fetching his ears for a soft voice: ${(EarPack.progress(this) * 100).toInt()}%"
+            failed != null -> failed.why
+            else -> "Do you speak softly, or whisper? He hears that better with ears of his own on this phone (${EarPack.size(this)}, once; best over Wi-Fi)."
+        }
+        softChip.text = if (coming) "Pause" else if (failed != null || missing.any { it.begun(this) }) "Go on" else "Get them"
+        softLater.visibility = if (coming) View.GONE else View.VISIBLE
     }
 
     private fun trouble(text: TextView, fix: String, glyph: Glyph, onFix: () -> Unit) = LinearLayout(this).apply {
@@ -341,6 +381,7 @@ class ChatActivity : AppCompatActivity(), ChatLog.Listener, ChatLog.Place {
         earText.text = deaf
         earPanel.visibility = if (deaf.isBlank()) View.GONE else View.VISIBLE
         offPanel.visibility = if (acc) View.GONE else View.VISIBLE
+        refreshSoft(deaf.isBlank() && tuc.settings.geminiReady)
         val brain = tuc.settings.brain
         val thinks = brain.apiKey.isNotBlank()
         powerLine.text = listOf(

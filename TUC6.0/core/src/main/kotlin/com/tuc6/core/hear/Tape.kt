@@ -31,6 +31,8 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0), w
     val quietMs: Int @Synchronized get() = ends.quiet
     /** How loud the room is, in dB above 500 Hz. */
     val roomDb: Float @Synchronized get() = ends.room
+    /** See [Endpointer.unsure]. */
+    val unsure: Boolean @Synchronized get() = ends.unsure
     /** Where the order begins, once someone speaks. */
     val from: Int @Synchronized get() = ends.from
     /** Where the last word so far ends. */
@@ -75,6 +77,9 @@ class Tape(floor: NoiseFloor = NoiseFloor(), head: ShortArray = ShortArray(0), w
         judged = size
         whisper = Whisper.isIn(pcm, maxOf(said.first, said.last + 1 - LOOK_BACK), said.last + 1)
     }
+
+    /** See [Endpointer.enough]. The tape ends with the next piece of sound. */
+    @Synchronized fun enough() = ends.enough()
 
     /** TUC's own chime sounds now: it is not a voice. */
     @Synchronized fun ignore(ms: Int) = ends.ignore(ms)

@@ -178,12 +178,17 @@ class Settings(context: Context) {
         get() = com.tuc6.core.wake.WakeSensitivity.parse(p.getString("wake.sensitivity", null))
         set(v) = p.edit().putString("wake.sensitivity", v.name).apply()
 
-    /** Hear the name when it is only whispered, and lift whispers in orders and in Live. */
     /** How this user says the wake name, or null when nobody taught it (or it was for another name). */
     var learned: com.tuc6.app.wake.Learned?
         get() = com.tuc6.app.wake.Learned.parse(p.getString("wake.learned", null))?.takeIf { it.name.equals(wakeName, ignoreCase = true) }
         set(v) = p.edit().putString("wake.learned", v?.text()).apply()
 
+    /** The chat's offer to fetch the phone's own ears was turned down. */
+    var earsLater: Boolean
+        get() = p.getBoolean("ear.later", false)
+        set(v) = p.edit().putBoolean("ear.later", v).apply()
+
+    /** Hear the name when it is only whispered, and lift whispers in orders and in Live. */
     var hearWhispers: Boolean
         get() = p.getBoolean("wake.whispers", true)
         set(v) = p.edit().putBoolean("wake.whispers", v).apply()

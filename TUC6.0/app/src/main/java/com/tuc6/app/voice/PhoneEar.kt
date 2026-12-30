@@ -1,9 +1,6 @@
 package com.tuc6.app.voice
 
-import android.app.ActivityManager
 import android.content.Context
-import android.os.SystemClock
-import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -11,9 +8,6 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.tuc6.core.hear.Lift
 import com.tuc6.core.hear.Tape
 import java.io.File
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 
 /**
  * The phone's own ear: Omnilingual ASR by Meta, run by sherpa-onnx on the phone itself. It writes
@@ -31,60 +25,21 @@ object PhoneEar {
     /** Loads the model from its two files. */
     var engines: (Context) -> Engine = { Omnilingual(EarFiles.model(it), EarFiles.tokens(it)) }
 
-    private val thread = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "tuc-ear").apply { isDaemon = true } }
-    private var engine: Engine? = null
-    private var leaving: ScheduledFuture<*>? = null
+    private val kept = Kept("tuc-ear", { EarFiles }, NEEDS, { engines(it) }, { it.release() })
     /** Why it does not work on this phone, for the settings screen. */
-    @Volatile var trouble = ""; private set
+    val trouble: String get() = kept.trouble
 
-    /** Too little memory was free just now: until then others hear. */
-    @Volatile private var shortUntil = 0L
-
-    fun usable(ctx: Context) = trouble.isEmpty() && SystemClock.elapsedRealtime() >= shortUntil && EarFiles.ready(ctx)
-
+    fun usable(ctx: Context) = kept.usable(ctx)
     /** Someone is about to speak. */
-    fun warm(ctx: Context) { if (usable(ctx)) { val app = ctx.applicationContext; thread.execute { load(app); stay() } } }
+    fun warm(ctx: Context) = kept.warm(ctx)
+    /** Lets go of the memory. */
+    fun release() = kept.release()
+    /** Files were fetched again, or a test starts. */
+    fun forgive() = kept.forgive()
 
     /** [pcm], from a room of [roomDb], written down; [told] gets the words on the ear's own thread, "" when there are none. Not [wanted] any more when its turn comes: skipped. */
-    fun write(ctx: Context, pcm: ShortArray, roomDb: Float, wanted: () -> Boolean = { true }, told: (String) -> Unit) {
-        val app = ctx.applicationContext
-        thread.execute {
-            if (!wanted()) return@execute
-            val said = try {
-                val e = load(app)
-                if (e == null) "" else tidy(e.write(ready(pcm, roomDb)))
-            } catch (t: Throwable) { broken(t); "" }
-            stay()
-            told(said)
-        }
-    }
-
-    /** Lets go of the memory. */
-    fun release() { thread.execute { leaving?.cancel(false); runCatching { engine?.release() }; engine = null } }
-
-    /** Files were fetched again, or a test starts. */
-    fun forgive() { trouble = ""; shortUntil = 0L }
-
-    private fun load(ctx: Context): Engine? {
-        engine?.let { return it }
-        if (!usable(ctx)) return null
-        if (!roomFor(ctx)) { shortUntil = SystemClock.elapsedRealtime() + SHORT_MS; return null }
-        return try { engines(ctx).also { engine = it } } catch (t: Throwable) { broken(t); null }
-    }
-
-    /** Loading it must not push other apps, or TUC itself, out of memory. */
-    private fun roomFor(ctx: Context): Boolean {
-        val m = ActivityManager.MemoryInfo().also { ctx.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        return m.totalMem <= 0 || !m.lowMemory && m.availMem - m.threshold > NEEDS
-    }
-
-    private fun stay() { leaving?.cancel(false); leaving = thread.schedule({ runCatching { engine?.release() }; engine = null }, IDLE_MIN, TimeUnit.MINUTES) }
-
-    private fun broken(t: Throwable) {
-        // Also catches UnsatisfiedLinkError and a model this library cannot read.
-        Log.e("TUC-ear", "ear", t)
-        trouble = t.message?.take(120) ?: t.javaClass.simpleName
-        runCatching { engine?.release() }; engine = null
+    fun write(ctx: Context, pcm: ShortArray, roomDb: Float, wanted: () -> Boolean = { true }, told: (String) -> Unit) = kept.run(ctx) { e ->
+        if (wanted()) told(if (e == null) "" else tidy(e.write(ready(pcm, roomDb))))
     }
 
     /** [pcm] as the model hears it best: lifted, with silence around it. */
@@ -114,7 +69,7 @@ object PhoneEar {
 
         private fun hear(told: (() -> Unit)? = null): Try {
             val end = tape.saidTo
-            last?.takeIf { end - it.end in -NEAR..NEAR }?.let { t -> if (told != null) thread.execute { told() }; return t }
+            last?.takeIf { end - it.end in -NEAR..NEAR }?.let { t -> if (told != null) kept.run(ctx) { told() }; return t }
             val from = tape.from
             val pcm = tape.since(from).let { it.copyOf(minOf(it.size, end - from + TAIL)) }
             val t = Try(end).also { last = it }
@@ -157,7 +112,5 @@ object PhoneEar {
     /** The same end of the same words, in samples. */
     private const val NEAR = RATE / 10
     private const val TAIL = RATE / 4
-    private const val IDLE_MIN = 3L
-    private const val SHORT_MS = 60_000L
     private const val NEEDS = 700_000_000L
 }

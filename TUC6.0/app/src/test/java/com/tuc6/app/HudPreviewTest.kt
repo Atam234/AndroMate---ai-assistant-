@@ -419,6 +419,28 @@ class HudPreviewTest {
         return b
     }
 
+    /** The phone's own ears for a soft voice, offered once in the chat; "Later" sends the offer away for good. */
+    @Test fun earsForASoftVoice() {
+        val log = ctx.tuc.chat; val s = ctx.tuc.settings; val before = s.brain
+        s.brain = com.tuc6.core.llm.ProviderConfig(com.tuc6.core.llm.ProviderKind.GEMINI, com.tuc6.core.llm.GeminiModels.BASE_URL, "AIza-preview", "gemini-3.8-flash")
+        org.robolectric.Shadows.shadowOf(ctx as android.app.Application).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        s.wakeOn = true; s.earsLater = false; log.clear()
+        log.add(ChatLog.Who.USER, "patayin ang wifi")
+        log.add(ChatLog.Who.TUC, "⚡ Wi-Fi: off.")
+        try {
+            save(activityShot(), "app-soft.png")
+            val a = Robolectric.buildActivity(ChatActivity::class.java).setup().get()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            fun offer() = ArrayList<View>().also { a.window.decorView.findViewsWithText(it, "speak softly", View.FIND_VIEWS_WITH_TEXT) }.filter { it.isShown || (it.parent as View).visibility == View.VISIBLE }
+            org.junit.Assert.assertEquals(1, offer().size)
+            val later = ArrayList<View>().also { a.window.decorView.findViewsWithText(it, "Later", View.FIND_VIEWS_WITH_TEXT) }.single()
+            later.performClick()
+            org.junit.Assert.assertTrue(s.earsLater)
+            org.junit.Assert.assertTrue(offer().isEmpty())
+            a.finish()
+        } finally { s.brain = before; s.earsLater = false; log.clear() }
+    }
+
     /** The new choices in Settings: who listens to an order, and how long an arrow stays. */
     @Test fun hearingAndArrowCards() {
         ctx.tuc.settings.learnName("laik", "Live")

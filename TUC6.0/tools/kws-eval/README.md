@@ -60,3 +60,17 @@ env/bin/python net_test.py <model dir> clips <new dir of teach.py> <fleurs>/fil_
 
 `RealEarTest` in the app runs the phone's code with the real recognizer on a computer: set `EAR_DIR`, `EAR_WAVS` and the path of sherpa-onnx's desktop JNI
 library. `EAR_REAL=1` makes `EarFilesTest` fetch the 292 MB from GitHub the way the phone does.
+
+## A soft voice
+
+`quiet.py` makes soft voices and whispers in rooms, among real noises if ESC-50 is there (CC BY-NC: for measuring only); `QuietScenesTest` tells whether the app notices them.
+`orders.py` has both on-phone ears write down whole orders; `OrdersHeardTest` tells what TUC would do with those words.
+
+```bash
+env/bin/python quiet.py <fleurs>/fil_ph <new dir> [<ESC-50>]
+(cd ../.. && QUIET_SCENES=<new dir> gradle --no-configuration-cache -i :core:test --rerun --tests '*QuietScenesTest')
+env/bin/python orders.py <dir with the voices> <dir with the recognizers> orders.json      # about three minutes on four cores
+(cd ../.. && ORDERS_HEARD=orders.json gradle --no-configuration-cache -i :core:test --rerun --tests '*OrdersHeardTest')
+```
+
+`RealEarTest` runs the quick ear too: `QUICK_DIR` is its unpacked folder, and `_JAVA_OPTIONS=-Djava.library.path=<the desktop JNI library's folder>` finds the library.

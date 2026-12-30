@@ -3,7 +3,8 @@ package com.tuc6.app
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.tuc6.app.voice.EarFiles
-import com.tuc6.app.voice.EarFiles.State
+import com.tuc6.app.voice.EarPack
+import com.tuc6.app.voice.EarPack.State
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -56,7 +57,7 @@ class EarFilesTest {
         }
         server.start()
     }
-    private fun pack(sha: String = MessageDigest.getInstance("SHA-256").digest(archive).joinToString("") { "%02x".format(it) }) { EarFiles.pack = EarFiles.Pack(server.url("/ear.tar.bz2").toString(), archive.size.toLong(), sha, model.size + 3L) }
+    private fun pack(sha: String = MessageDigest.getInstance("SHA-256").digest(archive).joinToString("") { "%02x".format(it) }) { EarFiles.pack = EarPack.Pack(server.url("/ear.tar.bz2").toString(), archive.size.toLong(), sha, model.size + 3L) }
     private fun fetched(): State { val end = System.currentTimeMillis() + 20_000; while (EarFiles.state(ctx) is State.Coming && System.currentTimeMillis() < end) Thread.sleep(20); return EarFiles.state(ctx) }
 
     @Before fun space() = ShadowStatFs.registerStats(ctx.noBackupFilesDir, 1_000_000, 900_000, 900_000)
@@ -78,6 +79,23 @@ class EarFilesTest {
         assertEquals(State.None, EarFiles.state(ctx))
     }
 
+    /** One button for both ears; a phone with little memory gets the small one. */
+    @Test fun oneTapFetchesWhatIsMissingAndFits() {
+        val memory = org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.ActivityManager::class.java))
+        fun phone(gb: Long) = memory.setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = gb * 940_000_000; availMem = totalMem / 2 })
+        phone(8); assertEquals("398 MB", EarPack.size(ctx))
+        phone(4); assertEquals("105 MB", EarPack.size(ctx)); assertEquals(listOf(com.tuc6.app.voice.QuickEarFiles), EarPack.missing(ctx))
+        phone(2); assertTrue(EarPack.missing(ctx).isEmpty())
+        phone(8); serve(breaksOnce = false); pack()
+        val small = com.tuc6.app.voice.QuickEarFiles.pack
+        try {
+            com.tuc6.app.voice.QuickEarFiles.pack = EarPack.Pack(server.url("/none").toString(), 10, "00", 10)
+            EarPack.toggle(ctx)
+            assertEquals(State.Ready, fetched())
+            assertEquals(listOf(com.tuc6.app.voice.QuickEarFiles), EarPack.missing(ctx))
+        } finally { com.tuc6.app.voice.QuickEarFiles.pack = small; com.tuc6.app.voice.QuickEarFiles.remove(ctx) }
+    }
+
     /** The real thing, from GitHub (292 MB, some minutes): only with EAR_REAL=1. */
     @Test fun theRealFileArrivesAndIsTheOneExpected() {
         org.junit.Assume.assumeTrue(System.getenv("EAR_REAL") == "1")
@@ -88,6 +106,21 @@ class EarFilesTest {
         assertEquals(State.Ready, EarFiles.state(ctx))
         println("real ear: ${EarFiles.model(ctx).length()} + ${EarFiles.tokens(ctx).length()} bytes in ${(System.currentTimeMillis() - began) / 1000} s")
         assertEquals(365_352_120L, EarFiles.model(ctx).length())
+    }
+
+    /** The quick ear, for real (105 MB): only with EAR_REAL=1 or QUICK_REAL=1. */
+    @Test fun theRealQuickEarArrivesToo() {
+        org.junit.Assume.assumeTrue(System.getenv("EAR_REAL") == "1" || System.getenv("QUICK_REAL") == "1")
+        ShadowStatFs.registerStats(ctx.noBackupFilesDir, 10_000_000, 9_000_000, 9_000_000)
+        val began = System.currentTimeMillis(); val quick = com.tuc6.app.voice.QuickEarFiles
+        try {
+            quick.fetch(ctx)
+            while (quick.state(ctx) is State.Coming && System.currentTimeMillis() - began < 600_000) Thread.sleep(500)
+            assertEquals(State.Ready, quick.state(ctx))
+            val files = listOf(quick.encoder(ctx), quick.decoder(ctx), quick.joiner(ctx), quick.tokens(ctx))
+            println("real quick ear: ${files.map { it.length() }} bytes in ${(System.currentTimeMillis() - began) / 1000} s")
+            assertTrue(files.all { it.length() > 5_000 } && files.sumOf { it.length() } <= quick.pack.unpacked)
+        } finally { quick.remove(ctx) }
     }
 
     @Test fun aFullPhoneIsToldSo() {

@@ -228,3 +228,59 @@ the detector together at the default sensitivity (High, 0.9).
 
 All voices that say the name are made by a computer, and so are all whispers but the English ones. A real person saying "Jarvis" to a real
 phone has not been measured; expect fewer hits than here.
+
+## A soft voice: noticed, written down, understood
+
+Measured for 7.12.0, after reading [nemotron-asr.cpp](https://github.com/m1el/nemotron-asr.cpp).
+
+**Which recognizer.** Letters wrong, %. English whispers are real ones (EARS, five pieces, used for measuring only); Filipino is FLEURS.
+
+| | size | Filipino voice | five real English whispers |
+|---|---|---|---|
+| Nemotron 3.5, many languages (the project's own model) | 464 MB | 74 to 100 | 2, 16, 25, 14, 28 |
+| Nemotron, English | | | 0, 11, 31, 7, 22 |
+| streaming FastConformer, English, 480 ms (**the quick ear**) | 105 MB | no Tagalog | 0, 11, 27, 5, 19 |
+| Omnilingual 300M (the ear since 7.6.0) | 292 MB | 9 | 5, 18, 43, 12, 40 |
+
+The quick ear needs 0.1 to 0.15 s for a second of sound on a computer (two threads). On a phone it is not measured.
+
+**Is it noticed?** (`tools/kws-eval/quiet.py`, `QuietScenesTest`: twelve pieces of real Filipino speech each, the app's own code.) "Perhaps" is what
+used to be thrown away after six seconds and is now given to the ears.
+
+| Loudness of the voice | before | now | and perhaps |
+|---|---|---|---|
+| voice 50 dB, quiet room | 12 (after 0.82 s) | 12 (after 0.22 s) | |
+| voice 42 dB, quiet room | 6 | 12 | |
+| voice 36 dB, quiet room | 4 | 6 | 3 |
+| voice 45 dB beside a fan | 3 | 9 | 2 |
+| made whisper 42 dB, quiet room | 11 | 12 | |
+| made whisper 38 dB, quiet room | 7 | 10 | 2 |
+| made whisper 46 dB, room 38 dB | 6 | 11 | 1 |
+| voice 55 dB in real rain, wind, engine, vacuum cleaner, washing machine | 10, 11, 8, 9, 7 | 12, 11, 12, 12, 12 | 0, 1, 0, 0, 0 |
+
+The price: in changing noise it takes the noise for a voice more often (in a minute of rain 9 times instead of 4, engine 9 for 2, train 23 for 15,
+washing machine 5 for 1). In steady rooms of 25 to 45 dB never, in eight minutes. It matters only in the seconds after the name; and an order whose
+words have not changed for 2.5 s is over, however loud the train is.
+
+**Is it understood?** (`orders.py`, `OrdersHeardTest`: 48 orders, three voices each, by the phone's own ears alone, as without internet.)
+
+| Right, of 72 | before (Omnilingual alone) | now (both ears, and the nearest known order) |
+|---|---|---|
+| English, voice 50 dB | 10 | 54 |
+| English, voice 42 dB | 6 | 44 |
+| English, made whisper 48 dB | 3 | 37 |
+| Tagalog, voice 50 dB | 7 | 49 |
+| Tagalog, voice 42 dB | 3 | 39 |
+| Tagalog, made whisper 48 dB | 0 | 20 |
+| all 432 | 29 | 243 |
+
+In 13 of the 432 (9 before) something was passed on that is spelled wrong, nearly always the name of an app (*"buksan an plelistor"*); the app then matches that name
+or asks which one is meant. In 120 pieces of ordinary talk one whisper became an order (*"open Shopee"*).
+
+Read these with care. The voices are made by a computer; the Tagalog ones speak with a Spanish or Indonesian mouth, and the English ones were built from
+recordings (VCTK) that the makers of the quick ear also trained on. The orders were written by the author, most of them
+are on the list TUC knows, and how alike is alike enough was settled on this same collection, so a person in a real room will get less than this.
+With internet Gemini hears too, which is not measured here. A question or an order that is not on the list gains only from being noticed.
+
+**The name itself** hardly gained from the new way of noticing (`scenes.py`: 32 to 33, 25 to 26 and 21 to 22 of 33 whispers, 30 to 29 beside a fan aloud; false
+wakes as before). For a very soft *"Jarvis"* the microphone button remains the sure way.

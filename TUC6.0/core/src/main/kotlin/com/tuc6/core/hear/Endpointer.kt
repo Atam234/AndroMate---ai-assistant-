@@ -6,6 +6,10 @@ import kotlin.math.sqrt
 /** The room's own loudness in dB ([SpeechBand]): follows it down at once and up slowly, so a voice does not lift it. */
 class NoiseFloor(start: Float = Float.NaN) {
     var db = start; private set
+    /** The same for each band of hearing alone ([Bands]). */
+    internal var bands: FloatArray? = null
+    /** How far the room's own sounds rise above their floor now and then: rain and waves do, a quiet room does not. */
+    internal var flicker = 0f
 
     /** [ms] of sound at [level] dB went by. A microphone that is off gives pure zeros: that is no room. */
     fun add(level: Float, ms: Int) {
@@ -34,12 +38,16 @@ class NoiseFloor(start: Float = Float.NaN) {
  * Hears where one spoken order starts and ends, in 20 ms steps at 16 kHz. A pause to breathe does
  * not end it; a cough does not start it. [headMs]: how much of the sound came before the listening
  * began (the end of the wake name): it does not count as the order, but is kept with one said in
- * the same breath, so the first syllable is never cut. A whisper counts as much as a voice: only
- * how far it rises above the room matters, measured where breath is and rumble is not.
+ * the same breath, so the first syllable is never cut. A whisper or a soft voice counts as much as
+ * a loud one: only how far it rises above the room matters, measured where breath is and rumble is
+ * not, and in every band of hearing by itself ([Bands]).
  */
 class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headMs: Int = 0) {
     enum class State { WAITING, SPEAKING, DONE, NOTHING }
     private val band = SpeechBand()
+    private val bands = Bands(floor)
+    /** The most it rose above the room in any band, falling slowly. */
+    private var highest = 0f
 
     var state = State.WAITING; private set
     private var heardMs = 0
@@ -54,6 +62,15 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
     /** The loudness of the last few steps: a whisper flickers, and so does a room. */
     private var smooth = Float.NaN
     private var recent = 0 // the last 16 steps, one bit each: voice or not
+    private var faint = 0 // the same for what may have been a voice
+    /** Where something was heard that may have been a voice, and where it was heard last; -1: nowhere. */
+    private var maybeFrom = -1
+    private var maybeTo = -1
+    /**
+     * Nothing was surely said, but something was there: [State.DONE] with a piece of sound that only
+     * the words in it can prove right. A very soft order used to end in "I did not hear you" here.
+     */
+    var unsure = false; private set
     /**
      * How long a quiet ends the order, once the words so far are known: short after a whole order,
      * long after "buksan ang…". Null while only the sound is known.
@@ -66,18 +83,21 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
     /** How long nothing was said yet. */
     val waitedMs: Int get() = if (state == State.WAITING) heardMs else 0
 
+    /** Whoever writes the words down knows that no more are coming: the sound going on is a train, or a TV. */
+    fun enough() { if (state == State.SPEAKING) state = State.DONE }
+
     /** TUC's own chime is about to sound: it is not a voice. */
     fun ignore(ms: Int) { deafMs = maxOf(deafMs, ms) }
 
     /** Hears [pcm] up to [to], in whole steps from [from]. Returns how far it got. */
     fun add(pcm: ShortArray, from: Int, to: Int): Int {
         var i = from
-        while (i + STEP <= to && state != State.DONE && state != State.NOTHING) { step(band.loudness(pcm, i, i + STEP)); i += STEP }
+        while (i + STEP <= to && state != State.DONE && state != State.NOTHING) { step(band.loudness(pcm, i, i + STEP), bands.add(pcm, i, i + STEP, known = state == State.SPEAKING || deafMs > 0)); i += STEP }
         return i
     }
     fun add(pcm: ShortArray): State { add(pcm, 0, pcm.size); return state }
 
-    private fun step(now: Float) {
+    private fun step(now: Float, over: Float) {
         heardMs += STEP_MS
         // A microphone that is still off is no quiet room to rise from.
         if (now <= NoiseFloor.SILENCE_DB) smooth = Float.NaN
@@ -85,14 +105,24 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
         val db = if (smooth.isNaN()) now else smooth
         if (deafMs > 0) { deafMs -= STEP_MS; return }
         val base = if (floor.db.isNaN()) db else floor.db
-        val voice = db > base + OVER_DB && db > LOWEST_DB && (state != State.SPEAKING || db > loudest - FAR_DB)
+        val loud = db > base + OVER_DB && db > LOWEST_DB
+        // The room itself, a TV or someone far off must not keep an order open: they stay well below this voice.
+        val soft = over > maxOf(bands.need, if (state == State.SPEAKING) highest - NEAR_DB else 0f)
+        if (soft) highest = maxOf(highest - 0.02f, over)
+        val voice = (loud || soft) && (state != State.SPEAKING || db > loudest - FAR_DB)
         if (voice) loudest = maxOf(loudest - 0.05f, db)
         floor.add(db, if (state == State.SPEAKING) STEP_MS / 2 else STEP_MS)
         recent = (recent shl 1 or if (voice) 1 else 0) and 0xFFFF
+        faint = (faint shl 1 or if (over > Bands.FAINT_DB) 1 else 0) and 0xFFFF
+        if (state == State.WAITING && Integer.bitCount(faint) >= MAYBE) { if (maybeFrom < 0) maybeFrom = heardMs; maybeTo = heardMs }
         when (state) {
             State.WAITING -> if (Integer.bitCount(recent) >= 8) { // 160 ms of voice within 320 ms
                 state = State.SPEAKING; startMs = (heardMs - 16 * STEP_MS).coerceAtLeast(0); voicedMs = 160; quietMs = 0
-            } else if (heardMs >= WAIT_MS) state = State.NOTHING
+            } else if (heardMs >= WAIT_MS) {
+                unsure = maybeFrom >= 0
+                state = if (unsure) State.DONE else State.NOTHING
+                if (unsure) { startMs = (maybeFrom - 16 * STEP_MS).coerceAtLeast(0); quietMs = heardMs - maybeTo }
+            }
             State.SPEAKING -> {
                 // One loud moment alone is a click, not a word going on.
                 if (voice) voicedMs += STEP_MS
@@ -108,7 +138,7 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
     /** The samples of the order in everything heard: from just before the first word to just after the last. */
     fun span(total: Int): IntRange {
         val from = from.coerceAtMost(total)
-        val to = ((heardMs - (quietMs - 300).coerceAtLeast(0)) * PER_MS).coerceIn(from, total)
+        val to = ((heardMs - (quietMs - if (unsure) 700 else 300).coerceAtLeast(0)) * PER_MS).coerceIn(from, total)
         return from until to
     }
 
@@ -123,6 +153,9 @@ class Endpointer(private val floor: NoiseFloor = NoiseFloor(), private val headM
         /** A whisper at arm's length is about -72 dB here. */
         private const val LOWEST_DB = -80f
         private const val FAR_DB = 26f
+        private const val NEAR_DB = 15f
+        /** So many of 16 steps that barely rise above the room may have been a voice: a knock is shorter. */
+        private const val MAYBE = 7
         const val WAIT_MS = 6_000
         const val LONGEST_MS = 25_000
     }

@@ -24,6 +24,7 @@ import com.tuc6.core.agent.Wake
 import com.tuc6.core.hear.Endpointer
 import com.tuc6.core.hear.Finish
 import com.tuc6.core.hear.Hearing
+import com.tuc6.core.hear.KnownOrders
 import com.tuc6.core.hear.Lift
 import com.tuc6.core.hear.Sound
 import com.tuc6.core.hear.Tape
@@ -38,7 +39,9 @@ import com.tuc6.core.web.LookUp
  * Hearing with Gemini: TUC records the order itself and Gemini writes down what was said, already
  * while you say it ([LiveWriter]). The words so far also tell when you are done ([Finish]): a whole
  * order is carried out at once, "buksan ang…" gets the time it needs. The phone's own ear
- * ([PhoneEar]), when it was fetched, writes the same order down beside it. When the live line does
+ * ([PhoneEar]), when it was fetched, writes the same order down beside it, and so does the quick one
+ * ([QuickEar]); a soft or whispered order all of them only half heard is known by its sound
+ * ([KnownOrders]). When the live line does
  * not work, or the two do not agree, Gemini hears the recording in one piece; when that fails too,
  * the phone's recognizer hears instead for a while. A quiet voice is lifted first. Used only after
  * the wake name or the microphone button. Without Gemini or internet the phone's own ear hears alone.
@@ -47,7 +50,7 @@ import com.tuc6.core.web.LookUp
 class SmartEars(private val ctx: Context) {
     private val main = Handler(Looper.getMainLooper())
     /** One order being heard; a later one, or [drop], makes it stale. */
-    private class Session(val tape: Tape, val onNothing: (String) -> Unit) { var writer: LiveWriter? = null }
+    private class Session(val tape: Tape, val onNothing: (String) -> Unit) { var writer: LiveWriter? = null; var quick: QuickEar.Listener? = null }
     private var session: Session? = null
     /** The order being said now is whispered. */
     val whispered: Boolean get() = session?.tape?.whisper == true
@@ -82,7 +85,10 @@ class SmartEars(private val ctx: Context) {
         // The recording can begin with the name itself; the name alone is not an order.
         fun order(said: String) = Wake.command(said, name) ?: said
         PhoneEar.warm(ctx)
+        QuickEar.warm(ctx)
         val own = if (PhoneEar.usable(ctx)) PhoneEar.Listener(ctx, tape) else null
+        val quick = if (QuickEar.usable(ctx)) QuickEar.Listener(ctx, tape).also { mine.quick = it } else null
+        fun known(all: List<String>, how: Sound.How) = if (options.isNotEmpty()) null else KnownOrders.nearest(all, names, how)?.takeIf { it.sure }?.text
         if (gemini && LiveWriter.usable(ctx)) mine.writer = LiveWriter(ctx, tape, options) { soFar ->
             tape.patienceMs = Finish.quietMs(soFar, names, name)
             main.post { if (current() && !tape.over) order(soFar).takeIf { it.isNotBlank() }?.let(onPartial) }
@@ -94,10 +100,17 @@ class SmartEars(private val ctx: Context) {
         }, afterMs)
         main.post(object : Runnable {
             private var seen = ""
+            private var all = listOf<String?>()
+            private var since = SystemClock.uptimeMillis()
             override fun run() {
                 if (!current() || tape.over) return
                 onLevel(tape.level)
-                own?.look()
+                own?.look(); quick?.look()
+                val now = listOf(mine.writer?.text, own?.words, quick?.words)
+                // An order TUC knows by its sound is whole: no need to wait for more, and you see it was heard.
+                if (now != all) { all = now; since = SystemClock.uptimeMillis(); known(now.filterNotNull().map(::order), if (tape.whisper) Sound.How.WHISPER else Sound.How.VOICE)?.let { tape.patienceMs = Finish.quietMs(it, names, name); if (now[0].isNullOrBlank()) onPartial(it) } }
+                // Sound goes on, but no more words come of it: that is the room, not you.
+                else if (tape.speaking && SystemClock.uptimeMillis() - since > NO_MORE_MS && !(now[0] ?: now[2]).isNullOrBlank()) tape.enough()
                 // Without the line, the phone's own words show, and tell when the order is whole.
                 if (mine.writer == null) own?.words?.takeIf { it.isNotBlank() && it != seen }?.let { seen = it; tape.patienceMs = Finish.quietMs(it, names, name); onPartial(order(it)) }
                 main.postDelayed(this, 80)
@@ -132,6 +145,7 @@ class SmartEars(private val ctx: Context) {
                 // What each of the two ears wrote; null while it is busy, "" when it is not there.
                 var line: String? = if (w == null) "" else null
                 var phone: String? = if (own == null) "" else null
+                var fast: String? = if (quick == null) "" else null
                 var asked = false
                 /**
                  * The whole recording to the model that also acts and answers. It hears with all it knows of
@@ -173,16 +187,19 @@ class SmartEars(private val ctx: Context) {
                         line?.let(::order), phone?.let(::order), how,
                         clear = { t -> options.isNotEmpty() && Hearing.pick(t, options, how) != null || clear(Hearing.repair(t, names, how)) },
                         sound = { t -> options.isNotEmpty() && Hearing.pick(t, options, how) != null || !Hearing.doubtful(t, names) && !Hearing.unsure(t, names, how) },
+                        quick = fast?.let(::order), known = { known(it, how) },
                     )
                     val words = listOf(line, phone).mapNotNull { it?.let(::order) }.firstOrNull { it.isNotBlank() && !Hearing.isReply(it) }.orEmpty()
                     when (v) {
                         is TwoEars.Verdict.Go -> heard(
-                            v.said, if (v.both) "$by and the phone agree" else if (v.by == TwoEars.Ear.LINE) by else OWN,
-                            first = (line ?: w?.text)?.takeIf { v.by == TwoEars.Ear.PHONE && !Hearing.isReply(it) }.orEmpty(), // the line heard another app: ask
+                            v.said, if (v.both) "two ears agree" else if (v.by == TwoEars.Ear.LINE) by else if (v.by == TwoEars.Ear.KNOWN) "known by its sound" else OWN,
+                            first = (line ?: w?.text)?.takeIf { v.by != TwoEars.Ear.LINE && !Hearing.isReply(it) }.orEmpty(), // the line heard another app: ask
                         )
                         // Not one second is lost waiting for the phone: whoever is first is acted on.
                         TwoEars.Verdict.Wait -> if (gemini && line != null) again(words, words)
                         is TwoEars.Verdict.Listen -> when {
+                            // Something faint in the room, and no ear made a word of it.
+                            tape.unsure && words.isBlank() && (w != null || own != null || quick != null) -> { drop(); onNothing(NOTHING) }
                             gemini -> again(v.guess, words)
                             words.isNotBlank() -> heard(words, OWN)
                             PhoneEar.usable(ctx) -> { drop(); onNothing(NOTHING) }
@@ -201,6 +218,10 @@ class SmartEars(private val ctx: Context) {
                     own.finish { main.post { if (phone == null) { phone = own.words.orEmpty(); weigh() } } }
                     main.postDelayed({ if (current() && phone == null) { phone = ""; weigh() } }, if (gemini) OWN_MS else TOO_LONG_MS - 1_000)
                 }
+                if (quick != null) {
+                    quick.finish { main.post { if (fast == null) { fast = quick.words.orEmpty(); weigh() } } }
+                    main.postDelayed({ if (current() && fast == null) { fast = quick.words.orEmpty(); weigh() } }, OWN_MS)
+                }
                 weigh()
                 main.postDelayed({ broken("Gemini took too long to listen.") }, TOO_LONG_MS)
             }
@@ -213,7 +234,7 @@ class SmartEars(private val ctx: Context) {
     private fun release() { runCatching { audio.abandonAudioFocusRequest(quietPlease) } }
 
     /** Ends without telling anyone. */
-    fun drop() { val s = session ?: return; session = null; s.writer?.close(); s.tape.close(); release() }
+    fun drop() { val s = session ?: return; session = null; s.writer?.close(); s.quick?.close(); s.tape.close(); release() }
 
     /** Ends as if nothing was said. */
     fun cancel() { val s = session ?: return; drop(); s.onNothing(NOTHING) }
@@ -227,6 +248,8 @@ class SmartEars(private val ctx: Context) {
         private const val TOO_LONG_MS = 14_000L
         /** Longest wait for the live line's last word. */
         private const val SETTLE_MS = 900L
+        /** Sound that brings no new word for so long is not the order going on. */
+        private const val NO_MORE_MS = 2_500L
         /** Words that did not change for so long, in the quiet after them, are the last ones. */
         private const val STILL_MS = 350L
         /** Longest wait for the phone's own ear while Gemini can be asked. */

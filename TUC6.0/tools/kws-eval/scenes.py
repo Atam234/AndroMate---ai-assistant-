@@ -20,8 +20,8 @@ META = json.load(open(f'{CLIPS}/meta.json'))
 POS = [(j, m) for j, m in enumerate(META) if m['kind'] == 'pos' and m['speed'] == 1.0]
 NEG = [(j, m) for j, m in enumerate(META) if m['kind'] == 'neg']
 # How it is said, dB SPL at the phone, the room in dB(A), the slope of its noise.
-NAMES = [('whisper', 55, 30, -5), ('whisper', 47, 30, -5), ('whisper', 40, 30, -5), ('whisper', 55, 40, -3), ('whisper', 47, 40, -3), ('voice', 60, 30, -5), ('voice', 48, 40, -3)]
-ORDERS = [c for c in NAMES if c[:2] != ('voice', 48)] + [('voice', 55, 40, -3)]
+NAMES = [('whisper', 55, 30, -5), ('whisper', 47, 30, -5), ('whisper', 40, 30, -5), ('whisper', 55, 40, -3), ('whisper', 47, 40, -3), ('voice', 60, 30, -5), ('voice', 48, 40, -3), ('voice', 45, 30, -5), ('voice', 38, 30, -5)]
+ORDERS = [c for c in NAMES if c[:2] not in (('voice', 48), ('voice', 45), ('voice', 38))] + [('voice', 55, 40, -3)]
 
 
 def clip(j, m, kind):

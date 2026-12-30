@@ -257,7 +257,7 @@ acted on while the reply is still being written; if the first model says nothing
 Settings ▸ card 4 has a switch for hearing whispers. Numbers and limits:
 [docs/wake-eval.md](docs/wake-eval.md).
 
-<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"> <img src="docs/app-teach.png" width="240"> <img src="docs/app-which.png" width="240"> <img src="docs/app-ear.png" width="240"></p>
+<p><img src="docs/app-whispering.png" width="240"> <img src="docs/app-whisper.png" width="240"> <img src="docs/app-teach.png" width="240"> <img src="docs/app-which.png" width="240"></p>
 
 **Understanding the order** (`voice/SmartEars.kt`, `voice/LiveWriter.kt`, `core/hear/`). With Gemini signed in
 and internet, TUC records the order itself, from the name until you have finished (`Endpointer`: it measures the
@@ -279,9 +279,26 @@ Privacy: only the name with what is said right after it, or after the microphone
 your own key, and on a free key Google may use it to improve its products. While Live is on, everything the microphone
 hears and pictures of the screen or camera go there too.
 
-**The phone's own ear** (`voice/PhoneEar.kt`, `voice/EarFiles.kt`, `core/hear/TwoEars.kt`). Card 4 ▸ **The phone's own ear**
-fetches Omnilingual ASR (Meta, Apache 2.0, from sherpa-onnx's GitHub releases; 292 MB once, for phones with 6 GB of memory). It writes
-Tagalog and English down on the phone itself, beside Gemini. An order the phone knows is carried out by whichever has it first; words
+**Hearing a soft voice** (`core/hear/Bands.kt`, `core/hear/KnownOrders.kt`, `voice/QuickEar.kt`), after
+[nemotron-asr.cpp](https://github.com/m1el/nemotron-asr.cpp). Three things were wrong with soft orders, and each has its own answer:
+
+1. *It was not noticed that somebody spoke.* The loudness of the whole sound says little about a soft voice. TUC now listens the way a
+   recognizer does, in 40 mel bands, each compared with what the room has in that band: a soft voice stands out in a few of them.
+   In a quiet room at 42 dB it noticed 6 of 12 before and notices 12 now; beside a fan 3 before, 9 now. What it is not sure of after six
+   seconds is still given to the ears before it says it heard nothing.
+2. *The words came late and half.* **The quick ear** is a cache-aware streaming FastConformer with an RNN-T decoder (NVIDIA, 105 MB, for
+   phones with 3 GB of memory): it hears every half second once and has the words while you say them. It knows English and app names,
+   no Tagalog, so on its own word TUC does nothing that no other ear heard alike, unless it sounds like an order TUC knows.
+3. *Half-heard words made no sense.* When no ear wrote a sensible order, what all of them wrote is held, by its sound, against some ninety
+   short harmless orders and the apps on the phone: *"matainamaibai"* is *"patayin ang wifi"*. Nothing is ever called, sent, bought, erased or closed on such a likeness.
+
+The chat offers both ears once ("Do you speak softly, or whisper?"); **Later** sends the offer away, and card 4 keeps it.
+
+<p><img src="docs/app-soft.png" width="240"> <img src="docs/app-ear.png" width="240"></p>
+
+**The phone's own ears** (`voice/PhoneEar.kt`, `voice/EarFiles.kt`, `voice/Kept.kt`, `core/hear/TwoEars.kt`). Card 4 ▸ **The phone's own ears**
+fetches the quick ear and Omnilingual ASR (Meta, Apache 2.0; 292 MB, for phones with 6 GB of memory), both once, from sherpa-onnx's GitHub releases.
+Omnilingual writes Tagalog and English down on the phone itself, beside Gemini. An order the phone knows is carried out by whichever has it first; words
 both wrote alike are not checked again, even whispered. Without internet, or with **The phone** chosen, it hears alone: the sound
 stays on the phone, and only the words go to Gemini when it has to think. It starts to write at every pause, so it is ready when you are, and lets go of its memory
 three minutes after the last order. It is good at a quiet voice and weak at short whispers; the numbers are in
@@ -534,6 +551,14 @@ For looking things up and teaching (7.7), read on GitHub for how they do it; the
 | deedy5/ddgs | Several engines at once, their results merged; which public pages of DuckDuckGo, Bing, Mojeek, Yahoo and Brave hold results and pictures |
 | mrkrsl/web-search-mcp | Opening the best pages for their full text, with a limit on time and size |
 | ai-hub-admin/bing-image-search-mcp | Where Bing's picture page keeps the picture, its small copy and its page |
+
+For hearing a soft voice (7.12), read the same way; no code and no model of it is in TUC:
+
+| Project | What TUC6.0 takes |
+|---|---|
+| m1el/nemotron-asr.cpp (MIT) | Streaming with a cache: each half second goes through the encoder once, with what it has to remember of the past, then an RNN-T decoder; the choice of delay (480 ms here, of its 80 to 1120); its log-mel front end without evening out over the whole sentence, which became the way TUC tells a soft voice from the room, band by band |
+
+Its model, Nemotron, was measured first and left out: it knows no Tagalog (74 to 100 % of the letters wrong) and weighs 464 MB. A smaller streaming FastConformer by the same makers hears a whispered English word as well. Left out too: its voice detector, since such detectors are made to miss whispers, and telling speakers apart.
 
 For the context window and the chat history (7.11), read the same way; TUC runs no server and no second model, so their methods are written anew in Kotlin:
 
